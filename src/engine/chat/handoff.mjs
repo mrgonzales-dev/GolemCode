@@ -229,6 +229,9 @@ export function buildAgentCompletion(agent, { status = 'idle', maxChars = AGENT_
   ];
   if (latestTask !== firstTask) lines.push('', 'Latest task:', clip(latestTask, POKE_TASK_CLIP));
   lines.push('', 'What it did:', result ? clip(result, COMPLETION_RESULT_CLIP) : '(no visible output)');
+  const latest = agent?.turns?.at(-1);
+  const error = typeof latest?.error === 'string' && latest.error.trim() ? latest.error.trim() : '';
+  if (error) lines.push('', 'Error:', clip(error, POKE_TASK_CLIP));
   if (tools.length) {
     const toolLine = clip(
       tools.map((name) => (failed.has(name) ? `${name} (failed)` : name)).join(', '),

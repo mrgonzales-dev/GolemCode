@@ -157,6 +157,7 @@ export function removeAgent(chat, id) {
     else chat.pendingAgentInjections.delete(rootId);
   }
   chat.releaseMcp?.(agent.id);
+  chat.deferredAgentCompletions?.delete?.(agent.id);
   if (chat.selectedAgentId === agent.id) chat.selectedAgentId = null;
   if (chat.queueEdit?.chatId === agent.id) chat.queueEdit = null;
   chat.persist((store) => store.deleteChat(agent.id));
@@ -307,6 +308,7 @@ export async function handoffAgent(chat, id) {
   const mode = active ? 'takeover' : 'handoff';
   if (active) {
     if (run) run.suppressCompletionWake = true;
+    else if (resuming) agent.suppressCompletionWake = true;
     await chat.stopRecord(agent);
     while (chat.runs.has(agent.id)) {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -382,19 +384,22 @@ export function queueAgentPoke(chat, agent, status) {
 }
 
 export function queueAgentCompletion(chat, agent, status, { suppressed = false } = {}) {
-  if (suppressed || agent.origin !== 'mcp') return;
-  if (!['completed', 'failed', 'stopped'].includes(status)) return;
+  if (suppressed || agent?.origin !== 'mcp') return false;
+  if (!['completed', 'failed', 'stopped'].includes(status)) return false;
   const willContinue = Boolean(agent.queue?.length) && !agent.queueHeld && chat.queueEdit?.chatId !== agent.id;
-  if (willContinue) return;
+  if (willContinue) return false;
   const root = rootRecordFor(chat, agent.parentId);
-  if (!root) return;
+  if (!root) return false;
+  const woken = (chat.agentCompletionTurns ??= new Set());
+  const wakeKey = `${agent.id}:${agent.turns?.at(-1)?.id ?? ''}`;
+  if (woken.has(wakeKey)) return false;
   let resolved;
   try {
     resolved = resolveHandoffModel(chat, root, agent);
   } catch (error) {
     chat.error = error.message;
     chat.emit();
-    return;
+    return false;
   }
   const { entry, selection } = resolved;
   const summary = buildAgentPokeSummary(agent);
@@ -409,10 +414,20 @@ export function queueAgentCompletion(chat, agent, status, { suppressed = false }
     attachments: [],
     injection: { agentId: agent.id, title: agent.title, summary },
   };
+  woken.add(wakeKey);
   const queue = chat.pendingAgentInjections.get(root.id) ?? [];
   queue.push({ kind: 'completion', prepared, agentId: agent.id, title: agent.title });
   chat.pendingAgentInjections.set(root.id, queue);
   flushAgentInjections(chat, root);
+  return true;
+}
+
+export function queueOrDeferAgentCompletion(chat, agent, status, options = {}) {
+  if (!agent || agent.origin !== 'mcp' || options.suppressed) return false;
+  if ((chat.models?.length ?? 0) > 0) return queueAgentCompletion(chat, agent, status, options);
+  const deferred = (chat.deferredAgentCompletions ??= new Map());
+  deferred.set(agent.id, status);
+  return false;
 }
 
 function draftProjectIdFor(chat, id) {

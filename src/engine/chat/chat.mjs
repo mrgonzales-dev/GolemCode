@@ -15,6 +15,7 @@ import {
   isManagedSession,
   queueAgentCompletion,
   queueAgentPoke,
+  queueOrDeferAgentCompletion,
   messageIdOf,
   removeAgent,
   selectAgent,
@@ -88,6 +89,8 @@ export class Chat {
     this.agents = [];
     this.runs = new Map();
     this.pendingAgentInjections = new Map();
+    this.agentCompletionTurns = new Set();
+    this.deferredAgentCompletions = new Map();
     this.compactions = new Map();
     this.titleRegenerations = new Map();
     this.titleAutoAttempted = new Set();
@@ -240,6 +243,8 @@ export class Chat {
       this.agents = [];
       this.runs = new Map();
       this.pendingAgentInjections = new Map();
+      this.agentCompletionTurns = new Set();
+      this.deferredAgentCompletions = new Map();
       this.compactions = new Map();
       this.titleRegenerations = new Map();
       this.titleAutoAttempted = new Set();
@@ -523,6 +528,8 @@ export class Chat {
     this.titleAutoAttempted.clear();
     this.draining.clear();
     this.pendingAgentInjections.clear();
+    this.agentCompletionTurns.clear();
+    this.deferredAgentCompletions.clear();
     this.clearIdleSummaries();
     this.summaryRegenerations.clear();
     this.summaryAutoAttempts.clear();
@@ -556,6 +563,19 @@ export class Chat {
       const roots = new Map();
       for (const record of [this.current, ...this.records]) if (record) roots.set(record.id, record);
       for (const root of roots.values()) this.flushAgentInjections(root);
+      this.flushDeferredAgentCompletions();
+    }
+  }
+
+  flushDeferredAgentCompletions() {
+    if (!this.deferredAgentCompletions?.size) return;
+    for (const [agentId, status] of [...this.deferredAgentCompletions]) {
+      const agent = (this.agents ?? []).find((entry) => entry.id === agentId);
+      if (!agent || agent.origin !== 'mcp') {
+        this.deferredAgentCompletions.delete(agentId);
+        continue;
+      }
+      if (queueAgentCompletion(this, agent, status)) this.deferredAgentCompletions.delete(agentId);
     }
   }
 
@@ -1370,19 +1390,25 @@ export class Chat {
   async stopRecord(record) {
     if (!record) return;
     if (this.resumePendingFor(record)) {
+      const suppressed = Boolean(record.suppressCompletionWake);
+      delete record.suppressCompletionWake;
       this.pendingResumes.delete(record.id);
-      const chat = record;
-      const turn = chat?.turns?.at(-1);
-      if (chat && turn?.status === 'interrupted') {
+      const turn = record?.turns?.at(-1);
+      let stopped = false;
+      if (record && turn?.status === 'interrupted') {
         turn.status = 'stopped';
         turn.finished = Date.now();
         delete turn.error;
-        this.persistTurn(chat, turn);
+        this.persistTurn(record, turn);
+        stopped = true;
       }
-      if (chat && chat.queue?.length) chat.queueHeld = true;
-      if (chat) this.persistChat(chat);
+      if (record && record.queue?.length) record.queueHeld = true;
+      if (record) this.persistChat(record);
       this.emit();
       if (!record.parentId) this.flushAgentInjections?.(record);
+      else if (stopped && record.origin === 'mcp') {
+        queueOrDeferAgentCompletion(this, record, 'stopped', { suppressed });
+      }
       return;
     }
     const run = this.runs.get(record.id);

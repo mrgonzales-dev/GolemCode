@@ -1904,6 +1904,194 @@ test('persisted delegated origin wakes parent after restart resume', async (t) =
   chat.close();
 });
 
+test('failed auto-resume of a delegated agent wakes its parent with a failed completion', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(
+    path,
+    dir,
+    [
+      {
+        id: 'agent-1',
+        title: 'Agent task',
+        session: null,
+        origin: 'mcp',
+        turns: [
+          {
+            id: 'agent-turn-1',
+            text: 'interrupted work',
+            attachments: [],
+            status: 'interrupted',
+            created: 1,
+            finished: 2,
+            error: 'GolemCode closed before this turn finished.',
+            items: [],
+          },
+        ],
+      },
+    ],
+    { root: { selection: model } },
+  );
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await settleUntil(() => harness.calls.prompts.length === 1);
+  assert.equal(harness.calls.prompts.length, 1);
+  assert.equal(harness.calls.prompts[0][0], 'root-session');
+  assert.match(
+    harness.calls.prompts[0][1].text,
+    /^Delegated agent "Agent task" \(agent ID: agent-1\) finished with status failed\./,
+  );
+  assert.equal(chat.agentById('agent-1').turns[0].status, 'failed');
+  assert.equal(chat.agentById('agent-1').turns[0].error, 'OpenCode could not find this session to continue.');
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  chat.close();
+});
+
+test('capped interrupted delegated agent wakes parent after catalog refresh once', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(
+    path,
+    dir,
+    [
+      {
+        id: 'agent-1',
+        title: 'Agent task',
+        session: 'agent-session-1',
+        origin: 'mcp',
+        turns: [
+          {
+            id: 'agent-turn-1',
+            text: 'interrupted work',
+            attachments: [],
+            status: 'interrupted',
+            created: 1,
+            finished: 2,
+            error: 'GolemCode closed before this turn finished.',
+            resumeAttempts: 3,
+            items: [],
+          },
+        ],
+      },
+    ],
+    { root: { selection: model } },
+  );
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  assert.equal(chat.agentById('agent-1').turns[0].status, 'failed');
+  assert.equal(harness.calls.prompts.length, 0);
+  await chat.refresh();
+  await settleUntil(() => harness.calls.prompts.length === 1);
+  assert.equal(harness.calls.prompts.length, 1);
+  assert.equal(harness.calls.prompts[0][0], 'root-session');
+  assert.match(
+    harness.calls.prompts[0][1].text,
+    /^Delegated agent "Agent task" \(agent ID: agent-1\) finished with status failed\./,
+  );
+  assert.match(harness.calls.prompts[0][1].text, /GolemCode closed while resuming this turn too many times\./);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await chat.refresh();
+  await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+  assert.equal(harness.calls.prompts.length, 1);
+  chat.close();
+});
+
+test('cancelling pending delegated auto-resume wakes parent with a stopped completion', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(
+    path,
+    dir,
+    [
+      {
+        id: 'agent-1',
+        title: 'Agent task',
+        session: 'agent-session-1',
+        origin: 'mcp',
+        turns: [
+          {
+            id: 'agent-turn-1',
+            text: 'interrupted work',
+            attachments: [],
+            status: 'interrupted',
+            created: 1,
+            finished: 2,
+            error: 'GolemCode closed before this turn finished.',
+            items: [],
+          },
+        ],
+      },
+    ],
+    { root: { selection: model } },
+  );
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  const result = await chat.cancelAgentForRoot({ parentId: 'root', agentId: 'agent-1' });
+  assert.equal(result.cancelled, true);
+  assert.equal(result.status, 'stopped');
+  assert.equal(harness.calls.prompts.length, 0);
+  await chat.refresh();
+  await settleUntil(() => harness.calls.prompts.length === 1);
+  assert.equal(harness.calls.prompts.length, 1);
+  assert.equal(harness.calls.prompts[0][0], 'root-session');
+  assert.match(
+    harness.calls.prompts[0][1].text,
+    /^Delegated agent "Agent task" \(agent ID: agent-1\) finished with status stopped\./,
+  );
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  chat.close();
+});
+
+test('manual takeover of a pending delegated auto-resume suppresses its stopped wake', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(
+    path,
+    dir,
+    [
+      {
+        id: 'agent-1',
+        title: 'Agent task',
+        session: 'agent-session-1',
+        origin: 'mcp',
+        turns: [
+          {
+            id: 'agent-turn-1',
+            text: 'interrupted work',
+            attachments: [],
+            status: 'interrupted',
+            created: 1,
+            finished: 2,
+            error: 'GolemCode closed before this turn finished.',
+            items: [{ id: 'x', kind: 'text', text: 'partial work' }],
+          },
+        ],
+      },
+    ],
+    { root: { selection: model } },
+  );
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  chat.models = [{ ...model, variants: [], images: true }];
+  const result = await chat.handoffAgent('agent-1');
+  assert.equal(result.queued, false);
+  assert.equal(harness.calls.prompts.length, 1);
+  assert.equal(harness.calls.prompts[0][0], 'root-session');
+  assert.match(harness.calls.prompts[0][1].text, /^Handoff from GolemCode agent "Agent task"/);
+  assert.equal(harness.calls.prompts[0][1].text.includes('Delegated agent'), false);
+  assert.equal(chat.pendingAgentInjections.has('root'), false);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await chat.refresh();
+  await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+  assert.equal(harness.calls.prompts.length, 1);
+  chat.close();
+});
+
 test('removeAgent deletes idle agent, calls adapter.remove, and returns selected view to root', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');
