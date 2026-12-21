@@ -19,7 +19,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, trustedUrl }) {
   handle('chat:snapshot', () => getChat().snapshot());
   handle('chat:refresh', () => {
     const chat = getChat();
-    if (chat.run) throw new Error('Stop the running turn before refreshing models.');
+    if (chat.hasActiveRuns()) throw new Error('Stop the running turn before refreshing models.');
     getAdapter().close();
     return chat.refresh();
   });
@@ -42,10 +42,13 @@ export function registerIpc({ getWindow, getChat, getAdapter, trustedUrl }) {
   handle('chat:rename', (input) => getChat().rename(input.id, input.title));
   handle('chat:recover-storage', () => getChat().recoverStorage());
   handle('chat:pick-files', (limit) => pickFiles(getWindow(), limit));
+  handle('agents:spawn', (input) => getChat().spawnAgent(input));
+  handle('agents:select', (id) => getChat().selectAgent(id ?? null));
+  handle('agents:stop', (id) => getChat().stopAgent(id));
+  handle('agents:remove', (id) => getChat().removeAgent(id));
   handle('projects:list', () => getChat().listProjects());
   handle('projects:pick-folder', async () => {
     const chat = getChat();
-    if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing workspaces.');
     const result = await dialog.showOpenDialog(getWindow(), {
       defaultPath: chat.current.directory,
       properties: ['openDirectory'],
