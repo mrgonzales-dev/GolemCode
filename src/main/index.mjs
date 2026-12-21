@@ -1,7 +1,7 @@
 import { app, Menu } from 'electron';
 import { join } from 'node:path';
 import { Chat } from '../engine/chat/index.mjs';
-import { OpenCode } from '../engine/opencode/index.mjs';
+import { OpenCode } from '../engine/providers/opencode/index.mjs';
 import { registerIpc } from './ipc.mjs';
 import { createWindow, rendererUrl } from './window.mjs';
 

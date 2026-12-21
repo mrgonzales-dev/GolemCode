@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Chat, prepareAttachments, permissionRules } from '../src/engine/chat/index.mjs';
-import { readEvents, modelCatalog } from '../src/engine/opencode/index.mjs';
+import { readEvents, modelCatalog } from '../src/engine/providers/opencode/index.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
 
 function seed(path, data) {

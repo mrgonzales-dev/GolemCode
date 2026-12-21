@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { supportsBackgroundCompaction, withoutBackgroundCompaction } from '../opencode/index.mjs';
+import { supportsBackgroundCompaction, withoutBackgroundCompaction } from '../providers/opencode/index.mjs';
 import { Store } from '../storage/index.mjs';
 import { prepareAttachments } from './attachments.mjs';
 import { MAX_CHILD_DEPTH, applyRunEvent } from './events.mjs';

@@ -55,7 +55,8 @@ src/
   main/       Electron main process — app lifecycle, windows, IPC, preload, launch/dev scripts, shell helpers
   engine/     Node-side backend engine
     chat/     Chat controller plus queue, turn events, compaction, recovery, projects and permissions
-    opencode/ OpenCode adapter — process/HTTP client, model catalog, SSE event parsing
+    providers/
+      opencode/ OpenCode adapter — process/HTTP client, model catalog, SSE event parsing
     storage/  SQLite store, schema migrations and row encoding
     projects/ Workspace path normalization and project title helpers
   renderer/   React renderer — App controller, components, pure UI helpers and split stylesheets
