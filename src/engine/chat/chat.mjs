@@ -48,6 +48,7 @@ import {
   steerMessage,
 } from './queue.mjs';
 import { blankChat } from './state.mjs';
+import { buildTitlePrompt, hasEnoughTitleContext, sanitizeGeneratedTitle } from './titles.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
 
 export { MAX_FILE_BYTES, MAX_FILES, prepareAttachments } from './attachments.mjs';
@@ -73,6 +74,8 @@ export class Chat {
     this.runs = new Map();
     this.pendingAgentInjections = new Map();
     this.compactions = new Map();
+    this.titleRegenerations = new Map();
+    this.titleAutoAttempted = new Set();
     this.draining = new Set();
     this.selectedAgentId = null;
     this.models = [];
@@ -208,6 +211,8 @@ export class Chat {
       this.runs = new Map();
       this.pendingAgentInjections = new Map();
       this.compactions = new Map();
+      this.titleRegenerations = new Map();
+      this.titleAutoAttempted = new Set();
       this.selectedAgentId = null;
       this.pendingResumes = new Set();
       this.agentPokeEnabled = true;
@@ -292,6 +297,7 @@ export class Chat {
           directory,
           busy: Boolean(run || resuming),
           workingSince: workingSince ?? null,
+          titleRegenerating: this.titleRegenerations?.has(id) ?? false,
         };
       }),
     };
@@ -406,6 +412,8 @@ export class Chat {
     }
     this.runs.clear();
     this.compactions.clear();
+    this.titleRegenerations.clear();
+    this.titleAutoAttempted.clear();
     this.draining.clear();
     this.pendingAgentInjections.clear();
     this.store?.close();
@@ -491,8 +499,124 @@ export class Chat {
     if (!clean || clean.length > 80) throw new Error('Name the chat in under 80 characters.');
     chat.title = clean;
     chat.titleSource = 'manual';
+    this.titleRegenerations.delete(chat.id);
     this.persistChat();
     this.emit();
+  }
+
+  requestTitleRegeneration(chatId, options = {}) {
+    const result = this.beginTitleRegeneration(chatId, options);
+    result.done?.catch(() => {});
+    return result.outcome;
+  }
+
+  async regenerateTitle(chatId, options = {}) {
+    const result = this.beginTitleRegeneration(chatId, options);
+    if (result.done) return await result.done;
+    return result.outcome;
+  }
+
+  beginTitleRegeneration(chatId, { automatic = false } = {}) {
+    if (this.closing) return { outcome: { status: 'skipped', title: '' }, done: null };
+    const record = this.records.find((entry) => entry.id === chatId);
+    if (!record || record.parentId) {
+      return {
+        outcome: { status: 'failed', title: '', message: 'Chat is unavailable.' },
+        done: null,
+      };
+    }
+    if (automatic && record.titleSource !== 'initial') {
+      return { outcome: { status: 'skipped', title: record.title }, done: null };
+    }
+    if (this.titleRegenerations.has(chatId)) {
+      return { outcome: { status: 'busy', title: record.title }, done: null };
+    }
+    if (!hasEnoughTitleContext(record)) {
+      return automatic
+        ? { outcome: { status: 'skipped', title: record.title }, done: null }
+        : {
+            outcome: {
+              status: 'failed',
+              title: record.title,
+              message: 'This chat needs a completed assistant reply before it can regenerate a title.',
+            },
+            done: null,
+          };
+    }
+    let selection;
+    try {
+      if (!record.selection) throw new Error('missing selection');
+      ({ selection } = this.resolveModel(record.selection));
+    } catch {
+      return {
+        outcome: {
+          status: 'failed',
+          title: record.title,
+          message: 'The model used by this chat is no longer available.',
+        },
+        done: null,
+      };
+    }
+    if (typeof this.adapter.generateText !== 'function') {
+      return {
+        outcome: {
+          status: 'failed',
+          title: record.title,
+          message: 'This provider cannot regenerate titles.',
+        },
+        done: null,
+      };
+    }
+    const requestId = randomUUID();
+    const prompt = buildTitlePrompt(record);
+    const entry = { requestId };
+    this.titleRegenerations.set(chatId, entry);
+    const done = this.runTitleRegeneration(record, requestId, prompt, selection).finally(() => {
+      if (this.titleRegenerations.get(chatId)?.requestId === requestId) {
+        this.titleRegenerations.delete(chatId);
+        if (!this.closing) this.emit();
+      }
+    });
+    entry.done = done;
+    this.emit();
+    return { outcome: { status: 'started', title: record.title, requestId }, done };
+  }
+
+  async runTitleRegeneration(record, requestId, prompt, selection) {
+    try {
+      const raw = await this.adapter.generateText({
+        directory: record.directory,
+        model: selection,
+        prompt,
+      });
+      const live = this.records.find((entry) => entry.id === record.id);
+      if (this.closing || this.titleRegenerations.get(record.id)?.requestId !== requestId || !live) {
+        return { status: 'skipped', title: live?.title ?? '', requestId };
+      }
+      const title = sanitizeGeneratedTitle(raw);
+      if (!title) {
+        return {
+          status: 'failed',
+          title: live.title,
+          requestId,
+          message: 'The model returned an empty title.',
+        };
+      }
+      const changed = title !== live.title;
+      live.title = title;
+      live.titleSource = 'generated';
+      this.persistChat(live);
+      if (!this.closing) this.emit();
+      return { status: changed ? 'renamed' : 'unchanged', title, requestId };
+    } catch (error) {
+      const live = this.records.find((entry) => entry.id === record.id);
+      return {
+        status: 'failed',
+        title: live?.title ?? record.title,
+        requestId,
+        message: String(error?.message || 'Could not regenerate the title.').slice(0, 300),
+      };
+    }
   }
 
   resolveModel(input) {
@@ -810,6 +934,18 @@ export class Chat {
     if (pendingSteers.length && typeof this.adapter.cancelInbox === 'function') {
       for (const inboxID of pendingSteers) {
         void Promise.resolve(this.adapter.cancelInbox(run.chat.session, inboxID)).catch(() => {});
+      }
+    }
+    if (
+      !run.chat.parentId &&
+      status === 'completed' &&
+      run.chat.titleSource === 'initial' &&
+      !this.titleAutoAttempted.has(run.chat.id) &&
+      !this.titleRegenerations.has(run.chat.id)
+    ) {
+      const result = this.requestTitleRegeneration(run.chat.id, { automatic: true });
+      if (result.status === 'started' || result.status === 'failed') {
+        this.titleAutoAttempted.add(run.chat.id);
       }
     }
   }
