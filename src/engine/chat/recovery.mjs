@@ -68,10 +68,15 @@ function normalizeRecord(chat, chatRecord) {
 
 export function pendingResumeRecords(chat) {
   const records = [];
-  if (chat.current && chat.resumePendingFor(chat.current)) records.push(chat.current);
-  for (const agent of chat.agents ?? []) {
-    if (chat.resumePendingFor(agent)) records.push(agent);
-  }
+  const seen = new Set();
+  const add = (record) => {
+    if (!record || seen.has(record.id)) return;
+    seen.add(record.id);
+    if (chat.resumePendingFor(record)) records.push(record);
+  };
+  add(chat.current);
+  for (const record of chat.records ?? []) add(record);
+  for (const agent of chat.agents ?? []) add(agent);
   return records;
 }
 
@@ -79,14 +84,7 @@ export function prepareRecoveryOnInit(chat) {
   chat.agents ??= [];
   chat.pendingResumes = new Set();
   for (const chatRecord of chat.records) normalizeRecord(chat, chatRecord);
-  for (const agent of chat.agents) {
-    normalizeRecord(chat, agent);
-    const latest = agent.turns.at(-1);
-    if (latest?.status === 'interrupted' && !agent.queueHeld) {
-      agent.queueHeld = true;
-      chat.persistChat(agent);
-    }
-  }
+  for (const agent of chat.agents) normalizeRecord(chat, agent);
   const arm = (chatRecord) => {
     const latestTurn = chatRecord?.turns?.at(-1);
     if (latestTurn?.status !== 'interrupted') return;
@@ -103,10 +101,15 @@ export function prepareRecoveryOnInit(chat) {
       chat.pendingResumes.add(chatRecord.id);
     }
   };
-  arm(chat.current);
-  for (const agent of chat.agents) {
-    if (agent.parentId === chat.current?.id) arm(agent);
-  }
+  const seen = new Set();
+  const armOnce = (record) => {
+    if (!record || seen.has(record.id)) return;
+    seen.add(record.id);
+    arm(record);
+  };
+  armOnce(chat.current);
+  for (const chatRecord of chat.records ?? []) armOnce(chatRecord);
+  for (const agent of chat.agents) armOnce(agent);
 }
 
 export function interruptForClose(chat) {

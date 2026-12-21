@@ -604,7 +604,7 @@ test('hydrated running agent turns are normalized to interrupted on init', async
   chat.close();
 });
 
-test('agent auto-resume failure, retry cap, and non-current scope are isolated per record', async (t) => {
+test('startup auto-resume covers every interrupted thread and agent with isolated failures and caps', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');
   const interruptedTurn = (id, resumeAttempts = 0) => ({
@@ -641,13 +641,20 @@ test('agent auto-resume failure, retry cap, and non-current scope are isolated p
         id: 'agent-other',
         parentId: 'other-root',
         session: 'agent-other-session',
-        turns: [interruptedTurn('other-turn', 3)],
+        turns: [interruptedTurn('other-turn')],
       },
     ],
     {
       root: { selection: model },
       rootTurns: [interruptedTurn('root-turn')],
-      extraRoots: [{ id: 'other-root', title: 'Other thread', session: 'other-root-session' }],
+      extraRoots: [
+        {
+          id: 'other-root',
+          title: 'Other thread',
+          session: 'other-root-session',
+          turns: [interruptedTurn('other-root-turn')],
+        },
+      ],
     },
   );
   const harness = makeHarness();
@@ -656,7 +663,8 @@ test('agent auto-resume failure, retry cap, and non-current scope are isolated p
   assert.equal(chat.resumePendingFor(chat.agentById('agent-ok')), true);
   assert.equal(chat.resumePendingFor(chat.agentById('agent-missing')), true);
   assert.equal(chat.resumePendingFor(chat.agentById('agent-capped')), false);
-  assert.equal(chat.resumePendingFor(chat.agents.find((entry) => entry.id === 'agent-other')), false);
+  assert.equal(chat.resumePendingFor(chat.agents.find((entry) => entry.id === 'agent-other')), true);
+  assert.equal(chat.resumePendingFor(chat.records.find((entry) => entry.id === 'other-root')), true);
   let snapshot = chat.snapshot();
   const capped = snapshot.agents.find((entry) => entry.id === 'agent-capped');
   assert.equal(capped.status, 'failed');
@@ -666,46 +674,55 @@ test('agent auto-resume failure, retry cap, and non-current scope are isolated p
     'GolemCode closed while resuming this turn too many times.',
   );
   assert.equal(chat.agentById('agent-capped').turns[0].resumeAttempts, 3);
+  const otherHistory = snapshot.history.find((entry) => entry.id === 'other-root');
+  assert.equal(otherHistory.busy, true);
+  const otherThread = snapshot.workspace.threads.find((entry) => entry.id === 'other-root');
+  assert.equal(otherThread.status, 'resuming');
 
   await chat.refresh();
-  await settleUntil(() => harness.calls.prompts.length === 2);
-  assert.equal(harness.calls.prompts.length, 2);
+  await settleUntil(() => harness.calls.prompts.length === 4);
+  assert.equal(harness.calls.prompts.length, 4);
   assert.deepEqual(
-    harness.calls.prompts.map(([session, payload]) => [session, payload.text]),
+    harness.calls.prompts
+      .map(([session, payload]) => [session, payload.text])
+      .sort(([left], [right]) => left.localeCompare(right)),
     [
       ['root-session', CONTINUATION_PROMPT],
       ['agent-ok-session', CONTINUATION_PROMPT],
-    ],
+      ['other-root-session', CONTINUATION_PROMPT],
+      ['agent-other-session', CONTINUATION_PROMPT],
+    ].sort(([left], [right]) => left.localeCompare(right)),
   );
   assert.equal(harness.calls.creates.length, 0);
   assert.equal(harness.calls.stops.length, 0);
-  assert.equal(
-    harness.calls.prompts.some(([session]) => session === 'agent-other-session'),
-    false,
-  );
   const missing = chat.agentById('agent-missing');
   assert.equal(missing.turns[0].status, 'failed');
   assert.equal(missing.turns[0].error, 'OpenCode could not find this session to continue.');
   assert.equal(missing.turns[0].resumeAttempts, 0);
   assert.equal(chat.agentById('agent-ok').turns[0].status, 'running');
   assert.equal(chat.agentById('agent-ok').turns[0].resumeAttempts, 3);
+  assert.equal(chat.agents.find((entry) => entry.id === 'agent-other').turns[0].status, 'running');
+  assert.equal(chat.records.find((entry) => entry.id === 'other-root').turns[0].status, 'running');
 
   harness.emit('session.execution.succeeded', { sessionID: 'agent-ok-session' });
   assert.equal(chat.agentById('agent-ok').turns[0].status, 'completed');
   assert.equal(chat.agentById('agent-ok').turns[0].resumeAttempts, 3);
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   assert.equal(chat.current.turns[0].status, 'completed');
+  harness.emit('session.execution.succeeded', { sessionID: 'other-root-session' });
+  harness.emit('session.execution.succeeded', { sessionID: 'agent-other-session' });
 
   chat.open('other-root');
   snapshot = chat.snapshot();
   assert.equal(snapshot.current.id, 'other-root');
+  assert.equal(snapshot.current.turns[0].status, 'completed');
   const other = snapshot.agents.find((entry) => entry.id === 'agent-other');
-  assert.equal(other.status, 'stopped');
+  assert.equal(other.status, 'idle');
   assert.equal(other.busy, false);
-  assert.equal(chat.agents.find((entry) => entry.id === 'agent-other').turns[0].status, 'interrupted');
-  assert.equal(chat.agents.find((entry) => entry.id === 'agent-other').turns[0].error, CLOSE_INTERRUPTION);
+  assert.equal(chat.agents.find((entry) => entry.id === 'agent-other').turns[0].status, 'completed');
   const stored = new Store(path);
-  assert.equal(stored.load().agents.find((entry) => entry.id === 'agent-other').turns[0].status, 'interrupted');
+  assert.equal(stored.load().agents.find((entry) => entry.id === 'agent-other').turns[0].status, 'completed');
+  assert.equal(stored.load().records.find((entry) => entry.id === 'other-root').turns[0].status, 'completed');
   stored.close();
   chat.close();
 });

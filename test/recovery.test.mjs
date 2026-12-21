@@ -23,8 +23,7 @@ async function settleUntil(predicate) {
 }
 
 function makeHarness() {
-  let listener;
-  let lost;
+  const listeners = new Set();
   const calls = {
     prompts: [],
     creates: [],
@@ -52,14 +51,17 @@ function makeHarness() {
       if (state.catalogError) throw state.catalogError;
       return { version: '2.6.4', models: state.catalogModels };
     },
-    async connectEvents(fn, onLost) {
-      listener = fn;
-      lost = onLost;
-      return { close() {} };
+    async connectEvents(fn) {
+      listeners.add(fn);
+      return {
+        close() {
+          listeners.delete(fn);
+        },
+      };
     },
     async create(...args) {
       calls.creates.push(args);
-      return 'native';
+      return calls.creates.length === 1 ? 'native' : 'native-' + calls.creates.length;
     },
     async select(...args) {
       calls.selects.push(args);
@@ -96,12 +98,10 @@ function makeHarness() {
     calls,
     state,
     emit(type, data = {}) {
-      assert.ok(listener, 'expected an event listener');
-      listener({ type, id: crypto.randomUUID(), data: { sessionID: 'native', ...data } });
-    },
-    lost(error = new Error('stream lost')) {
-      assert.ok(lost, 'expected a lost callback');
-      lost(error);
+      assert.ok(listeners.size, 'expected an event listener');
+      for (const listener of [...listeners]) {
+        listener({ type, id: crypto.randomUUID(), data: { sessionID: 'native', ...data } });
+      }
     },
   };
 }
@@ -185,6 +185,56 @@ test('graceful close marks an active turn interrupted and reopening continues th
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(third.calls.prompts.length, 0);
   assert.equal(reopened.snapshot().current.turns[0].status, 'completed');
+  reopened.close();
+});
+
+test('graceful close resumes every interrupted thread on reopen', async (t) => {
+  const { dir, path } = await tempDir(t);
+  const first = makeHarness();
+  const chat = new Chat(first.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'thread one', model });
+  chat.open(null);
+  await chat.send({ text: 'thread two', model });
+  assert.equal(first.calls.creates.length, 2);
+  chat.interruptForClose();
+  chat.close();
+
+  const stored = new Store(path);
+  const saved = stored.load();
+  assert.equal(saved.records.length, 2);
+  assert.equal(
+    saved.records.every((record) => record.turns[0].status === 'interrupted'),
+    true,
+  );
+  assert.deepEqual(saved.records.map((record) => record.session).sort(), ['native', 'native-2']);
+  stored.close();
+
+  const second = makeHarness();
+  const reopened = new Chat(second.adapter, path, dir);
+  await reopened.init();
+  assert.equal(reopened.snapshot().resuming, true);
+  await reopened.refresh();
+  await settleUntil(() => second.calls.prompts.length === 2);
+  assert.equal(second.calls.prompts.length, 2);
+  assert.deepEqual(
+    second.calls.prompts
+      .map(([session, payload]) => [session, payload.text])
+      .sort(([left], [right]) => left.localeCompare(right)),
+    [
+      ['native', CONTINUATION_PROMPT],
+      ['native-2', CONTINUATION_PROMPT],
+    ].sort(([left], [right]) => left.localeCompare(right)),
+  );
+  assert.equal(second.calls.creates.length, 0);
+  second.emit('session.execution.succeeded', { sessionID: 'native' });
+  second.emit('session.execution.succeeded', { sessionID: 'native-2' });
+  await settleUntil(() => reopened.snapshot().history.every((entry) => !entry.busy));
+  for (const record of reopened.records) {
+    assert.equal(record.turns[0].status, 'completed');
+    assert.equal(record.turns[0].resumeAttempts, 1);
+  }
   reopened.close();
 });
 
