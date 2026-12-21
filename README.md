@@ -14,7 +14,7 @@
 </div>
 
 <p align="center">
-  <img src="assets/readme/hero.svg" alt="GolemCode desktop app" width="100%" />
+  <img src="assets/readme/home.png" alt="GolemCode home screen with the prompt, composer, and project sidebar" width="100%" />
 </p>
 
 GolemCode brings projects, threads, parallel agents, and local voice into one focused desktop window. It uses your existing OpenCode providers and sign-in, including OpenCode Go.
@@ -36,7 +36,7 @@ GolemCode looks for OpenCode in `~/.opencode/bin` and `PATH`. Set `GOLEMCODE_OPE
 
 - **Projects and threads** — folder projects, searchable sidebar, and per-chat model, effort, and permission mode.
 - **Parallel agents** — spawn helpers in the same project, follow live transcripts, then take over or hand off. Root threads also expose GolemCode MCP tools (`spawn_agent`, `agent_status`, `agent_cancel`) so a model can start, inspect, and cancel app-owned sub-agents with inherited context, optional model override, and completion wakes.
-- **Workspace overview** — live cards for every thread with summaries, status, file changes, a project quick composer, and a footer message icon on each node to send a follow-up to that thread (busy threads queue). The header action **Update node** regenerates the node's title and summary together in one request, while double-clicking a summary area (or Enter/Space when focused) regenerates only the summary with a shimmer then blur reveal.
+- **Workspace overview** — live cards for every thread with scrollable summaries, status, file changes, a project quick composer, and a footer message icon on each node to send a follow-up to that thread (busy threads queue; voice input included). The header action **Update node** regenerates both the node's title and summary together in one request; the summary shimmers while updating and blur-fades in when refreshed. Nodes without a summary show a **Generate summary** button.
 - **Steer or queue** — send follow-ups into a running turn or line them up behind it.
 - **Local voice** — on-device dictation with a floating waveform pill; audio never leaves your computer.
 - **Usage and cost** — 7/30/90-day token totals, estimated cost, charts, and breakdowns from local OpenCode data.
@@ -44,17 +44,13 @@ GolemCode looks for OpenCode in `~/.opencode/bin` and `PATH`. Set `GOLEMCODE_OPE
 
 ## Screenshots
 
-> Replace the placeholder files in `assets/readme/` with real captures.
+<p align="center">
+  <img src="assets/readme/workspace.png" alt="GolemCode workspace overview with live thread cards, status, and file changes" width="100%" />
+</p>
 
-|                                Workspace overview                                 |                             Parallel agents                              |
-| :-------------------------------------------------------------------------------: | :----------------------------------------------------------------------: |
-| [![Workspace overview](assets/readme/workspace.svg)](assets/readme/workspace.svg) | [![Parallel agents](assets/readme/agents.svg)](assets/readme/agents.svg) |
-|                            _Every thread at a glance._                            |                  _Child agents beside the main thread._                  |
-
-|                            Local voice input                             |                            Usage and cost                             |
-| :----------------------------------------------------------------------: | :-------------------------------------------------------------------: |
-| [![Local voice input](assets/readme/voice.svg)](assets/readme/voice.svg) | [![Usage and cost](assets/readme/usage.svg)](assets/readme/usage.svg) |
-|                          _On-device dictation._                          |                        _Local OpenCode usage._                        |
+<p align="center">
+  <em>Workspace overview — every thread at a glance with live status, summaries, and file changes.</em>
+</p>
 
 ## Development
 
