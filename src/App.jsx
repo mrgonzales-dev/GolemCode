@@ -525,6 +525,7 @@ function HistoryRow({ chat, isCurrent, disabled, onOpen, onRename, onRemove }) {
 }
 
 function Activity({ item, reply, onError }) {
+  if (item.kind === 'notice') return null;
   if (item.kind === 'text') return item.text && <Markdown text={item.text} onError={onError} />;
   if (item.kind === 'reasoning') return <Thinking item={item} onError={onError} />;
   if (item.kind === 'tool') return <ToolCall item={item} />;

@@ -444,7 +444,7 @@ test('storage write failures set storageError and clear on the next success', as
   chat.close();
 });
 
-test('persists completed items mid-turn and restores them stopped after an abrupt close', async (t) => {
+test('persists completed items mid-turn and restores them interrupted after an abrupt close', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
@@ -470,8 +470,9 @@ test('persists completed items mid-turn and restores them stopped after an abrup
   const restored = new Chat(adapterStub, path, dir);
   await restored.init();
   const turn = restored.snapshot().current.turns[0];
-  assert.equal(turn.status, 'stopped');
+  assert.equal(turn.status, 'interrupted');
   assert.equal(turn.error, 'GolemCode closed before this turn finished.');
+  assert.equal(restored.snapshot().resuming, true);
   assert.deepEqual(
     turn.items.map((item) => item.id),
     ['a:0', 'tool:native:c1', 'p1'],
@@ -506,7 +507,8 @@ test('streaming text deltas are not persisted before they end', async (t) => {
   const restored = new Chat(adapterStub, path, dir);
   await restored.init();
   const turn = restored.snapshot().current.turns[0];
-  assert.equal(turn.status, 'stopped');
+  assert.equal(turn.status, 'interrupted');
+  assert.equal(restored.snapshot().resuming, true);
   assert.equal(turn.items.length, 0);
   restored.close();
 });

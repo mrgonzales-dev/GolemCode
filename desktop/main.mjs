@@ -173,9 +173,7 @@ app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
   quitting = true;
-  if (chat?.run?.accepted && chat.run.kind !== 'compaction') {
-    chat.finish(chat.run, 'stopped', 'GolemCode closed before this turn finished.');
-  }
+  chat?.interruptForClose();
   chat?.close();
   adapter.close();
   app.quit();

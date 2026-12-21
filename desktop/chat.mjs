@@ -10,6 +10,34 @@ export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT_BYTES = 128 * 1024;
 const COMPACTION_TIMEOUT = 120_000;
 const MISSING_SESSION = 'OpenCode could not find this session. Start a new chat to continue.';
+export const CLOSE_INTERRUPTION = 'GolemCode closed before this turn finished.';
+export const CONTINUATION_PROMPT =
+  'Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.';
+export const MAX_AUTO_RESUMES = 3;
+const AUTO_RESUME_CAP_ERROR = 'GolemCode closed while resuming this turn too many times.';
+const AUTO_RESUME_MODEL_ERROR = 'The model used by this turn is no longer available.';
+const AUTO_RESUME_SESSION_ERROR = 'OpenCode could not find this session to continue.';
+const AUTO_RESUME_ACTIVE_ERROR = 'OpenCode is still running this chat. Review it before trying again.';
+const NOTICE_TEXT = 'Resumed after GolemCode closed';
+
+function interruptTurnState(turn, now, message) {
+  turn.status = 'interrupted';
+  turn.finished = now;
+  turn.error = message;
+  const pendingSteers = [];
+  for (const item of turn.items) {
+    if (item.kind === 'steer') {
+      if (item.status === 'pending') {
+        item.status = 'cancelled';
+        pendingSteers.push(item.id.slice('steer:'.length));
+      }
+      continue;
+    }
+    if (item.status === 'pending' || item.status === 'running') item.status = 'stopped';
+    if (item.kind === 'reasoning' && item.finished === undefined) item.finished = now;
+  }
+  return pendingSteers;
+}
 const imageSignatures = {
   'image/png': (bytes) => bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
   'image/jpeg': (bytes) => bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255,
@@ -239,20 +267,38 @@ export class Chat {
         if (chat.permission) chat.permission = permissionLevel(chat.permission);
         for (const turn of chat.turns) {
           if (turn.resumeAttempts === undefined) turn.resumeAttempts = 0;
+          let changed = false;
           if (turn.status === 'running') {
-            turn.status = 'stopped';
-            turn.error = 'GolemCode closed before this turn finished.';
-          }
-          for (const item of turn.items) {
-            if (item.kind === 'steer') {
-              if (item.status === 'pending') item.status = 'cancelled';
-              continue;
+            interruptTurnState(turn, Date.now(), CLOSE_INTERRUPTION);
+            changed = true;
+          } else {
+            for (const item of turn.items) {
+              if (item.kind === 'steer' && item.status === 'pending') {
+                item.status = 'cancelled';
+                changed = true;
+              } else if (item.kind !== 'steer' && (item.status === 'pending' || item.status === 'running')) {
+                item.status = 'stopped';
+                changed = true;
+              }
             }
-            if (item.status === 'pending' || item.status === 'running') item.status = 'stopped';
           }
+          if (changed) this.persistTurn(chat, turn);
         }
       }
       this.resumePending = false;
+      const latestTurn = this.current?.turns?.at(-1);
+      if (latestTurn?.status === 'interrupted') {
+        this.current.queueHeld = true;
+        this.persistChat(this.current);
+        if ((latestTurn.resumeAttempts ?? 0) >= MAX_AUTO_RESUMES) {
+          latestTurn.status = 'failed';
+          latestTurn.finished = Date.now();
+          latestTurn.error = AUTO_RESUME_CAP_ERROR;
+          this.persistTurn(this.current, latestTurn);
+        } else {
+          this.resumePending = true;
+        }
+      }
       this.storageFailure = undefined;
     } catch {
       this.store?.close();
@@ -265,6 +311,143 @@ export class Chat {
       this.readOnlyRecords = true;
     }
     this.emit();
+  }
+
+  markTurnFailed(chat, turn, message) {
+    turn.status = 'failed';
+    turn.finished = Date.now();
+    turn.error = message;
+    this.persistChat(chat);
+    this.persistTurn(chat, turn);
+    this.emit();
+  }
+
+  interruptForClose() {
+    const run = this.run;
+    if (!run || run.kind !== 'prompt' || !run.accepted) return;
+    run.events?.close();
+    const chat = run.chat;
+    const pendingSteers = interruptTurnState(run.turn, Date.now(), CLOSE_INTERRUPTION);
+    this.run = undefined;
+    if (this.compaction?.status === 'running') this.compaction = undefined;
+    if (chat.queue?.length) chat.queueHeld = true;
+    this.persistChat(chat);
+    this.persistTurn(chat, run.turn);
+    run.steers.clear();
+    if (pendingSteers.length && typeof this.adapter.cancelInbox === 'function') {
+      for (const inboxID of pendingSteers) {
+        void Promise.resolve(this.adapter.cancelInbox(chat.session, inboxID)).catch(() => {});
+      }
+    }
+    this.emit();
+  }
+
+  async resumeInterruptedTurn() {
+    if (this.closing || this.readOnlyRecords || this.run || !this.resumePending) {
+      return { resumed: false };
+    }
+    const chat = this.current;
+    const turn = chat?.turns?.at(-1);
+    if (!chat || !turn || turn.status !== 'interrupted') {
+      this.resumePending = false;
+      this.emit();
+      return { resumed: false };
+    }
+    if ((turn.resumeAttempts ?? 0) >= MAX_AUTO_RESUMES) {
+      this.resumePending = false;
+      this.markTurnFailed(chat, turn, AUTO_RESUME_CAP_ERROR);
+      return { resumed: false };
+    }
+    const session = chat.session;
+    if (!session) {
+      this.resumePending = false;
+      this.markTurnFailed(chat, turn, AUTO_RESUME_SESSION_ERROR);
+      return { resumed: false };
+    }
+    let selection;
+    try {
+      ({ selection } = this.resolveModel(chat.selection));
+    } catch {
+      this.resumePending = false;
+      this.markTurnFailed(chat, turn, AUTO_RESUME_MODEL_ERROR);
+      return { resumed: false };
+    }
+
+    turn.resumeAttempts = (turn.resumeAttempts ?? 0) + 1;
+    turn.status = 'running';
+    delete turn.finished;
+    delete turn.error;
+    turn.items.push({
+      id: 'resume:' + randomUUID(),
+      kind: 'notice',
+      status: 'completed',
+      text: NOTICE_TEXT,
+      created: Date.now(),
+    });
+    const run = {
+      kind: 'prompt',
+      chat,
+      turn,
+      seen: new Set(),
+      children: new Set(),
+      pending: new Map(),
+      resolving: new Set(),
+      parents: new Map(),
+      steers: new Map(),
+      dispatched: false,
+      accepted: true,
+      resume: true,
+    };
+    this.compaction = undefined;
+    this.resumePending = false;
+    this.run = run;
+    this.persistChat(chat);
+    this.persistTurn(chat, turn);
+    this.emit();
+
+    const fail = (message) => {
+      if (this.run !== run) return;
+      run.events?.close();
+      this.run = undefined;
+      this.markTurnFailed(chat, turn, message);
+    };
+
+    try {
+      run.events = await this.adapter.connectEvents(
+        (event) => this.event(run, event),
+        (error) => {
+          run.lost = error;
+          if (run.accepted) void this.recover(run);
+        },
+      );
+      if (this.run !== run || run.cancelled) return { resumed: false };
+      if (await this.adapter.active(session)) {
+        fail(AUTO_RESUME_ACTIVE_ERROR);
+        return { resumed: false };
+      }
+      if (this.run !== run || run.cancelled) return { resumed: false };
+      await this.adapter.select(session, selection);
+      if (this.run !== run || run.cancelled) return { resumed: false };
+      await this.adapter.setPermissions(session, permissionRules(chat.permission));
+      if (this.run !== run || run.cancelled) return { resumed: false };
+      run.dispatched = true;
+      await this.adapter.prompt(session, { text: CONTINUATION_PROMPT });
+      if (this.run !== run) return { resumed: true };
+      if (run.result) this.finish(run, ...run.result);
+      else if (run.lost) void this.recover(run);
+      else if (run.cancelled) void this.stop().catch(() => {});
+      else {
+        this.persistTurn(chat, turn);
+        this.emit();
+      }
+      return { resumed: true };
+    } catch (error) {
+      if (this.run !== run) return { resumed: false };
+      const message =
+        error?.status === 404 ? AUTO_RESUME_SESSION_ERROR : error?.message || 'GolemCode could not resume this turn.';
+      fail(message);
+      return { resumed: false };
+    }
   }
 
   steerable() {
@@ -431,7 +614,10 @@ export class Chat {
       this.error = error.message;
     }
     this.emit();
-    if (this.connection === 'ready') this.scheduleDrain(this.current);
+    if (this.connection === 'ready') {
+      if (this.resumePending) void this.resumeInterruptedTurn();
+      else this.scheduleDrain(this.current);
+    }
   }
 
   setBackgroundCompaction(enabled) {
@@ -731,16 +917,18 @@ export class Chat {
 
   scheduleDrain(chat = this.current) {
     if (this.closing || chat !== this.current || chat.queueHeld || !chat.queue?.length) return;
+    if (this.run || this.resumePending) return;
     if (this.queueEdit?.chatId === chat.id) return;
     queueMicrotask(() => {
       if (this.closing || chat !== this.current || chat.queueHeld || !chat.queue?.length) return;
+      if (this.run || this.resumePending) return;
       if (this.queueEdit?.chatId === chat.id) return;
       void this.drainQueue();
     });
   }
 
   async drainQueue() {
-    if (this.closing || this.draining || this.run || this.readOnlyRecords) return;
+    if (this.closing || this.draining || this.run || this.resumePending || this.readOnlyRecords) return;
     const chat = this.current;
     if (!chat.queue?.length || chat.queueHeld) return;
     if (this.queueEdit?.chatId === chat.id) return;
@@ -771,6 +959,7 @@ export class Chat {
     const index = chat.queue.findIndex((item) => item.id === id);
     if (index === -1) throw new Error('Queued message is unavailable.');
     if (this.queueEdit?.chatId === chat.id) throw new Error('Finish editing the queued message first.');
+    if (this.resumePending) throw new Error('Wait for the current operation to finish before sending this message.');
     const item = chat.queue[index];
     const prepared = this.prepareQueued(item);
     if (this.run) {
@@ -845,9 +1034,9 @@ export class Chat {
   }
 
   async send({ text, attachments = [], model, mode = 'auto' }) {
-    if (this.run) {
+    if (this.run || this.resumePending) {
       const prepared = this.resolveMessage({ text, attachments, model });
-      if (mode === 'steer' && this.steerable()) return this.steerMessage(this.run, prepared);
+      if (this.run && mode === 'steer' && this.steerable()) return this.steerMessage(this.run, prepared);
       const item = this.enqueuePrepared(prepared, this.current);
       return { queued: true, id: item.id };
     }
@@ -1292,6 +1481,21 @@ export class Chat {
   }
 
   async stop() {
+    if (this.resumePending) {
+      this.resumePending = false;
+      const chat = this.current;
+      const turn = chat?.turns?.at(-1);
+      if (chat && turn?.status === 'interrupted') {
+        turn.status = 'stopped';
+        turn.finished = Date.now();
+        delete turn.error;
+        this.persistTurn(chat, turn);
+      }
+      if (chat && chat.queue?.length) chat.queueHeld = true;
+      if (chat) this.persistChat(chat);
+      this.emit();
+      return;
+    }
     const run = this.run;
     if (!run) return;
     run.cancelled = true;
@@ -1303,7 +1507,11 @@ export class Chat {
       this.finishCompaction(run, 'stopped');
       return;
     }
-    if (!run.dispatched || !run.accepted) return;
+    if (!run.dispatched) {
+      if (run.resume) this.finish(run, 'stopped');
+      return;
+    }
+    if (!run.accepted) return;
     if (run.stopping) return;
     run.stopping = true;
     try {
