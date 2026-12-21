@@ -208,6 +208,68 @@ test('UsageService caches scans, shares concurrent scans, refreshes, and aggrega
   assert.equal(withoutRates.records, 2);
 });
 
+test('UsageService caches limits, shares concurrent reads, refreshes, and degrades on failure', async () => {
+  const nowRef = { value: 1_800_000_000_000 };
+  const limitsResult = {
+    checkedAt: new Date(nowRef.value).toISOString(),
+    windows: [
+      { id: 'go_rolling', kind: 'session', label: 'Go session', usedPercent: 35, resetsAt: '2026-12-21T13:00:00Z' },
+    ],
+    unavailable: null,
+  };
+  const shared = {
+    roots: ['/data'],
+    ratesPath: '/tmp/unused-rates.json',
+    now: () => nowRef.value,
+    timeZone: 'UTC',
+    scan: async () => ({ files: [], missing: false, error: false }),
+    loadRates: async () => ({ table: new Map(), source: 'unavailable', fetchedAt: null }),
+    cacheTtlMs: 1000,
+  };
+  let reads = 0;
+  const service = new UsageService({
+    ...shared,
+    readLimits: async () => {
+      reads += 1;
+      return limitsResult;
+    },
+  });
+  assert.deepEqual(await service.limits(), limitsResult);
+  assert.equal(reads, 1);
+  await service.limits();
+  assert.equal(reads, 1);
+  await service.limits({ refresh: true });
+  assert.equal(reads, 2);
+
+  let slowReads = 0;
+  let resolveLimits;
+  const slow = new UsageService({
+    ...shared,
+    readLimits: () => {
+      slowReads += 1;
+      return new Promise((resolve) => {
+        resolveLimits = resolve;
+      });
+    },
+  });
+  const first = slow.limits();
+  const second = slow.limits();
+  assert.equal(slowReads, 1);
+  resolveLimits(limitsResult);
+  assert.deepEqual(await Promise.all([first, second]), [limitsResult, limitsResult]);
+
+  const failing = new UsageService({
+    ...shared,
+    readLimits: async () => {
+      throw new Error('boom');
+    },
+  });
+  const unavailable = await failing.limits();
+  assert.equal(unavailable.unavailable.reason, 'probeFailed');
+  assert.equal(unavailable.unavailable.message, 'Could not read OpenCode Go limits.');
+  assert.deepEqual(unavailable.windows, []);
+});
+
 test('scanOpenCodeUsageInWorker scans a temp OpenCode database off the main thread', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'golem-usage-worker-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

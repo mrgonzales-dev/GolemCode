@@ -4,12 +4,16 @@ import { RefreshCw, X } from 'lucide-react';
 import { nextFocusIndex } from '../lib/dialogFocus.js';
 import {
   formatDayShort,
+  formatLimitReset,
   formatPercent,
   formatTokens,
   formatUsd,
+  limitPaceRemainingPercent,
+  limitRemainingPercent,
   sortUsageModels,
   usageShareSegments,
 } from '../lib/usageFormat.js';
+import { formatTime } from '../lib/format.js';
 import { IconButton } from './IconButton.jsx';
 import { UsageChart } from './UsageChart.jsx';
 
@@ -21,6 +25,7 @@ const PERIOD_OPTIONS = [
 const METRIC_OPTIONS = [
   { value: 'cost', label: 'Cost' },
   { value: 'tokens', label: 'Tokens' },
+  { value: 'limits', label: 'Limits' },
 ];
 const BREAKDOWN_OPTIONS = [
   { value: 'model', label: 'Model' },
@@ -29,6 +34,7 @@ const BREAKDOWN_OPTIONS = [
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const defaultLoadSummary = (input) => window.golem.usage.summary(input);
+const defaultLoadLimits = (input) => window.golem.usage.limits(input);
 
 function Segmented({ label, options, value, onChange, disabled = false }) {
   return (
@@ -63,19 +69,30 @@ function BreadcrumbTitle() {
   );
 }
 
-export function UsageDialog({ onClose, returnFocusRef, loadSummary = defaultLoadSummary }) {
+export function UsageDialog({
+  onClose,
+  returnFocusRef,
+  loadSummary = defaultLoadSummary,
+  loadLimits = defaultLoadLimits,
+}) {
   const [days, setDays] = useState(30);
-  const [metric, setMetric] = useState('cost');
+  const [metric, setMetric] = useState('limits');
   const [breakdown, setBreakdown] = useState('model');
   const [attempt, setAttempt] = useState(0);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [limits, setLimits] = useState(null);
+  const [limitsError, setLimitsError] = useState('');
+  const [limitsRefreshing, setLimitsRefreshing] = useState(false);
+  const [limitsAttempt, setLimitsAttempt] = useState(0);
+  const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const panel = useRef(null);
   const opener = useRef(null);
   const backdropPress = useRef(false);
   const requestId = useRef(0);
+  const limitsRequestId = useRef(0);
 
   useEffect(() => {
     const root = document.getElementById('root');
@@ -116,6 +133,7 @@ export function UsageDialog({ onClose, returnFocusRef, loadSummary = defaultLoad
   }, [onClose]);
 
   useEffect(() => {
+    if (metric === 'limits') return undefined;
     let cancelled = false;
     const id = ++requestId.current;
     loadSummary({ days })
@@ -135,14 +153,35 @@ export function UsageDialog({ onClose, returnFocusRef, loadSummary = defaultLoad
     return () => {
       cancelled = true;
     };
-  }, [days, attempt, loadSummary]);
+  }, [metric, days, attempt, loadSummary]);
 
   useEffect(
     () => () => {
       requestId.current += 1;
+      limitsRequestId.current += 1;
     },
     [],
   );
+
+  useEffect(() => {
+    if (metric !== 'limits') return undefined;
+    let cancelled = false;
+    const id = ++limitsRequestId.current;
+    loadLimits({})
+      .then((value) => {
+        if (cancelled || id !== limitsRequestId.current) return;
+        setLimits(value);
+        setLimitsNow(Date.now());
+        setLimitsError('');
+      })
+      .catch(() => {
+        if (cancelled || id !== limitsRequestId.current) return;
+        setLimitsError('Could not read OpenCode Go limits.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [metric, limitsAttempt, loadLimits]);
 
   const selectDays = (nextDays) => {
     if (nextDays === days) return;
@@ -151,7 +190,34 @@ export function UsageDialog({ onClose, returnFocusRef, loadSummary = defaultLoad
     setError('');
   };
 
+  const selectMetric = (nextMetric) => {
+    if (nextMetric === metric) return;
+    setMetric(nextMetric);
+    if (nextMetric === 'limits') setLimitsError('');
+  };
+
   const refresh = () => {
+    if (metric === 'limits') {
+      if (limitsRefreshing) return;
+      const id = ++limitsRequestId.current;
+      setLimitsRefreshing(true);
+      setLimitsError('');
+      loadLimits({ refresh: true })
+        .then((value) => {
+          if (id !== limitsRequestId.current) return;
+          setLimits(value);
+          setLimitsNow(Date.now());
+        })
+        .catch(() => {
+          if (id !== limitsRequestId.current) return;
+          setLimitsError('Could not read OpenCode Go limits.');
+        })
+        .finally(() => {
+          if (id !== limitsRequestId.current) return;
+          setLimitsRefreshing(false);
+        });
+      return;
+    }
     if (refreshing) return;
     const id = ++requestId.current;
     setRefreshing(true);
@@ -173,6 +239,15 @@ export function UsageDialog({ onClose, returnFocusRef, loadSummary = defaultLoad
   };
 
   const retry = () => {
+    if (metric === 'limits') {
+      setLimitsError('');
+      if (limits) {
+        refresh();
+      } else {
+        setLimitsAttempt((value) => value + 1);
+      }
+      return;
+    }
     setError('');
     if (summary) {
       refresh();
@@ -182,8 +257,97 @@ export function UsageDialog({ onClose, returnFocusRef, loadSummary = defaultLoad
     setAttempt((value) => value + 1);
   };
 
+  const showingLimits = metric === 'limits';
   let body;
-  if (error && !summary) {
+  if (showingLimits) {
+    if (limitsError && !limits) {
+      body = (
+        <div className="usage-state" role="alert">
+          <h3>Could not read OpenCode Go limits</h3>
+          <p>{limitsError}</p>
+          <button type="button" className="usage-retry" onClick={retry}>
+            Retry
+          </button>
+        </div>
+      );
+    } else if (!limits) {
+      body = (
+        <div className="usage-state" role="status">
+          <p>Reading OpenCode Go limits…</p>
+        </div>
+      );
+    } else if (limits.unavailable) {
+      const unsupported = limits.unavailable.reason === 'unsupported';
+      const message =
+        limits.unavailable.message ||
+        (unsupported
+          ? 'OpenCode Go limits require an OpenCode Go sign-in or API key in OpenCode.'
+          : 'Could not read OpenCode Go limits.');
+      body = (
+        <div className="usage-state" role={unsupported ? undefined : 'alert'}>
+          <h3>{unsupported ? 'OpenCode Go limits unavailable' : 'Could not read OpenCode Go limits'}</h3>
+          <p>{message}</p>
+          {!unsupported ? (
+            <button type="button" className="usage-retry" onClick={retry}>
+              Retry
+            </button>
+          ) : null}
+        </div>
+      );
+    } else {
+      const windows = Array.isArray(limits.windows) ? limits.windows : [];
+      body = (
+        <div className="usage-content usage-limits-content">
+          <section className="usage-section">
+            <div className="usage-limits-head">
+              <h3 className="usage-section-title">OpenCode Go</h3>
+              <span className="usage-limits-checked">Checked {formatTime(new Date(limits.checkedAt))}</span>
+            </div>
+            {windows.length === 0 ? (
+              <div className="usage-state">
+                <p>No OpenCode Go limits reported.</p>
+              </div>
+            ) : (
+              <div className="usage-limits-list">
+                {windows.map((window) => {
+                  const remaining = limitRemainingPercent(window);
+                  const used = 100 - remaining;
+                  const pace = limitPaceRemainingPercent(window, limitsNow);
+                  const reset = formatLimitReset(window, limitsNow);
+                  return (
+                    <div key={window.id} className="usage-limit">
+                      <div className="usage-limit-top">
+                        <span className="usage-limit-label">{window.label}</span>
+                        <span className="usage-limit-value">{remaining}% left</span>
+                      </div>
+                      <div
+                        className="usage-limit-track"
+                        role="img"
+                        aria-label={`${window.label}: ${remaining}% left, ${used}% used${reset ? `, ${reset}` : ''}`}
+                      >
+                        <span className="usage-limit-fill" style={{ width: `${remaining}%` }} />
+                        {pace !== null ? (
+                          <span
+                            className="usage-limit-pace"
+                            style={{ left: `${pace}%` }}
+                            title={`Even pace: ${pace}% left`}
+                          />
+                        ) : null}
+                      </div>
+                      <div className="usage-limit-meta">
+                        <span>{used}% used</span>
+                        <span>{reset}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      );
+    }
+  } else if (error && !summary) {
     body = (
       <div className="usage-state" role="alert">
         <h3>Could not read OpenCode usage</h3>
@@ -433,37 +597,51 @@ export function UsageDialog({ onClose, returnFocusRef, loadSummary = defaultLoad
         <header className="usage-header">
           <BreadcrumbTitle />
           <div className="usage-controls">
-            <Segmented
-              label="Usage period"
-              options={PERIOD_OPTIONS}
-              value={days}
-              onChange={selectDays}
-              disabled={loading && !summary}
-            />
-            <Segmented label="Usage metric" options={METRIC_OPTIONS} value={metric} onChange={setMetric} />
+            {showingLimits ? null : (
+              <Segmented
+                label="Usage period"
+                options={PERIOD_OPTIONS}
+                value={days}
+                onChange={selectDays}
+                disabled={loading && !summary}
+              />
+            )}
+            <Segmented label="Usage metric" options={METRIC_OPTIONS} value={metric} onChange={selectMetric} />
             <IconButton
-              label={refreshing ? 'Refreshing usage' : 'Refresh usage'}
+              label={
+                showingLimits
+                  ? limitsRefreshing
+                    ? 'Refreshing limits'
+                    : 'Refresh limits'
+                  : refreshing
+                    ? 'Refreshing usage'
+                    : 'Refresh usage'
+              }
               className="usage-refresh"
-              disabled={refreshing || (loading && !summary)}
+              disabled={showingLimits ? limitsRefreshing : refreshing || (loading && !summary)}
               onClick={refresh}
             >
-              <RefreshCw size={15} className={refreshing ? 'usage-spin' : ''} aria-hidden="true" />
+              <RefreshCw
+                size={15}
+                className={(showingLimits ? limitsRefreshing : refreshing) ? 'usage-spin' : ''}
+                aria-hidden="true"
+              />
             </IconButton>
             <IconButton label="Close usage" className="usage-close" onClick={onClose}>
               <X size={16} aria-hidden="true" />
             </IconButton>
           </div>
         </header>
-        <div className="usage-scroll" aria-busy={loading || refreshing}>
-          {error && summary ? (
+        <div className="usage-scroll" aria-busy={showingLimits ? limitsRefreshing : loading || refreshing}>
+          {(error && summary) || (limitsError && limits) ? (
             <div className="usage-error" role="alert">
-              <span>{error}</span>
+              <span>{showingLimits ? limitsError : error}</span>
               <button type="button" className="usage-retry" onClick={retry}>
                 Retry
               </button>
             </div>
           ) : null}
-          {summary?.error ? (
+          {!showingLimits && summary?.error ? (
             <p className="usage-warning" role="status">
               Some OpenCode usage could not be read.
             </p>

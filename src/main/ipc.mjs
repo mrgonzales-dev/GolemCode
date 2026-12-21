@@ -74,6 +74,9 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('usage:summary', (input) =>
     getUsage().summary(input && typeof input === 'object' && !Array.isArray(input) ? input : {}),
   );
+  handle('usage:limits', (input) =>
+    getUsage().limits(input && typeof input === 'object' && !Array.isArray(input) ? input : {}),
+  );
   handle('voice:status', () => getSpeech().status());
   handle('voice:update', (input) => getSpeech().update(input));
   handle('voice:download', (modelId) => getSpeech().startDownload(modelId));

@@ -1,3 +1,4 @@
+import { readOpenCodeGoUsageLimits } from '../../engine/providers/opencode/limits.mjs';
 import { USAGE_PERIODS, normalizeUsageDays, summarizeUsage } from '../../engine/usage/summary.mjs';
 import { loadUsageRates } from './rates.mjs';
 import { scanOpenCodeUsageInWorker } from './scan.mjs';
@@ -12,6 +13,7 @@ export class UsageService {
     timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     scan = scanOpenCodeUsageInWorker,
     loadRates = () => loadUsageRates({ path: ratesPath, now }),
+    readLimits = () => readOpenCodeGoUsageLimits({ env: process.env }),
     cacheTtlMs = 30_000,
   }) {
     this.roots = roots;
@@ -20,9 +22,41 @@ export class UsageService {
     this.timeZone = timeZone;
     this.scan = scan;
     this.loadRates = loadRates;
+    this.readLimits = readLimits;
     this.cacheTtlMs = cacheTtlMs;
     this.cache = null;
     this.pending = null;
+    this.limitsCache = null;
+    this.limitsPending = null;
+  }
+
+  async limits(input = {}) {
+    const refresh = input?.refresh === true;
+    const fresh = this.limitsCache !== null && this.now() - this.limitsCache.cachedAt < this.cacheTtlMs;
+    if (!refresh && fresh) return this.limitsCache.result;
+    if (this.limitsPending) return this.limitsPending;
+    this.limitsPending = (async () => {
+      try {
+        let result;
+        try {
+          result = await this.readLimits();
+        } catch {
+          result = {
+            checkedAt: new Date(this.now()).toISOString(),
+            windows: [],
+            unavailable: {
+              reason: 'probeFailed',
+              message: 'Could not read OpenCode Go limits.',
+            },
+          };
+        }
+        this.limitsCache = { cachedAt: this.now(), result };
+        return result;
+      } finally {
+        this.limitsPending = null;
+      }
+    })();
+    return this.limitsPending;
   }
 
   async scanCached() {

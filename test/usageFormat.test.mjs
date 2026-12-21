@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   formatDayShort,
+  formatLimitReset,
   formatPercent,
   formatTokens,
   formatUsd,
+  limitPaceRemainingPercent,
+  limitRemainingPercent,
   sortUsageModels,
   usageChartPath,
   usageChartPoints,
@@ -84,6 +87,33 @@ test('usageShareSegments splits output into thinking and other output monochrome
     ],
   );
   assert.ok(segments.every((segment) => segment.color.startsWith('color-mix(')));
+});
+
+test('limit helpers report remaining percent, pace, and reset countdowns', () => {
+  const now = Date.UTC(2026, 11, 21, 12);
+  const window = {
+    usedPercent: 35,
+    windowDurationMins: 300,
+    resetsAt: new Date(now + 150 * 60_000).toISOString(),
+  };
+  assert.equal(limitRemainingPercent(window), 65);
+  assert.equal(limitRemainingPercent({ usedPercent: 120 }), 0);
+  assert.equal(limitRemainingPercent({ usedPercent: -10 }), 100);
+  assert.equal(limitPaceRemainingPercent(window, now), 50);
+  assert.equal(limitPaceRemainingPercent({ usedPercent: 35 }, now), null);
+  assert.equal(
+    limitPaceRemainingPercent({ usedPercent: 35, windowDurationMins: 0, resetsAt: window.resetsAt }, now),
+    null,
+  );
+  assert.equal(formatLimitReset(window, now), 'resets in 2h 30m');
+  assert.equal(
+    formatLimitReset({ resetsAt: new Date(now + 86_400_000 + 3 * 3_600_000).toISOString() }, now),
+    'resets in 1d 3h',
+  );
+  assert.equal(formatLimitReset({ resetsAt: new Date(now + 30_000).toISOString() }, now), 'Resets momentarily');
+  assert.equal(formatLimitReset({ resetsAt: new Date(now + 90_000).toISOString() }, now), 'resets in 1m');
+  assert.equal(formatLimitReset({ resetsAt: new Date(now - 1000).toISOString() }, now), 'resets now');
+  assert.equal(formatLimitReset({}, now), '');
 });
 
 test('sortUsageModels sorts by selected metric with unpriced models last for cost', () => {

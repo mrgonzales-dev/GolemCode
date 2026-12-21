@@ -36,10 +36,10 @@ GolemCode looks for OpenCode in `~/.opencode/bin` and `PATH`. Set `GOLEMCODE_OPE
 
 - **Projects and threads** — folder projects, searchable sidebar, and per-chat model, effort, and permission mode.
 - **Parallel agents** — spawn helpers in the same project, follow live transcripts, then take over or hand off. Root threads also expose GolemCode MCP tools (`spawn_agent`, `agent_status`, `agent_cancel`) so a model can start, inspect, and cancel app-owned sub-agents with inherited context, optional model override, and completion wakes.
-- **Workspace overview** — live cards for every thread with scrollable summaries, status, file changes, a project quick composer, and a footer message icon on each node to send a follow-up to that thread (busy threads queue; voice input included). The header action **Update node** regenerates both the node's title and summary together in one request; the summary shimmers while updating and blur-fades in when refreshed. Nodes without a summary show a **Generate summary** button.
+- **Workspace overview** — live cards for every thread with scrollable summaries, status, file changes, a project quick composer, and a footer message icon on each node to send a follow-up to that thread (steers a busy thread, voice input included). The header action **Update node** regenerates both the node's title and summary together in one request; the summary shimmers while updating and blur-fades in when refreshed. Nodes without a summary show a **Generate summary** button.
 - **Steer or queue** — send follow-ups into a running turn or line them up behind it.
 - **Local voice** — on-device dictation with a floating waveform pill; audio never leaves your computer.
-- **Usage and cost** — 7/30/90-day token totals, estimated cost, charts, and breakdowns from local OpenCode data.
+- **Usage** — **Limits** is the default view, showing OpenCode Go rolling session, weekly, and monthly quotas with reset countdowns; switch to **Cost** or **Tokens** for 7/30/90-day totals, estimated cost, charts, and breakdowns from local OpenCode data.
 - **Polished core** — streamed thinking, tool approvals, inline diffs, image attachments, folded turns, minimap, and crash recovery.
 
 ## Screenshots

@@ -182,6 +182,42 @@ export function usageShareSegments(totals = {}) {
   ];
 }
 
+export function limitRemainingPercent(window) {
+  const used = typeof window?.usedPercent === 'number' && Number.isFinite(window.usedPercent) ? window.usedPercent : 0;
+  return Math.round(100 - Math.max(0, Math.min(100, used)));
+}
+
+export function limitPaceRemainingPercent(window, now = Date.now()) {
+  const resetsAt = typeof window?.resetsAt === 'string' ? Date.parse(window.resetsAt) : NaN;
+  const durationMins = window?.windowDurationMins;
+  if (
+    !Number.isFinite(resetsAt) ||
+    typeof durationMins !== 'number' ||
+    !Number.isFinite(durationMins) ||
+    durationMins <= 0 ||
+    !Number.isFinite(now)
+  ) {
+    return null;
+  }
+  const length = durationMins * 60_000;
+  const elapsed = Math.max(0, Math.min(1, (length - (resetsAt - now)) / length));
+  return Math.round((1 - elapsed) * 100);
+}
+
+export function formatLimitReset(window, now = Date.now()) {
+  const resetsAt = typeof window?.resetsAt === 'string' ? Date.parse(window.resetsAt) : NaN;
+  if (!Number.isFinite(resetsAt)) return '';
+  if (resetsAt <= now) return 'resets now';
+  const remaining = resetsAt - now;
+  if (remaining < 60_000) return 'Resets momentarily';
+  const days = Math.floor(remaining / 86_400_000);
+  const hours = Math.floor((remaining % 86_400_000) / 3_600_000);
+  const minutes = Math.floor((remaining % 3_600_000) / 60_000);
+  if (days > 0) return `resets in ${days}d ${hours}h`;
+  if (hours > 0) return `resets in ${hours}h ${minutes}m`;
+  return `resets in ${Math.max(1, minutes)}m`;
+}
+
 export function sortUsageModels(models, metric) {
   const list = Array.isArray(models) ? [...models] : [];
   const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);

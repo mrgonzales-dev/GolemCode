@@ -478,6 +478,77 @@
 .usage-retry:hover {
   background: var(--panel);
 }
+.usage-limits-content {
+  max-width: 44rem;
+}
+.usage-limits-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.usage-limits-checked {
+  color: var(--soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-limits-list {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin-top: 4px;
+}
+.usage-limit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.usage-limit-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.usage-limit-label {
+  color: var(--secondary);
+  font-size: 13px;
+}
+.usage-limit-value {
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.usage-limit-track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 28%, var(--canvas));
+}
+.usage-limit-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--primary) 72%, var(--canvas));
+}
+.usage-limit-pace {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 1px var(--canvas);
+}
+.usage-limit-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .usage-sr-only {
   position: absolute;
   width: 1px;
