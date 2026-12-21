@@ -775,6 +775,16 @@ export function App() {
                   Retry
                 </button>
               )}
+              {state.storageRecoverable && (
+                <button
+                  className="notice-action"
+                  type="button"
+                  onClick={() => void run(() => api.recoverStorage())}
+                  title="The unreadable file is kept as a backup"
+                >
+                  Start fresh
+                </button>
+              )}
               {localError && (
                 <IconButton label="Dismiss notice" onClick={() => setLocalError('')}>
                   <X size={14} />

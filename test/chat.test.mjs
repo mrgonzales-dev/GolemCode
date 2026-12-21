@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -644,4 +644,53 @@ test('opening an existing chat does not overwrite the persisted workspace', asyn
   assert.equal(updated.load().defaultDirectory, '/work');
   updated.close();
   chat.close();
+});
+
+test('corrupt chat database can be recovered while preserving the original file', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  await writeFile(path, 'not a database');
+  const chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  assert.match(chat.snapshot().storageError, /could not be opened/);
+  assert.equal(chat.snapshot().storageRecoverable, true);
+  await chat.recoverStorage();
+  assert.equal(chat.snapshot().storageError, undefined);
+  assert.equal(chat.snapshot().storageRecoverable, false);
+  assert.deepEqual(chat.snapshot().history, []);
+  const backups = (await readdir(dir)).filter((name) => name.startsWith('chats.db.corrupt-'));
+  assert.equal(backups.length, 1);
+  assert.equal(await readFile(join(dir, backups[0]), 'utf8'), 'not a database');
+  chat.close();
+});
+
+test('corrupt legacy JSON can be recovered while preserving the original file', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const legacy = join(dir, 'chats.json');
+  await writeFile(legacy, '{ not json');
+  const chat = new Chat(adapterStub, join(dir, 'chats.db'), dir);
+  await chat.init();
+  assert.equal(chat.snapshot().storageRecoverable, true);
+  await chat.recoverStorage();
+  assert.equal(chat.snapshot().storageError, undefined);
+  assert.equal(chat.snapshot().storageRecoverable, false);
+  const backups = (await readdir(dir)).filter((name) => name.startsWith('chats.json.corrupt-'));
+  assert.equal(backups.length, 1);
+  assert.equal(await readFile(join(dir, backups[0]), 'utf8'), '{ not json');
+  chat.close();
+});
+
+test('recovery keeps records read-only when the unreadable file cannot be moved', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  await writeFile(path, 'not a database');
+  const chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  await rm(dir, { recursive: true, force: true });
+  await assert.rejects(chat.recoverStorage(), /could not move/i);
+  assert.equal(chat.snapshot().storageRecoverable, true);
+  assert.match(chat.snapshot().storageError, /could not move/i);
 });

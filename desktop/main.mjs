@@ -114,6 +114,7 @@ void app
     handle('chat:open', (id) => chat.open(id));
     handle('chat:remove', (id) => chat.remove(id));
     handle('chat:rename', (input) => chat.rename(input.id, input.title));
+    handle('chat:recover-storage', () => chat.recoverStorage());
     handle('chat:pick-files', pickFiles);
     handle('chat:folder', async () => {
       if (chat.run) throw new Error('Stop the running turn before changing workspaces.');

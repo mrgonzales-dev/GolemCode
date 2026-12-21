@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, renameSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { Store } from './store.mjs';
 
@@ -116,8 +117,19 @@ export class Chat {
 
   async init() {
     try {
-      this.store = new Store(this.path);
-      this.store.importLegacy(join(dirname(this.path), 'chats.json'));
+      try {
+        this.store = new Store(this.path);
+      } catch (error) {
+        this.storageFailure = 'db';
+        throw error;
+      }
+      const legacy = join(dirname(this.path), 'chats.json');
+      try {
+        this.store.importLegacy(legacy);
+      } catch (error) {
+        this.storageFailure = 'legacy';
+        throw error;
+      }
       const data = this.store.load();
       this.records = data.records;
       this.defaultDirectory = data.defaultDirectory ?? this.defaultDirectory;
@@ -134,6 +146,7 @@ export class Chat {
           }
         }
       }
+      this.storageFailure = undefined;
     } catch {
       this.store?.close();
       this.store = undefined;
@@ -152,6 +165,7 @@ export class Chat {
       connection: this.connection,
       error: this.error,
       storageError: this.storageError,
+      storageRecoverable: Boolean(this.readOnlyRecords),
       busy: Boolean(this.run),
       history: this.records.map(({ id, title, updated, directory }) => ({ id, title, updated, directory })),
     });
@@ -181,6 +195,40 @@ export class Chat {
 
   persistItem(turn, item) {
     this.persist((store) => store.saveItem(turn.id, item, turn.items.indexOf(item)));
+  }
+
+  async recoverStorage() {
+    if (!this.readOnlyRecords) return;
+    if (this.run) throw new Error('Stop the running turn before recovering chat history.');
+    this.store?.close();
+    this.store = undefined;
+    const suffix = '.corrupt-' + Date.now();
+    const failure = this.storageFailure ?? 'db';
+    const targets =
+      failure === 'legacy'
+        ? [join(dirname(this.path), 'chats.json')]
+        : [this.path, ...[this.path + '-wal', this.path + '-shm'].filter((name) => existsSync(name))];
+    try {
+      for (const target of targets) renameSync(target, target + suffix);
+    } catch {
+      this.storageError = 'Could not move the unreadable chat file aside.';
+      this.emit();
+      throw new Error(this.storageError);
+    }
+    try {
+      this.store = new Store(this.path);
+    } catch {
+      this.storageError = 'Chat records could not be opened. The original file was preserved.';
+      this.emit();
+      throw new Error(this.storageError);
+    }
+    this.records = [];
+    this.current = blank(this.defaultDirectory);
+    this.readOnlyRecords = false;
+    this.storageError = undefined;
+    this.storageFailure = undefined;
+    this.persist((store) => store.setDefaultDirectory(this.defaultDirectory));
+    this.emit();
   }
 
   close() {

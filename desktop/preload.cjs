@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('golem', {
   open: (id) => call('chat:open', id),
   remove: (id) => call('chat:remove', id),
   rename: (id, title) => call('chat:rename', { id, title }),
+  recoverStorage: () => call('chat:recover-storage'),
   pickFiles: (limit) => call('chat:pick-files', limit),
   folder: () => call('chat:folder'),
   window: (action) => call('window:control', action),
