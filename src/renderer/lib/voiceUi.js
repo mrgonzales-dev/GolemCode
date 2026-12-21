@@ -53,12 +53,19 @@ export function dictationSubmitMode({ phase, pendingSend }) {
   return 'normal';
 }
 
-export function dictationSubmitCopy({ mode, phase }) {
+export function dictationSubmitCopy({ mode, phase, spawnMode = false }) {
   if (mode === 'pending') {
-    return { label: 'Sending after dictation…', title: 'Sending after dictation…' };
+    const copy = spawnMode ? 'Spawning agent after dictation…' : 'Sending after dictation…';
+    return { label: copy, title: copy };
   }
   if (mode === 'queue') {
-    const copy = phase === 'recording' ? 'Stop dictating and send' : 'Send when dictation finishes';
+    const copy = spawnMode
+      ? phase === 'recording'
+        ? 'Stop dictating and spawn agent'
+        : 'Spawn agent when dictation finishes'
+      : phase === 'recording'
+        ? 'Stop dictating and send'
+        : 'Send when dictation finishes';
     return { label: copy, title: copy };
   }
   return null;
