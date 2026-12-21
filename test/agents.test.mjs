@@ -158,6 +158,7 @@ function seedWorkspace(path, dir, agents = [], options = {}) {
       session: agent.session,
       selection: agent.selection ?? model,
       permission: agent.permission,
+      ...(agent.origin ? { origin: agent.origin } : {}),
     });
     for (const [index, turn] of (agent.turns ?? []).entries()) store.saveTurn(agent.id, turn, index);
   }
@@ -1400,6 +1401,114 @@ test('spawnAgent while busy keeps live handoff and adds the child attachments', 
   assert.deepEqual(saved.turns[0].attachments, ['notes.txt']);
   stored.close();
   assert.deepEqual(chat.current.turns[1].attachments, []);
+  chat.close();
+});
+
+test('spawnAgentForRoot spawns under explicit root while another chat and agent are selected', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', parentId: 'other-root', session: 'agent-session-1' }], {
+    root: { selection: model },
+    rootTurns: [
+      {
+        id: 'root-turn',
+        text: 'completed root work',
+        attachments: [],
+        status: 'completed',
+        created: 1,
+        finished: 2,
+        items: [{ id: 'x', kind: 'text', text: 'done' }],
+      },
+    ],
+    extraRoots: [
+      {
+        id: 'other-root',
+        title: 'Other thread',
+        session: 'other-root-session',
+        selection: model,
+      },
+    ],
+  });
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  chat.open('other-root');
+  chat.selectAgent('agent-1');
+
+  const result = await chat.spawnAgentForRoot({ parentId: 'root', query: 'scope task' });
+  assert.equal(result.title, 'scope task');
+  assert.equal(result.status, 'running');
+  assert.equal(result.parentId, 'root');
+  assert.equal(chat.current.id, 'other-root');
+  assert.equal(chat.snapshot().selectedAgentId, 'agent-1');
+  assert.deepEqual(harness.calls.forks, [['root-session', {}]]);
+  assert.equal(harness.calls.prompts.at(-1)[1].text, 'scope task');
+  const agent = chat.agents.find((entry) => entry.id === result.id);
+  assert.equal(agent.parentId, 'root');
+  assert.equal(agent.origin, 'mcp');
+  assert.deepEqual(agent.selection, model);
+  const stored = new Store(path);
+  assert.equal(stored.load().agents.find((entry) => entry.id === result.id).origin, 'mcp');
+  stored.close();
+  chat.close();
+});
+
+test('spawnAgentForRoot accepts title and validated model override', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [], {
+    root: { selection: model },
+    rootTurns: [
+      {
+        id: 'root-turn',
+        text: 'completed root work',
+        attachments: [],
+        status: 'completed',
+        created: 1,
+        finished: 2,
+        items: [{ id: 'x', kind: 'text', text: 'done' }],
+      },
+    ],
+  });
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+
+  const result = await chat.spawnAgentForRoot({
+    parentId: 'root',
+    query: 'override task',
+    title: '  Custom   name  ',
+    model: { ...model, variant: 'high' },
+  });
+  assert.equal(result.title, 'Custom name');
+  const agent = chat.agents.find((entry) => entry.id === result.id);
+  assert.deepEqual(agent.selection, { providerID: 'test', id: 'demo', variant: 'high' });
+  assert.deepEqual(harness.calls.selects.at(-1), ['forked-1', { providerID: 'test', id: 'demo', variant: 'high' }]);
+  chat.close();
+});
+
+test('spawnAgentForRoot rejects unknown parent and invalid model without creating records', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [], {
+    root: { selection: model },
+  });
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+
+  await assert.rejects(chat.spawnAgentForRoot({ parentId: 'missing', query: 'x' }), /Thread is unavailable/);
+  await assert.rejects(
+    chat.spawnAgentForRoot({ parentId: 'root', query: 'x', model: { providerID: 'missing', id: 'none' } }),
+    /Choose an available model/,
+  );
+  assert.equal(chat.agents.length, 0);
+  assert.equal(harness.calls.forks.length, 0);
+  assert.equal(harness.calls.creates.length, 0);
+  assert.equal(harness.calls.prompts.length, 0);
   chat.close();
 });
 

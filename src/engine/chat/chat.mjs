@@ -16,6 +16,7 @@ import {
   removeAgent,
   selectAgent,
   spawnAgent,
+  spawnAgentForRoot,
 } from './agents.mjs';
 import { prepareAttachments } from './attachments.mjs';
 import { MAX_CHILD_DEPTH, applyRunEvent } from './events.mjs';
@@ -1422,6 +1423,10 @@ export class Chat {
 
   async spawnAgent(input) {
     return spawnAgent(this, input);
+  }
+
+  async spawnAgentForRoot(input = {}) {
+    return spawnAgentForRoot(this, input.parentId, input);
   }
 
   async reply({ id, decision, answer }) {

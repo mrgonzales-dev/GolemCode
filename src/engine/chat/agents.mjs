@@ -332,20 +332,26 @@ function draftProjectIdFor(chat, id) {
   return null;
 }
 
-export async function spawnAgent(chat, { query, model, attachments = [] } = {}) {
-  if (chat.selectedAgentId) throw new Error('Spawn agents from the main thread.');
+export function rootRecordFor(chat, rootId) {
+  if (!rootId) return null;
+  const persisted = (chat.records ?? []).find((record) => record.id === rootId && !record.parentId);
+  if (persisted) return persisted;
+  if (chat.current?.id === rootId && !chat.current.parentId) return chat.current;
+  return null;
+}
+
+async function spawnAgentRecord(chat, parent, { query, model, attachments = [], title } = {}, { origin, inheritModel } = {}) {
   const cleanQuery = String(query ?? '').trim();
   if (!cleanQuery && !(Array.isArray(attachments) && attachments.length)) {
     throw new Error('Write what the agent should do after /spawn.');
   }
   if (cleanQuery.length > 64_000) throw new Error('Keep the message under 64,000 characters.');
-  const parent = chat.current;
-  if (!parent) throw new Error('Thread is unavailable.');
   const parentRun = chat.runs?.get(parent.id);
   if (parentRun && (parentRun.kind !== 'prompt' || !parentRun.dispatched || !parentRun.accepted)) {
     throw new Error('Wait for the current operation to finish before spawning an agent.');
   }
-  const prepared = chat.resolveMessage({ text: cleanQuery, attachments, model });
+  const requestedModel = model ?? (inheritModel ? parent.selection : undefined);
+  const prepared = chat.resolveMessage({ text: cleanQuery, attachments, model: requestedModel });
   const { entry, selection, prompt, files, names, context, media } = prepared;
   const permission = permissionLevel(parent.permission ?? 'full-access');
 
@@ -375,12 +381,13 @@ export async function spawnAgent(chat, { query, model, attachments = [] } = {}) 
     parentId: parent.id,
     projectId: parent.projectId,
     directory: parent.directory,
-    title: agentTitle(prompt || names[0]),
+    title: agentTitle(title || prompt || names[0]),
     updated: now,
     created: now,
     session: childSession,
     selection,
     permission,
+    ...(origin ? { origin } : {}),
     turns: [],
     queue: [],
     queueHeld: false,
@@ -424,7 +431,13 @@ export async function spawnAgent(chat, { query, model, attachments = [] } = {}) 
       },
       agent,
     );
-    return { id: agent.id, title: agent.title };
+    const requestedTitle = title ? agentTitle(title) : null;
+    if (requestedTitle && agent.title !== requestedTitle) {
+      agent.title = requestedTitle;
+      chat.persistChat(agent);
+      chat.emit();
+    }
+    return agent;
   } catch (error) {
     if (agentAdded) {
       chat.agents = chat.agents.filter((entry) => entry !== agent);
@@ -453,4 +466,24 @@ export async function spawnAgent(chat, { query, model, attachments = [] } = {}) 
     chat.emit();
     throw error;
   }
+}
+
+export async function spawnAgent(chat, input = {}) {
+  if (chat.selectedAgentId) throw new Error('Spawn agents from the main thread.');
+  const parent = chat.current;
+  if (!parent) throw new Error('Thread is unavailable.');
+  const agent = await spawnAgentRecord(chat, parent, input, {});
+  return { id: agent.id, title: agent.title };
+}
+
+export async function spawnAgentForRoot(chat, rootId, input = {}) {
+  const parent = rootRecordFor(chat, rootId);
+  if (!parent) throw new Error('Thread is unavailable.');
+  const agent = await spawnAgentRecord(chat, parent, input, { origin: 'mcp', inheritModel: true });
+  return {
+    id: agent.id,
+    title: agent.title,
+    status: agentStatus(chat, agent),
+    parentId: agent.parentId,
+  };
 }
