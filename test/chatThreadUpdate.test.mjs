@@ -361,7 +361,7 @@ test('requestThreadSummaryUpdate returns immediately while generation runs and e
   assert.equal(harness.calls.generated.length, 1);
 });
 
-test('auto updates turns 1-5 immediately with one call updating both title and summary', async (t) => {
+test('auto update generates the first summary immediately and does not refresh on later replies', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');
   seedWorkspace(path, dir, { selection });
@@ -378,29 +378,45 @@ test('auto updates turns 1-5 immediately with one call updating both title and s
   await chat.refresh();
   chat.setAgentPoke({ enabled: false });
 
-  for (let turn = 1; turn <= 5; turn += 1) {
-    await chat.send({ text: 'user task ' + turn, model });
-    harness.emit('session.text.ended', {
-      sessionID: 'root-session',
-      assistantMessageID: 'a' + turn,
-      ordinal: 0,
-      text: 'assistant reply ' + turn,
-    });
-    harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
-    await settleUntil(() => harness.calls.generated.length === turn && !chat.snapshot().summaryRegenerating);
-    assert.equal(harness.calls.generated.length, turn);
-    assert.equal(chat.snapshot().current.summary, 'Summary for turn ' + turn + '.');
-    assert.equal(chat.snapshot().current.title, 'Title ' + turn);
-    assert.equal(chat.snapshot().current.titleSource, 'generated');
-  }
+  await chat.send({ text: 'user task 1', model });
+  harness.emit('session.text.ended', {
+    sessionID: 'root-session',
+    assistantMessageID: 'a1',
+    ordinal: 0,
+    text: 'assistant reply 1',
+  });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await settleUntil(() => harness.calls.generated.length === 1 && !chat.snapshot().summaryRegenerating);
+  assert.equal(harness.calls.generated.length, 1);
+  assert.equal(chat.snapshot().current.summary, 'Summary for turn 1.');
+  assert.equal(chat.snapshot().current.title, 'Title 1');
+  assert.equal(chat.snapshot().current.titleSource, 'generated');
+
+  await chat.send({ text: 'user task 2', model });
+  harness.emit('session.text.ended', {
+    sessionID: 'root-session',
+    assistantMessageID: 'a2',
+    ordinal: 0,
+    text: 'assistant reply 2',
+  });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await settleUntil(
+    () => chat.snapshot().current.turns.length === 2 && chat.snapshot().current.turns[1].status === 'completed',
+  );
+  await new Promise((resolveTick) => setTimeout(resolveTick, 25));
+  assert.equal(harness.calls.generated.length, 1);
+  assert.equal(chat.snapshot().current.summary, 'Summary for turn 1.');
+  assert.equal(chat.snapshot().current.title, 'Title 1');
 });
 
-test('auto update after turn 5 waits for idle, resets on activity, and manual updates cancel the idle timer', async (t) => {
+test('auto update with an existing summary waits for idle, resets on activity, and manual updates cancel the idle timer', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');
   seedWorkspace(path, dir, {
     selection,
     turns: [1, 2, 3, 4, 5].map((index) => seededTurn(index)),
+    summary: 'Existing summary.',
+    summaryUpdated: 50,
   });
   let count = 0;
   const harness = makeHarness({
@@ -462,7 +478,7 @@ test('auto update after turn 5 waits for idle, resets on activity, and manual up
   assert.equal(chat.snapshot().current.title, 'Idle title 2');
 });
 
-test('automatic updates arriving during an in-flight update coalesce into one pending rerun', async (t) => {
+test('automatic updates arriving during an in-flight update coalesce into one pending idle rerun', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');
   seedWorkspace(path, dir, { selection });
@@ -474,10 +490,14 @@ test('automatic updates arriving during an in-flight update coalesce into one pe
       }),
   });
   const chat = new Chat(harness.adapter, path, dir);
-  t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
   chat.setAgentPoke({ enabled: false });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => {
+    chat.close();
+    t.mock.timers.reset();
+  });
 
   await chat.send({ text: 'first task', model });
   harness.emit('session.text.ended', {
@@ -487,7 +507,7 @@ test('automatic updates arriving during an in-flight update coalesce into one pe
     text: 'first reply',
   });
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
-  await settleUntil(() => gates.length === 1 && chat.snapshot().summaryRegenerating);
+  await settleMicrotasks(() => gates.length === 1 && chat.snapshot().summaryRegenerating);
   await chat.send({ text: 'second task', model });
   harness.emit('session.text.ended', {
     sessionID: 'root-session',
@@ -496,14 +516,18 @@ test('automatic updates arriving during an in-flight update coalesce into one pe
     text: 'second reply',
   });
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
-  await settleUntil(
+  await settleMicrotasks(
     () => chat.snapshot().current.turns.length === 2 && chat.snapshot().current.turns[1].status === 'completed',
   );
 
   gates[0](json('First title', 'First summary.'));
-  await settleUntil(() => gates.length === 2 && chat.snapshot().summaryRegenerating);
+  await settleMicrotasks(() => !chat.snapshot().summaryRegenerating);
+  assert.equal(gates.length, 1);
+  assert.equal(chat.snapshot().current.summary, 'First summary.');
+  t.mock.timers.tick(60_000);
+  await settleMicrotasks(() => gates.length === 2 && chat.snapshot().summaryRegenerating);
   gates[1](json('Second title', 'Second summary.'));
-  await settleUntil(
+  await settleMicrotasks(
     () => chat.snapshot().current.summary === 'Second summary.' && !chat.snapshot().summaryRegenerating,
   );
   assert.equal(harness.calls.generated.length, 2);

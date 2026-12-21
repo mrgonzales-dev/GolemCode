@@ -948,8 +948,7 @@ export class Chat {
   scheduleIdleSummary(record) {
     if (this.closing || !record || record.parentId) return;
     this.cancelIdleSummary(record.id);
-    const turns = record.turns ?? [];
-    if (turns.length <= 5 || !hasCompletedSummaryContext(record)) return;
+    if (!hasCompletedSummaryContext(record)) return;
     if (this.summaryTreeBusy(record)) return;
     const timer = setTimeout(() => {
       if (this.summaryIdleTimers?.get(record.id) !== timer) return;
@@ -963,7 +962,7 @@ export class Chat {
   runIdleSummary(recordId) {
     if (this.closing) return;
     const record = this.summaryRootRecord(recordId);
-    if (!record || (record.turns?.length ?? 0) <= 5) return;
+    if (!record) return;
     if (!hasCompletedSummaryContext(record) || this.summaryTreeBusy(record)) return;
     const existing = this.threadUpdates.get(record.id);
     if (existing) {
@@ -1143,8 +1142,7 @@ export class Chat {
       if (!this.closing) this.emit();
       if (pending && !this.closing) {
         const live = this.summaryRootRecord(record.id);
-        if (live && (live.turns?.length ?? 0) > 5) this.scheduleIdleSummary(live);
-        else void this.requestThreadSummaryUpdate(record.id, { automatic: true });
+        if (live) this.scheduleIdleSummary(live);
       }
     }
     return result;
@@ -1157,15 +1155,18 @@ export class Chat {
     const latest = turns.at(-1);
     if (!latest || latest.status !== 'completed') return;
     if (!hasCompletedSummaryContext(record)) return;
-    if (turns.length > 5) {
-      this.scheduleIdleSummary(record);
-      return;
+    const hasSummary = typeof record.summary === 'string' && record.summary.trim().length > 0;
+    if (!hasSummary) {
+      if (this.summaryAutoAttempts.has(latest.id)) return;
+      this.summaryAutoAttempts.add(latest.id);
     }
-    if (this.summaryAutoAttempts.has(latest.id)) return;
-    this.summaryAutoAttempts.add(latest.id);
     const existing = this.threadUpdates.get(record.id);
     if (existing) {
       existing.pending = true;
+      return;
+    }
+    if (hasSummary) {
+      this.scheduleIdleSummary(record);
       return;
     }
     this.requestThreadSummaryUpdate(record.id, { automatic: true });
