@@ -119,11 +119,6 @@ test('folder selection creates or reuses projects and opens a chat in the projec
   chat.openProject(another.project.id);
   assert.equal(chat.snapshot().currentProjectId, another.project.id);
   assert.equal(chat.snapshot().current.directory, other);
-  const renamed = chat.renameProject(another.project.id, '  Other   Name ');
-  assert.equal(renamed.title, 'Other Name');
-  assert.throws(() => chat.renameProject(another.project.id, '   '), /80 characters/);
-  assert.throws(() => chat.renameProject('missing', 'x'), /unavailable/);
-
   const removed = chat.deleteProject(another.project.id);
   assert.equal(removed.id, another.project.id);
   assert.deepEqual(removed.deletedChatIds, []);

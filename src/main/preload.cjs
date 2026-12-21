@@ -33,7 +33,6 @@ contextBridge.exposeInMainWorld('golem', {
     pickFolder: () => call('projects:pick-folder'),
     create: (input) => call('projects:create', input),
     newChat: (projectId) => call('projects:new-chat', projectId),
-    rename: (input) => call('projects:rename', input),
     remove: (input) => call('projects:delete', input),
     open: (id) => call('projects:open', id),
   },

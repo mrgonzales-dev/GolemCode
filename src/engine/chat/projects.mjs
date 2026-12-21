@@ -175,18 +175,6 @@ export function createProject(chat, { workspaceRoot, title } = {}) {
   return result;
 }
 
-export function renameProject(chat, id, title) {
-  const project = chat.projects.find((entry) => entry.id === id);
-  if (!project) throw new Error('Project is unavailable.');
-  const clean = normalizeProjectTitle(title);
-  const updated = { ...project, title: clean, updated: Date.now() };
-  saveProjectRecord(chat, updated);
-  chat.projects = chat.projects.map((entry) => (entry.id === id ? updated : entry));
-  sortProjects(chat);
-  chat.emit();
-  return updated;
-}
-
 export function activateChat(chat, chatRecord) {
   const changed = chatRecord.directory !== chat.current.directory;
   chat.compaction = undefined;

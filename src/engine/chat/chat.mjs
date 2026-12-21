@@ -18,7 +18,6 @@ import {
   openProject,
   projectDraftsForSnapshot,
   removeChat,
-  renameProject,
 } from './projects.mjs';
 import { interruptForClose, prepareRecoveryOnInit, resumeInterruptedTurn } from './recovery.mjs';
 import {
@@ -301,10 +300,6 @@ export class Chat {
 
   createProject(input) {
     return createProject(this, input);
-  }
-
-  renameProject(id, title) {
-    return renameProject(this, id, title);
   }
 
   deleteProject(id, options) {

@@ -25,7 +25,6 @@ export function ProjectSidebar({
   onNewChat,
   onOpenChat,
   onAddProject,
-  onRenameProject,
   onDeleteProject,
   onRenameChat,
   onRemoveChat,
@@ -143,7 +142,6 @@ export function ProjectSidebar({
                   busy={busy}
                   onToggle={() => onToggleProject(project.id)}
                   onNewChat={() => handleNewChat(project.id)}
-                  onRename={(title) => onRenameProject(project.id, title)}
                   onDelete={() => setDeleteTarget({ id: project.id, title: project.title, chatCount: chats.length })}
                 />
                 {expanded && (

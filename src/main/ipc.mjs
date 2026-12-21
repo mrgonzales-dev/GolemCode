@@ -54,7 +54,6 @@ export function registerIpc({ getWindow, getChat, getAdapter, trustedUrl }) {
   });
   handle('projects:create', (input) => getChat().createProject(input));
   handle('projects:new-chat', (projectId) => getChat().newChat(projectId));
-  handle('projects:rename', (input) => getChat().renameProject(input?.id, input?.title));
   handle('projects:delete', (input) => getChat().deleteProject(input?.id, { force: input?.force === true }));
   handle('projects:open', (id) => getChat().openProject(id));
   handle('window:control', (action) => {

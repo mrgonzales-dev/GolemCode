@@ -479,10 +479,6 @@ export function App() {
     });
   }
 
-  function renameProject(id, title) {
-    return run(() => api.projects.rename({ id, title }));
-  }
-
   function deleteProject(id, chatCount) {
     return run(async () => {
       const wasCurrentProject = state.currentProjectId === id;
@@ -600,7 +596,6 @@ export function App() {
             onNewChat={startSidebarNewChat}
             onOpenChat={openSidebarChat}
             onAddProject={addProject}
-            onRenameProject={renameProject}
             onDeleteProject={deleteProject}
             onRenameChat={renameChat}
             onRemoveChat={removeChat}
