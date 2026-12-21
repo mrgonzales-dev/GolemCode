@@ -193,3 +193,26 @@ test('background compaction is configurable on OpenCode 2.3.1 and later', () => 
   });
   assert.equal(withoutBackgroundCompaction('{ env:unresolved }'), undefined);
 });
+
+test('steer posts a delivery:steer prompt with the caller inbox id', async () => {
+  const { adapter, requests, close } = await serve((req, res) => json(res, 200, { data: { id: 'msg_steer_1' } }));
+  const result = await adapter.steer('ses_1', 'msg_steer_1', { text: 'change course', files: [] });
+  assert.equal(requests[0].method, 'POST');
+  assert.equal(requests[0].url, '/api/session/ses_1/prompt');
+  assert.deepEqual(JSON.parse(requests[0].body), {
+    text: 'change course',
+    files: [],
+    id: 'msg_steer_1',
+    delivery: 'steer',
+  });
+  assert.equal(result.data.id, 'msg_steer_1');
+  await close();
+});
+
+test('cancelInbox deletes the queued inbox entry', async () => {
+  const { adapter, requests, close } = await serve((req, res) => res.writeHead(204).end());
+  await adapter.cancelInbox('ses_1', 'msg_steer_1');
+  assert.equal(requests[0].method, 'DELETE');
+  assert.equal(requests[0].url, '/api/session/ses_1/inbox/msg_steer_1');
+  await close();
+});
