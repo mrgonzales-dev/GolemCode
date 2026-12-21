@@ -250,6 +250,62 @@ export class OpenCode {
     return this.request(this.sessionPath(id, '/prompt'), { method: 'POST', body, timeout: 30_000 });
   }
 
+  async generateText({ directory, model, prompt, timeoutMs = 45_000 } = {}) {
+    if (typeof directory !== 'string' || !directory.trim()) {
+      throw new Error('Text generation requires a directory.');
+    }
+    if (typeof prompt !== 'string' || !prompt.trim()) {
+      throw new Error('Text generation requires a prompt.');
+    }
+    let sessionId;
+    let events;
+    let timer;
+    let settled = false;
+    let resolveOutcome;
+    let rejectOutcome;
+    const outcome = new Promise((resolve, reject) => {
+      resolveOutcome = resolve;
+      rejectOutcome = reject;
+    });
+    const texts = new Map();
+    const settle = (error, text) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (error) rejectOutcome(error);
+      else resolveOutcome(text);
+    };
+    timer = setTimeout(() => settle(new Error('The model did not generate a title in time.')), timeoutMs);
+    try {
+      events = await this.connectEvents(
+        (event) => {
+          const data = event?.data;
+          if (!sessionId || data?.sessionID !== sessionId) return;
+          if (event.type === 'session.text.ended' && typeof data.text === 'string') {
+            texts.set(`${data.assistantMessageID ?? 'a'}:${data.ordinal ?? 0}`, data.text);
+          } else if (event.type === 'session.execution.succeeded') {
+            settle(null, [...texts.values()].join('\n').trim());
+          } else if (event.type === 'session.execution.failed') {
+            const message = String(data.error?.message || 'The model failed to generate a title.').slice(0, 300);
+            settle(new Error(message));
+          } else if (event.type === 'session.execution.interrupted') {
+            settle(new Error('The model stopped while generating a title.'));
+          }
+        },
+        (error) => settle(new Error(error?.message || 'The OpenCode event stream was lost.')),
+      );
+      if (settled) return await outcome;
+      sessionId = await this.create(directory, model, [{ action: '*', resource: '*', effect: 'deny' }]);
+      if (settled) return await outcome;
+      await this.prompt(sessionId, { text: prompt });
+      return await outcome;
+    } finally {
+      if (timer) clearTimeout(timer);
+      events?.close();
+      if (sessionId) await this.remove(sessionId).catch(() => {});
+    }
+  }
+
   steer(id, inboxID, body) {
     return this.request(this.sessionPath(id, '/prompt'), {
       method: 'POST',
