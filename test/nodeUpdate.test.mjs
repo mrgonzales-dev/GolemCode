@@ -10,6 +10,9 @@ test('buildNodeUpdatePrompt asks for strict JSON title and summary from thread c
   assert.match(prompt, /strict JSON/i);
   assert.match(prompt, /"title"/);
   assert.match(prompt, /"summary"/);
+  assert.match(prompt, /fresh, specific title/i);
+  assert.match(prompt, /different from the current title/i);
+  assert.match(prompt, /Thread: Old/);
   assert.match(prompt, /Fix login/);
 });
 

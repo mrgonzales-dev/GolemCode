@@ -9,6 +9,7 @@ export function buildNodeUpdatePrompt(chatRecord, options = {}) {
     NODE_UPDATE_PROMPT,
     '',
     'Rules:',
+    '- Title: write a fresh, specific title for the latest thread state that is different from the current title in the context header.',
     '- Title: 2 to 6 words, at most 80 characters, sentence case, same language as the conversation.',
     '- Title: no quotes, markdown, "Title:" prefix, or trailing punctuation.',
     '- Summary: one to five sentences, same language as the conversation.',
