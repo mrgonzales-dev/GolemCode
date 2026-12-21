@@ -85,15 +85,93 @@ export class Store {
 
   load() {
     const rows = this.db.prepare('SELECT * FROM chats ORDER BY updated DESC, rowid DESC').all();
+    const items = this.db.prepare('SELECT data FROM items WHERE turn_id = ? ORDER BY position');
+    const turns = this.db.prepare('SELECT * FROM turns WHERE chat_id = ? ORDER BY position');
     const records = rows.map((row) => {
       const record = { id: row.id, directory: row.directory, title: row.title, updated: row.updated, turns: [] };
       if (row.session !== null) record.session = row.session;
       if (row.selection !== null) record.selection = JSON.parse(row.selection);
       if (row.permission !== null) record.permission = row.permission;
+      record.turns = turns.all(row.id).map((turn) => {
+        const hydrated = {
+          id: turn.id,
+          text: turn.text,
+          attachments: JSON.parse(turn.attachments),
+          status: turn.status,
+          created: turn.created,
+          items: items.all(turn.id).map((item) => JSON.parse(item.data)),
+        };
+        if (turn.model !== null) hydrated.model = turn.model;
+        if (turn.finished !== null) hydrated.finished = turn.finished;
+        if (turn.error !== null) hydrated.error = turn.error;
+        return hydrated;
+      });
       return record;
     });
     const current = this.db.prepare("SELECT value FROM meta WHERE key = 'current_chat'").get();
     return { currentId: current?.value ?? null, records };
+  }
+
+  writeItem(turnId, item, position) {
+    const clean = { ...item };
+    delete clean.replying;
+    const text =
+      (item.kind === 'text' || item.kind === 'reasoning') && typeof item.text === 'string' ? item.text : null;
+    this.db
+      .prepare(
+        `INSERT INTO items (turn_id, id, position, kind, status, text, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(turn_id, id) DO UPDATE SET
+           position = excluded.position,
+           kind = excluded.kind,
+           status = excluded.status,
+           text = excluded.text,
+           data = excluded.data`,
+      )
+      .run(turnId, item.id, position, item.kind, item.status ?? null, text, JSON.stringify(clean));
+  }
+
+  saveTurn(chatId, turn, position) {
+    this.db.exec('BEGIN');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO turns (id, chat_id, position, text, attachments, status, model, created, finished, error)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             chat_id = excluded.chat_id,
+             position = excluded.position,
+             text = excluded.text,
+             attachments = excluded.attachments,
+             status = excluded.status,
+             model = excluded.model,
+             created = excluded.created,
+             finished = excluded.finished,
+             error = excluded.error`,
+        )
+        .run(
+          turn.id,
+          chatId,
+          position,
+          turn.text ?? '',
+          JSON.stringify(turn.attachments ?? []),
+          turn.status,
+          turn.model ?? null,
+          turn.created,
+          turn.finished ?? null,
+          turn.error ?? null,
+        );
+      this.db.prepare('DELETE FROM items WHERE turn_id = ?').run(turn.id);
+      (turn.items ?? []).forEach((item, index) => this.writeItem(turn.id, item, index));
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  saveItem(turnId, item, position) {
+    this.writeItem(turnId, item, position);
   }
 
   saveChat(chat) {

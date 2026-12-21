@@ -66,3 +66,84 @@ test('deleteChat removes the chat and setCurrent(null) clears meta', async (t) =
   assert.equal(store.load().currentId, null);
   store.close();
 });
+
+test('turns and items round-trip in position order and strip transient state', async (t) => {
+  const { path } = await tempDb(t);
+  let store = new Store(path);
+  store.saveChat({ id: 'a', directory: '/w', title: 'A', updated: 1 });
+  const first = {
+    id: 't1',
+    text: 'first',
+    attachments: ['notes.txt'],
+    status: 'completed',
+    model: 'Demo',
+    created: 100,
+    finished: 200,
+    items: [
+      { id: 'x', kind: 'text', text: 'answer' },
+      { id: 'r', kind: 'reasoning', text: 'thinking', status: 'completed', created: 110, finished: 150 },
+      {
+        id: 'tool:a:1',
+        kind: 'tool',
+        name: 'bash',
+        status: 'completed',
+        input: { command: 'echo hi' },
+        output: 'hi\n',
+      },
+      { id: 'p', kind: 'permission', session: 's', name: 'shell', resources: ['rm'], save: [], status: 'completed' },
+      { id: 'f', kind: 'form', session: 's', fields: [], name: 'Q', status: 'pending', replying: true },
+    ],
+  };
+  const second = {
+    id: 't2',
+    text: 'second',
+    attachments: [],
+    status: 'stopped',
+    model: 'Demo',
+    created: 300,
+    error: 'stopped',
+  };
+  store.saveTurn('a', second, 1);
+  store.saveTurn('a', first, 0);
+  store.saveItem('t1', { ...first.items[2], output: 'changed' }, 2);
+  store.close();
+
+  store = new Store(path);
+  const loaded = store.load().records[0].turns;
+  assert.deepEqual(
+    loaded.map((turn) => turn.id),
+    ['t1', 't2'],
+  );
+  assert.deepEqual(loaded[0].attachments, ['notes.txt']);
+  assert.deepEqual(
+    loaded[0].items.map((item) => item.id),
+    ['x', 'r', 'tool:a:1', 'p', 'f'],
+  );
+  assert.equal(loaded[0].items[2].output, 'changed');
+  assert.deepEqual(loaded[0].items[2].input, { command: 'echo hi' });
+  assert.equal(loaded[0].items[4].replying, undefined);
+  assert.equal(loaded[1].error, 'stopped');
+  assert.equal('finished' in loaded[1], false);
+  store.close();
+});
+
+test('saveTurn replaces items, delete cascades, and missing turn rejects saveItem', async (t) => {
+  const { path } = await tempDb(t);
+  const store = new Store(path);
+  store.saveChat({ id: 'a', directory: '/w', title: 'A', updated: 1 });
+  const turn = {
+    id: 't1',
+    text: 'hi',
+    attachments: [],
+    status: 'completed',
+    created: 1,
+    items: [{ id: 'x', kind: 'text', text: 'a' }],
+  };
+  store.saveTurn('a', turn, 0);
+  store.saveTurn('a', { ...turn, items: [] }, 0);
+  assert.deepEqual(store.load().records[0].turns[0].items, []);
+  assert.throws(() => store.saveItem('missing', { id: 'i', kind: 'text', text: 'x' }, 0));
+  store.deleteChat('a');
+  assert.deepEqual(store.load().records, []);
+  store.close();
+});
