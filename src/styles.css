@@ -390,17 +390,31 @@ svg {
 .thinking-icon {
   color: var(--soft);
 }
-.thinking-live {
-  background-image: linear-gradient(100deg, var(--soft) 40%, var(--primary) 50%, var(--soft) 60%);
-  background-size: 200% 100%;
+.shimmer-text.shimmer-text {
+  background-image: linear-gradient(100deg, var(--soft) 35%, var(--primary) 50%, var(--soft) 65%);
+  background-size: 220% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: thinking-shimmer 1.6s linear infinite;
+  animation: thinking-shimmer 1.8s linear infinite;
 }
 @keyframes thinking-shimmer {
   to {
-    background-position: -200% 0;
+    background-position: -220% 0;
+  }
+}
+.live-icon {
+  animation: live-pulse 1.8s ease-in-out infinite;
+}
+@keyframes live-pulse {
+  0%,
+  100% {
+    color: var(--soft);
+    opacity: 0.65;
+  }
+  50% {
+    color: var(--primary);
+    opacity: 1;
   }
 }
 .thinking-body {
@@ -1108,41 +1122,115 @@ kbd {
 }
 
 .tool-call {
-  margin: 7px 0;
+  margin: 6px 0;
 }
 .tool-toggle {
   cursor: pointer;
+  gap: 7px;
+  padding: 5px 7px;
+  color: var(--secondary);
+}
+.tool-toggle:hover,
+.tool-call.open > .tool-toggle {
+  background: var(--hover);
+  color: var(--primary);
 }
 .tool-toggle:disabled {
   cursor: default;
 }
+.tool-toggle:disabled .thinking-chevron {
+  visibility: hidden;
+}
+.tool-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.tool-name {
+  flex: none;
+  font-weight: 500;
+}
+.tool-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--soft);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 400;
+}
 .tool-status {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding-left: 8px;
   color: var(--soft);
   font-size: 11px;
+}
+.tool-icon {
+  color: var(--soft);
+}
+.tool-toggle:hover .tool-icon,
+.tool-call.open .tool-icon {
+  color: var(--secondary);
 }
 .tool-detail {
-  margin: 0 0 6px 25px;
+  margin: 4px 0 8px 25px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--canvas));
+  overflow: hidden;
+}
+.tool-block + .tool-block {
+  border-top: 1px solid var(--border);
+}
+.tool-block-head {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px 4px;
 }
 .tool-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--soft);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.tool-block.error .tool-label {
+  color: var(--secondary);
+}
+.tool-copy {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
   color: var(--soft);
   font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
-.tool-detail pre {
+.tool-copy:hover {
+  background: var(--hover);
+  color: var(--primary);
+}
+.tool-block pre {
   margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
+  padding: 0 10px 9px;
+  border: 0;
+  background: transparent;
   color: var(--secondary);
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 320px;
