@@ -1,0 +1,149 @@
+.error-boundary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  gap: 12px;
+  color: #f3f3f3;
+  font-family: 'Inter Variable', system-ui, sans-serif;
+}
+.error-boundary h1 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.error-boundary p {
+  color: #898989;
+  font-size: 13px;
+  max-width: 420px;
+  text-align: center;
+}
+.error-boundary button {
+  margin-top: 8px;
+  padding: 8px 18px;
+  border: 1px solid #535353;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f3f3f3;
+  font: inherit;
+  cursor: pointer;
+}
+.error-boundary button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.tool-call {
+  margin: 6px 0;
+}
+.tool-toggle {
+  cursor: pointer;
+  gap: 7px;
+  padding: 5px 7px;
+  color: var(--secondary);
+}
+.tool-toggle:hover,
+.tool-call.open > .tool-toggle {
+  background: var(--hover);
+  color: var(--primary);
+}
+.tool-toggle:disabled {
+  cursor: default;
+}
+.tool-toggle:disabled .thinking-chevron {
+  visibility: hidden;
+}
+.tool-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.tool-name {
+  flex: none;
+  font-weight: 500;
+}
+.tool-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--soft);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.tool-status {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding-left: 8px;
+  color: var(--soft);
+  font-size: 11px;
+}
+.tool-icon {
+  color: var(--soft);
+}
+.tool-toggle:hover .tool-icon,
+.tool-call.open .tool-icon {
+  color: var(--secondary);
+}
+.tool-detail {
+  margin: 4px 0 8px 25px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--canvas));
+  overflow: hidden;
+}
+.tool-block + .tool-block {
+  border-top: 1px solid var(--border);
+}
+.tool-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px 4px;
+}
+.tool-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--soft);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.tool-block.error .tool-label {
+  color: var(--secondary);
+}
+.tool-copy {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--soft);
+  font-size: 11px;
+}
+.tool-copy:hover {
+  background: var(--hover);
+  color: var(--primary);
+}
+.tool-block pre {
+  margin: 0;
+  padding: 0 10px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--secondary);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
+}

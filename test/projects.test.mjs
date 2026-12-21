@@ -3,8 +3,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { Chat } from '../desktop/chat.mjs';
-import { Store } from '../desktop/store.mjs';
+import { Chat } from '../src/engine/chat/index.mjs';
+import { Store } from '../src/engine/storage/index.mjs';
 import { test } from 'node:test';
 import {
   PROJECT_TITLE_MAX,
@@ -13,7 +13,7 @@ import {
   normalizeWorkspaceRoot,
   sameWorkspaceRoot,
   workspaceKey,
-} from '../desktop/projects.mjs';
+} from '../src/engine/projects/index.mjs';
 
 test('normalizeWorkspaceRoot trims and resolves paths and validates folders when asked', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golem-projects-'));

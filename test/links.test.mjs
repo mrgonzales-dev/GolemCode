@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { externalUrl } from '../desktop/links.mjs';
-import { ALLOWED_URI_REGEXP } from '../src/markdown.js';
+import { externalUrl } from '../src/main/links.mjs';
+import { ALLOWED_URI_REGEXP } from '../src/renderer/lib/markdown.js';
 
 test('externalUrl allows http, https, and mailto links', () => {
   assert.equal(externalUrl('https://example.com/a b'), 'https://example.com/a%20b');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { steerMarker, visibleQueuedItems } from '../src/queueDisplay.js';
+import { steerMarker, visibleQueuedItems } from '../src/renderer/lib/queueDisplay.js';
 
 test('steer marker reflects pending, delivered, cancelled, and promoted states', () => {
   assert.deepEqual(steerMarker({ status: 'pending' }), {

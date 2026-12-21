@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "desktop/main.mjs",
+  "main": "src/main/index.mjs",
   "scripts": {
-    "start": "vite build && node desktop/launch.mjs",
-    "dev": "node desktop/dev.mjs",
+    "start": "vite build && node src/main/launch.mjs",
+    "dev": "node src/main/dev.mjs",
     "build": "vite build",
     "test": "node --test test/*.test.mjs",
     "lint": "eslint .",

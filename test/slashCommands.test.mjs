@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matchSlashCommands, parseSlashCommand } from '../src/slashCommands.js';
+import { matchSlashCommands, parseSlashCommand } from '../src/renderer/lib/slashCommands.js';
 
 test('slash commands recognize only a complete built-in command', () => {
   assert.equal(parseSlashCommand(' /MoDeL \n'), 'model');

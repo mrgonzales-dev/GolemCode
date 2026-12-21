@@ -3,8 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Chat, CLOSE_INTERRUPTION, CONTINUATION_PROMPT } from '../desktop/chat.mjs';
-import { Store } from '../desktop/store.mjs';
+import { Chat, CLOSE_INTERRUPTION, CONTINUATION_PROMPT } from '../src/engine/chat/index.mjs';
+import { Store } from '../src/engine/storage/index.mjs';
 
 const model = { providerID: 'test', id: 'demo' };
 

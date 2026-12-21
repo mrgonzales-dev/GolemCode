@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nextZoomLevel, zoomAction } from '../desktop/zoom.mjs';
+import { nextZoomLevel, zoomAction } from '../src/main/zoom.mjs';
 
 const key = (overrides) => ({
   type: 'keyDown',

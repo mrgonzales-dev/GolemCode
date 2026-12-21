@@ -1,0 +1,75 @@
+.minimap {
+  --minimap-width: 25px;
+  --minimap-gap: 24px;
+  position: absolute;
+  z-index: 1;
+  top: calc((100% - var(--composer-space, 0px)) / 2);
+  transform: translateY(-50%);
+  left: max(0px, calc(max(3rem, 50% - (var(--column) / 2)) - var(--minimap-width) - var(--minimap-gap)));
+}
+.minimap-rail {
+  display: grid;
+  overflow-y: auto;
+  max-height: min(46vh, 210px);
+  scrollbar-width: none;
+}
+.minimap button {
+  display: grid;
+  place-items: center;
+  width: var(--minimap-width);
+  height: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.minimap button:focus-visible {
+  outline-offset: -2px;
+}
+.minimap button span {
+  width: 11px;
+  height: 2px;
+  background: var(--accent);
+}
+.minimap button[aria-current] span {
+  background: var(--secondary);
+}
+.minimap button:hover span,
+.minimap button:focus-visible span {
+  width: 15px;
+  background: var(--primary);
+}
+.minimap-preview {
+  pointer-events: none;
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: min(255px, calc(100vw - 48px));
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 8px 18px #06060699;
+  font-size: 11px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.minimap-preview strong,
+.minimap-preview span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+}
+.minimap-preview strong {
+  color: var(--primary);
+}
+.minimap-preview span {
+  margin-top: 4px;
+}
+@media (max-width: 1383px) {
+  .minimap-preview {
+    right: auto;
+    left: calc(100% + 8px);
+  }
+}

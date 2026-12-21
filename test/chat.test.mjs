@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { Chat, prepareAttachments, permissionRules } from '../desktop/chat.mjs';
-import { readEvents, modelCatalog } from '../desktop/opencode.mjs';
-import { Store } from '../desktop/store.mjs';
+import { Chat, prepareAttachments, permissionRules } from '../src/engine/chat/index.mjs';
+import { readEvents, modelCatalog } from '../src/engine/opencode/index.mjs';
+import { Store } from '../src/engine/storage/index.mjs';
 
 function seed(path, data) {
   const store = new Store(path);

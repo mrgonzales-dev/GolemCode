@@ -1,0 +1,29 @@
+import { CodeXml } from 'lucide-react';
+import { BrailleSpinner } from './BrailleSpinner.jsx';
+import { CompactionDivider } from './CompactionDivider.jsx';
+import { FormCard } from './FormCard.jsx';
+import { Markdown } from './Markdown.jsx';
+import { PermissionCard } from './PermissionCard.jsx';
+import { SteerMessage } from './SteerMessage.jsx';
+import { Thinking } from './Thinking.jsx';
+import { ToolCall } from './ToolCall.jsx';
+
+export function Activity({ item, reply, onError }) {
+  if (item.kind === 'notice') return null;
+  if (item.kind === 'text') return item.text && <Markdown text={item.text} onError={onError} />;
+  if (item.kind === 'reasoning') return <Thinking item={item} onError={onError} />;
+  if (item.kind === 'tool') return <ToolCall item={item} />;
+  if (item.kind === 'steer') return <SteerMessage item={item} />;
+  if (item.kind === 'compaction') return <CompactionDivider item={item} />;
+  if (item.kind === 'form') return <FormCard item={item} reply={reply} />;
+  if (item.kind === 'permission' && item.status === 'pending') {
+    return <PermissionCard item={item} reply={reply} />;
+  }
+  return (
+    <div className="activity-row">
+      {item.status === 'running' ? <BrailleSpinner /> : <CodeXml size={14} />}
+      {item.kind === 'permission' ? 'Permission · ' + item.name : item.name}
+      <span>{item.status}</span>
+    </div>
+  );
+}

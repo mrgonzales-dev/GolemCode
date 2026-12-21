@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { waitForUrl } from './dev-ready.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const port = process.env.GOLEMCODE_DEV_PORT ?? '5199';
 const env = { ...process.env, GOLEMCODE_DEV_URL: `http://localhost:${port}` };
 delete env.ELECTRON_RUN_AS_NODE;

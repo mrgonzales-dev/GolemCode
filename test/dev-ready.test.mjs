@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { waitForUrl } from '../desktop/dev-ready.mjs';
+import { waitForUrl } from '../src/main/dev-ready.mjs';
 
 test('waitForUrl retries until the server responds ok', async () => {
   let calls = 0;

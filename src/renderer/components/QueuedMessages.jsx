@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowUp, ChevronDown, ChevronUp, FileText, ListPlus, Pencil, X } from 'lucide-react';
-import { QUEUE_VISIBLE_ROWS, visibleQueuedItems } from './queueDisplay.js';
+import { QUEUE_VISIBLE_ROWS, visibleQueuedItems } from '../lib/queueDisplay.js';
 
 export function QueuedMessages({
   queue,

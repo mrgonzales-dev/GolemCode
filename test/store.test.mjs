@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { Store } from '../desktop/store.mjs';
+import { Store } from '../src/engine/storage/index.mjs';
 
 async function tempDb(t) {
   const dir = await mkdtemp(join(tmpdir(), 'golem-store-'));

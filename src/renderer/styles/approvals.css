@@ -1,0 +1,63 @@
+.approval {
+  border: 1px solid var(--accent);
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 9px 0;
+}
+.approval p {
+  margin: 4px 0;
+  color: var(--muted);
+}
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+.approval-actions button {
+  background: var(--hover);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.approval-actions button:first-child {
+  background: var(--primary);
+  color: var(--canvas);
+}
+.approval-actions button:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+.approval-actions button:disabled {
+  opacity: 0.65;
+}
+.answer-field {
+  display: grid;
+  gap: 4px;
+  margin-top: 7px;
+}
+.approval input:not([type='checkbox']),
+.approval select {
+  width: min(100%, 400px);
+  padding: 6px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  color: var(--primary);
+  background: var(--panel);
+}
+.approval input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--secondary);
+}
+.approval fieldset {
+  border: 0;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

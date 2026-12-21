@@ -1,0 +1,66 @@
+import { dialog, ipcMain, shell } from 'electron';
+import { externalUrl } from './links.mjs';
+import { pickFiles } from './files.mjs';
+
+export function registerIpc({ getWindow, getChat, getAdapter, trustedUrl }) {
+  const handle = (name, action) => {
+    ipcMain.handle(name, async (event, value) => {
+      if (event.sender !== getWindow()?.webContents || event.senderFrame?.url !== trustedUrl) {
+        throw new Error('Unexpected application frame.');
+      }
+      try {
+        return { data: await action(value) };
+      } catch (error) {
+        return { error: error.message || 'GolemCode could not complete that action.' };
+      }
+    });
+  };
+
+  handle('chat:snapshot', () => getChat().snapshot());
+  handle('chat:refresh', () => {
+    const chat = getChat();
+    if (chat.run) throw new Error('Stop the running turn before refreshing models.');
+    getAdapter().close();
+    return chat.refresh();
+  });
+  handle('chat:send', (input) => getChat().send(input));
+  handle('chat:queue-remove', (id) => getChat().removeQueued(id));
+  handle('chat:queue-edit', (input) => getChat().editQueued(input.id, input));
+  handle('chat:queue-send-now', (id) => getChat().sendQueuedNow(id));
+  handle('chat:queue-reorder', (input) => getChat().reorderQueued(input.id, input.beforeId));
+  handle('chat:queue-edit-start', (id) => getChat().beginQueuedEdit(id));
+  handle('chat:queue-edit-cancel', () => getChat().cancelQueuedEdit());
+  handle('chat:compact', (input) => getChat().compact(input));
+  handle('chat:background-compaction', (enabled) => getChat().setBackgroundCompaction(enabled));
+  handle('chat:follow-up-behavior', (value) => getChat().setFollowUpBehavior(value));
+  handle('chat:stop', () => getChat().stop());
+  handle('chat:reply', (input) => getChat().reply(input));
+  handle('chat:pick', (selection) => getChat().pick(selection));
+  handle('chat:permission', (level) => getChat().setPermission(level));
+  handle('chat:open', (id) => getChat().open(id));
+  handle('chat:remove', (id) => getChat().remove(id));
+  handle('chat:rename', (input) => getChat().rename(input.id, input.title));
+  handle('chat:recover-storage', () => getChat().recoverStorage());
+  handle('chat:pick-files', (limit) => pickFiles(getWindow(), limit));
+  handle('projects:list', () => getChat().listProjects());
+  handle('projects:create', (input) => getChat().createProject(input));
+  handle('projects:rename', (input) => getChat().renameProject(input?.id, input?.title));
+  handle('projects:delete', (input) => getChat().deleteProject(input?.id, { force: input?.force === true }));
+  handle('projects:open', (id) => getChat().openProject(id));
+  handle('chat:folder', async () => {
+    const chat = getChat();
+    if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing workspaces.');
+    const result = await dialog.showOpenDialog(getWindow(), {
+      defaultPath: chat.current.directory,
+      properties: ['openDirectory'],
+    });
+    if (!result.canceled && result.filePaths[0] !== chat.current.directory) chat.open(null, result.filePaths[0]);
+  });
+  handle('window:control', (action) => {
+    const window = getWindow();
+    if (action === 'minimize') window.minimize();
+    if (action === 'maximize') window.isMaximized() ? window.unmaximize() : window.maximize();
+    if (action === 'close') window.close();
+  });
+  handle('shell:open', (url) => shell.openExternal(externalUrl(url)));
+}

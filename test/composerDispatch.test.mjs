@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveComposerDispatch } from '../src/composerDispatch.js';
+import { resolveComposerDispatch } from '../src/renderer/lib/composerDispatch.js';
 
 test('idle composer always sends', () => {
   assert.equal(resolveComposerDispatch({ running: false, canSteer: true }), 'send');

@@ -1,0 +1,72 @@
+import { app, Menu } from 'electron';
+import { join } from 'node:path';
+import { Chat } from '../engine/chat/index.mjs';
+import { OpenCode } from '../engine/opencode/index.mjs';
+import { registerIpc } from './ipc.mjs';
+import { createWindow, rendererUrl } from './window.mjs';
+
+const devUrl = process.env.GOLEMCODE_DEV_URL ? new URL(process.env.GOLEMCODE_DEV_URL).href : undefined;
+if (devUrl) app.setPath('userData', join(app.getPath('appData'), 'GolemCode-dev'));
+app.setName('GolemCode');
+if (!app.requestSingleInstanceLock()) app.exit(0);
+const adapter = new OpenCode();
+let window;
+let chat;
+let published;
+let updateTimer;
+let quitting = false;
+
+function publish(state) {
+  published = state;
+  if (updateTimer) return;
+  updateTimer = setTimeout(() => {
+    updateTimer = undefined;
+    if (window && !window.isDestroyed()) window.webContents.send('chat:state', published);
+  }, 24);
+}
+
+function openWindow() {
+  window = createWindow();
+  window.on('closed', () => {
+    window = undefined;
+  });
+}
+
+void app
+  .whenReady()
+  .then(async () => {
+    Menu.setApplicationMenu(null);
+    chat = new Chat(adapter, join(app.getPath('userData'), 'chats.db'), app.getPath('home'), publish);
+    await chat.init();
+    registerIpc({
+      getWindow: () => window,
+      getChat: () => chat,
+      getAdapter: () => adapter,
+      trustedUrl: rendererUrl(),
+    });
+    openWindow();
+    void chat.refresh();
+  })
+  .catch((error) => {
+    console.error(error.message);
+    app.quit();
+  });
+
+app.on('activate', () => {
+  if (!window) openWindow();
+});
+app.on('second-instance', () => {
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.focus();
+});
+app.on('window-all-closed', () => app.quit());
+app.on('before-quit', (event) => {
+  if (quitting) return;
+  event.preventDefault();
+  quitting = true;
+  chat?.interruptForClose();
+  chat?.close();
+  adapter.close();
+  app.quit();
+});

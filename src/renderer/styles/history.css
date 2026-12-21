@@ -1,0 +1,96 @@
+.history-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+.history-row .history-open {
+  flex: 1;
+  min-width: 0;
+}
+.history-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  background: var(--panel);
+  border-radius: 6px;
+}
+.history-row:hover .history-actions,
+.history-row:focus-within .history-actions {
+  opacity: 1;
+}
+.history-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+}
+.history-actions button:hover {
+  background: var(--border);
+  color: var(--primary);
+}
+.history-actions button.confirm {
+  width: auto;
+  padding: 0 8px;
+  font-size: 11px;
+  color: #e8b4b4;
+}
+.history-row.editing {
+  padding: 4px 8px;
+}
+.history-row.editing input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--primary);
+  font: inherit;
+  font-size: 13px;
+}
+.history-row.editing input:focus {
+  outline: none;
+  border-color: var(--soft);
+}
+
+.turn-time {
+  display: block;
+  margin: 4px 0 2px auto;
+  width: fit-content;
+  color: var(--soft);
+  font-size: 11px;
+}
+.markdown pre {
+  position: relative;
+}
+.copy-code {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--soft);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.markdown pre:hover .copy-code,
+.copy-code:focus-visible {
+  opacity: 1;
+}
+.copy-code:hover {
+  color: var(--primary);
+  border-color: var(--soft);
+}

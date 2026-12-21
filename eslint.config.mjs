@@ -10,7 +10,7 @@ export default [
   { ignores: ['dist/**', 'node_modules/**', 'agents-memory/**', '.superpowers/**'] },
   js.configs.recommended,
   {
-    files: ['src/**/*.{js,jsx}'],
+    files: ['src/renderer/**/*.{js,jsx}'],
     languageOptions: {
       globals: globals.browser,
       parserOptions: { ecmaFeatures: { jsx: true } },
@@ -30,7 +30,7 @@ export default [
     },
   },
   {
-    files: ['desktop/**/*.{js,mjs,cjs}', 'test/**/*.mjs', '*.{js,mjs,cjs}'],
+    files: ['src/main/**/*.{js,mjs,cjs}', 'src/engine/**/*.mjs', 'test/**/*.mjs', '*.{js,mjs,cjs}'],
     languageOptions: { globals: globals.node },
   },
 ];

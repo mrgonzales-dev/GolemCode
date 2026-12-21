@@ -46,6 +46,24 @@ The composer stays editable while a turn runs. With **Follow-ups** set to **Stee
 
 Queued messages appear above the composer with **Send now** (promotes to a steer while a turn is active, or starts the turn when idle), **Edit** (loads the message into the composer), **Remove**, and **Move up / Move down** controls. Queued messages persist in SQLite and start automatically after the active turn unless the queue is paused. Pressing **Stop** pauses the queue; use **Resume** (Send now) or send a new message to continue. A new message sent while idle clears the pause and drains the remaining queue after it finishes.
 
+## Project structure
+
+All application source lives under `src/`:
+
+```text
+src/
+  main/       Electron main process — app lifecycle, windows, IPC, preload, launch/dev scripts, shell helpers
+  engine/     Node-side backend engine
+    chat/     Chat controller plus queue, turn events, compaction, recovery, projects and permissions
+    opencode/ OpenCode adapter — process/HTTP client, model catalog, SSE event parsing
+    storage/  SQLite store, schema migrations and row encoding
+    projects/ Workspace path normalization and project title helpers
+  renderer/   React renderer — App controller, components, pure UI helpers and split stylesheets
+test/         Node test suite
+```
+
+The old `desktop/` folder was removed; the Electron entry point is `src/main/index.mjs` and the Vite renderer entry is `src/renderer/index.html`.
+
 ## Storage
 
 Chat history is stored in SQLite at `<userData>/chats.db` (`~/.config/GolemCode/chats.db` on Linux). Schema migrations run automatically; existing chats are grouped into folder projects. An existing `chats.json` is imported automatically once and renamed `chats.json.imported`; SQLite WAL files (`chats.db-wal`, `chats.db-shm`) may appear alongside the database.
