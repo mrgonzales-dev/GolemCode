@@ -169,15 +169,29 @@
   line-height: 1;
 }
 .agent-dot {
+  position: relative;
   width: 7px;
   height: 7px;
   display: block;
   border-radius: 50%;
   background: var(--soft);
 }
-.agent-dot.status-idle {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--soft);
+.agent-dot.status-idle,
+.agent-dot.status-running {
+  background: var(--status-green);
+}
+.agent-dot.status-running::after {
+  content: '';
+  position: absolute;
+  inset: -3.5px;
+  border: 1px dashed color-mix(in srgb, var(--status-green) 65%, transparent);
+  border-radius: 50%;
+  animation: agent-working-ring 2.6s linear infinite;
+}
+@keyframes agent-working-ring {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .agent-dot.status-failed {
   background: var(--primary);
@@ -261,5 +275,8 @@
     animation: none;
     background: none;
     color: var(--primary);
+  }
+  .agent-dot.status-running::after {
+    animation: none;
   }
 }

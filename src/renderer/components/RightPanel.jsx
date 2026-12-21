@@ -29,6 +29,7 @@ export function RightPanel({
               const selected = agent.id === selectedAgentId;
               const view = agentRowView(agent);
               const status = view.status;
+              const showState = status !== 'idle' || view.shimmer;
               return (
                 <div key={agent.id} className={'agent-row' + (selected ? ' selected' : '')} role="listitem">
                   <button
@@ -39,13 +40,13 @@ export function RightPanel({
                     onClick={() => onSelect?.(agent.id)}
                   >
                     <span className="agent-row-status" aria-hidden="true">
-                      {status === 'running' ? <BrailleSpinner /> : <span className={'agent-dot status-' + status} />}
+                      <span className={'agent-dot status-' + status} />
                     </span>
                     <span className="agent-row-text">
                       <span className={'agent-row-title' + (view.shimmer ? ' agent-poke-shimmer' : '')}>
                         {agent.title}
                       </span>
-                      <span className="agent-row-state">{view.label}</span>
+                      {showState && <span className="agent-row-state">{view.label}</span>}
                     </span>
                   </button>
                   <span className="agent-row-actions">

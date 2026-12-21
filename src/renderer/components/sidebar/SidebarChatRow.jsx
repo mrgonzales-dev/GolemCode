@@ -148,12 +148,9 @@ export function SidebarChatRow({
                 )}
               </span>
             ) : (
-              <>
-                <span className="chat-idle-label">Idle</span>
-                <span className="chat-created" title={createdTitle}>
-                  Created <CreatedAge created={createdAt} />
-                </span>
-              </>
+              <span className="chat-created" title={createdTitle}>
+                Created <CreatedAge created={createdAt} />
+              </span>
             )}
           </span>
         </span>

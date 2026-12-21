@@ -295,61 +295,21 @@
   height: 8px;
   border-radius: 50%;
   background: var(--status-green);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--status-green) 55%, transparent);
-}
-.chat-badge-idle::before {
-  opacity: 0.85;
-  animation: chat-idle-pulse 2.8s ease-in-out infinite;
-}
-.chat-badge-working::before {
-  background: color-mix(in srgb, var(--status-green) 90%, white);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--status-green) 75%, transparent);
-  animation: chat-working-pulse 1.3s ease-in-out infinite;
 }
 .chat-badge-working::after {
   content: '';
   position: absolute;
   inset: 0;
-  margin: auto;
-  width: 8px;
-  height: 8px;
+  border: 1px dashed color-mix(in srgb, var(--status-green) 65%, transparent);
   border-radius: 50%;
-  background: var(--status-green);
-  animation: chat-working-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+  animation: chat-working-ring 2.6s linear infinite;
 }
 .chat-badge-draft {
   border: 1px solid color-mix(in srgb, var(--soft) 42%, transparent);
 }
-@keyframes chat-idle-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 0.78;
-  }
-  50% {
-    transform: scale(1.12);
-    opacity: 1;
-  }
-}
-@keyframes chat-working-pulse {
-  0%,
-  100% {
-    transform: scale(0.88);
-    opacity: 0.72;
-  }
-  50% {
-    transform: scale(1.14);
-    opacity: 1;
-  }
-}
-@keyframes chat-working-ping {
-  0% {
-    transform: scale(1);
-    opacity: 0.55;
-  }
-  100% {
-    transform: scale(2.4);
-    opacity: 0;
+@keyframes chat-working-ring {
+  to {
+    transform: rotate(360deg);
   }
 }
 .chat-row-body {
@@ -382,7 +342,6 @@
 }
 .chat-created {
   flex: none;
-  margin-left: auto;
   overflow: hidden;
   color: var(--soft);
   white-space: nowrap;
@@ -407,16 +366,8 @@
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
-.chat-idle-label {
-  flex: none;
-  color: var(--soft);
-  font-weight: 500;
-}
 .sidebar-chat-row.current .chat-created {
   color: var(--secondary);
-}
-.sidebar-chat-row.current .chat-badge-working::before {
-  background: color-mix(in srgb, var(--status-green) 88%, white);
 }
 .sidebar-row-actions {
   position: absolute;
@@ -449,10 +400,11 @@
   background-image: none;
   color: var(--danger);
 }
-.sidebar-chat-row.confirming .chat-badge::before,
-.sidebar-chat-row.confirming .chat-badge::after {
+.sidebar-chat-row.confirming .chat-badge::before {
   background: var(--danger);
-  box-shadow: none;
+}
+.sidebar-chat-row.confirming .chat-badge::after {
+  border-color: var(--danger);
 }
 .sidebar-chat-row.confirming .sidebar-row-actions {
   background: color-mix(in srgb, var(--danger) 14%, var(--hover));
@@ -664,6 +616,12 @@
   border-color: var(--accent);
   background: var(--hover);
   color: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-badge-working::after {
+    animation: none;
+  }
 }
 
 @media (hover: none) {
