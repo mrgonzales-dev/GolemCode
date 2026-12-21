@@ -16,7 +16,7 @@ import {
 import { insertDictation } from '../lib/dictation.js';
 import { summaryRevealTransition } from '../lib/threadSummary.js';
 import { dictationSubmitCopy, dictationSubmitMode } from '../lib/voiceUi.js';
-import { workspaceChangesView } from '../lib/workspaceChanges.js';
+import { workspaceChangesButtonLabel, workspaceChangesView } from '../lib/workspaceChanges.js';
 import { resolveWorkspaceSendModel } from '../lib/workspaceQuickChat.js';
 import { ComposerAttachments } from './Attachments.jsx';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
@@ -42,6 +42,7 @@ function WorkspaceCard({
   onRemoveThread,
   onUpdateNode,
   onSendMessage,
+  onOpenChanges,
   voice,
   dictationShortcut,
   onOpenSettings,
@@ -251,7 +252,7 @@ function WorkspaceCard({
       onClick={(event) => {
         if (
           event.target.closest(
-            '.workspace-card-actions, .workspace-card-title-input, .workspace-card-generate, .workspace-card-send, .workspace-card-chat',
+            '.workspace-card-actions, .workspace-card-title-input, .workspace-card-generate, .workspace-card-send, .workspace-card-chat, .workspace-card-changes',
           )
         ) {
           return;
@@ -460,15 +461,28 @@ function WorkspaceCard({
           )}
         </div>
       )}
-      <span className="workspace-card-foot" aria-label={changeView.ariaLabel}>
-        <span className="workspace-card-change-files">{changeView.filesLabel}</span>
-        <span className="workspace-card-foot-actions">
-          {!changeView.empty && (
+      <span className="workspace-card-foot">
+        {changeView.empty ? (
+          <span className="workspace-card-change-files">{changeView.filesLabel}</span>
+        ) : (
+          <button
+            type="button"
+            className="workspace-card-changes"
+            aria-label={workspaceChangesButtonLabel(changeView)}
+            title="View file changes"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenChanges?.(thread.id);
+            }}
+          >
+            <span className="workspace-card-change-files">{changeView.filesLabel}</span>
             <span className="workspace-card-change-stats" aria-hidden="true">
               <span className="workspace-card-change-add">{changeView.additionsLabel}</span>
               <span className="workspace-card-change-del">{changeView.deletionsLabel}</span>
             </span>
-          )}
+          </button>
+        )}
+        <span className="workspace-card-foot-actions">
           <button
             type="button"
             className={'workspace-card-send' + (chatOpen ? ' open' : '')}
@@ -505,6 +519,7 @@ export function WorkspaceView({
   onRenameThread,
   onRemoveThread,
   onUpdateNode,
+  onOpenChanges,
 }) {
   const [composerOpen, setComposerOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -838,6 +853,7 @@ export function WorkspaceView({
                 onRemoveThread={onRemoveThread}
                 onUpdateNode={onUpdateNode}
                 onSendMessage={onSendMessage}
+                onOpenChanges={onOpenChanges}
                 voice={voice}
                 dictationShortcut={dictationShortcut}
                 onOpenSettings={onOpenSettings}

@@ -24,6 +24,7 @@ import { AboutSettings } from './components/settings/AboutSettings.jsx';
 import { GeneralSettings } from './components/settings/GeneralSettings.jsx';
 import { SettingsDialog } from './components/settings/SettingsDialog.jsx';
 import { UsageDialog } from './components/UsageDialog.jsx';
+import { WorkspaceChangesDialog } from './components/WorkspaceChangesDialog.jsx';
 import { VoiceSettings } from './components/settings/VoiceSettings.jsx';
 import { QueuedMessages } from './components/QueuedMessages.jsx';
 import { QuestionPanel } from './components/QuestionPanel.jsx';
@@ -80,6 +81,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
   const [usageOpen, setUsageOpen] = useState(false);
+  const [changesThread, setChangesThread] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [currentTurn, setCurrentTurn] = useState(-1);
   const [showScrollToEnd, setShowScrollToEnd] = useState(false);
@@ -1011,6 +1013,7 @@ export function App() {
   function openSettings(section = 'general') {
     voice.cancel();
     setUsageOpen(false);
+    setChangesThread(null);
     setSettingsSection(section);
     setSettingsOpen(true);
   }
@@ -1018,7 +1021,16 @@ export function App() {
   function openUsage() {
     voice.cancel();
     setSettingsOpen(false);
+    setChangesThread(null);
     setUsageOpen(true);
+  }
+
+  function openWorkspaceChanges(threadId) {
+    const target = workspaceThreads.find((thread) => thread.id === threadId);
+    voice.cancel();
+    setSettingsOpen(false);
+    setUsageOpen(false);
+    setChangesThread({ id: threadId, title: target?.title ?? 'Untitled thread' });
   }
 
   async function handoffAgent(id) {
@@ -1035,7 +1047,8 @@ export function App() {
     <div
       className={'shell' + (grid.gridMode ? ' shell-workspace' : !current?.turns.length ? ' shell-empty' : '')}
       onKeyDown={(event) => {
-        if (event.target instanceof Element && event.target.closest('.settings-dialog, .usage-dialog')) return;
+        if (event.target instanceof Element && event.target.closest('.settings-dialog, .usage-dialog, .changes-dialog'))
+          return;
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
         if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
           event.preventDefault();
@@ -1123,6 +1136,20 @@ export function App() {
       )}
 
       {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} returnFocusRef={usageButton} />}
+      {changesThread && (
+        <WorkspaceChangesDialog
+          threadId={changesThread.id}
+          threadTitle={changesThread.title}
+          signature={
+            (() => {
+              const live = workspaceThreads.find((thread) => thread.id === changesThread.id);
+              const changes = live?.changes;
+              return changes ? `${changes.files}:${changes.additions}:${changes.deletions}` : '';
+            })()
+          }
+          onClose={() => setChangesThread(null)}
+        />
+      )}
 
       <div className="workspace">
         {sidebar.visible && (
@@ -1190,6 +1217,7 @@ export function App() {
               onRenameThread={(id, title) => void renameChat(id, title)}
               onRemoveThread={(id) => void removeChat(id)}
               onUpdateNode={(id) => void updateWorkspaceNode(id)}
+              onOpenChanges={openWorkspaceChanges}
             />
           )}
           {viewingAgent && activeAgent && (

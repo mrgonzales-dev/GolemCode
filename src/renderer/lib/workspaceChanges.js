@@ -17,3 +17,7 @@ export function workspaceChangesView(changes = {}) {
         }`,
   };
 }
+
+export function workspaceChangesButtonLabel(view = {}) {
+  return `${view.ariaLabel ?? 'No file changes'}, view file changes`;
+}

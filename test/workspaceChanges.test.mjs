@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { workspaceChangesView } from '../src/renderer/lib/workspaceChanges.js';
+import { workspaceChangesButtonLabel, workspaceChangesView } from '../src/renderer/lib/workspaceChanges.js';
 
 test('workspaceChangesView shows empty change state', () => {
   assert.deepEqual(workspaceChangesView({ files: 0, additions: 0, deletions: 0 }), {
@@ -43,4 +43,11 @@ test('workspaceChangesView sanitizes invalid counts', () => {
     ariaLabel: 'No file changes',
   });
   assert.equal(workspaceChangesView({ files: 1, additions: 1e9, deletions: 0 }).filesLabel, '1 file changed');
+});
+
+test('workspaceChangesButtonLabel adds the view action to the footer aria label', () => {
+  assert.equal(
+    workspaceChangesButtonLabel(workspaceChangesView({ files: 3, additions: 42, deletions: 17 })),
+    '3 files changed, 42 additions, 17 deletions, view file changes',
+  );
 });

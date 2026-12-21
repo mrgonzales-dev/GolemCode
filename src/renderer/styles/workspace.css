@@ -607,6 +607,29 @@
 .workspace-card-chat-send:disabled {
   opacity: 0.4;
 }
+.workspace-card-changes {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.workspace-card-changes:hover .workspace-card-change-files,
+.workspace-card-changes:focus-visible .workspace-card-change-files {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.workspace-card-changes:focus-visible {
+  outline: none;
+}
 .workspace-card-change-files {
   min-width: 0;
   overflow: hidden;
