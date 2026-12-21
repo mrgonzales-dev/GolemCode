@@ -492,9 +492,16 @@ export class Chat {
       let item = items.find((item) => item.id === id);
       if (type === 'session.tool.input.started') {
         if (data.name === 'question') return;
-        item = { id, kind: 'tool', name: data.name || 'Tool', status: 'running' };
-        items.push(item);
-        if (run.accepted) this.persistItem(run.turn, item);
+        if (item) {
+          if ((!item.name || item.name === 'Tool') && data.name) {
+            item.name = data.name;
+            if (run.accepted) this.persistItem(run.turn, item);
+          }
+        } else {
+          item = { id, kind: 'tool', name: data.name || 'Tool', status: 'running' };
+          items.push(item);
+          if (run.accepted) this.persistItem(run.turn, item);
+        }
       } else {
         if (!item) return;
         if (type === 'session.tool.called') {

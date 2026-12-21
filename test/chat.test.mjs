@@ -705,3 +705,30 @@ test('snapshot returns a live state view without deep cloning', async (t) => {
   assert.equal(snapshot.models, chat.models);
   chat.close();
 });
+
+test('replayed tool start events do not duplicate or reset tool rows', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const model = { providerID: 'test', id: 'demo' };
+  const chat = new Chat(adapterStub, join(dir, 'chats.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  let listener;
+  chat.adapter.connectEvents = async (fn) => {
+    listener = fn;
+    return { close() {} };
+  };
+  await chat.send({ text: 'hi', model, attachments: [] });
+  const event = (type, data, id) => listener({ type, id, data: { sessionID: 'native', ...data } });
+  const tools = () => chat.snapshot().current.turns[0].items.filter((item) => item.kind === 'tool');
+  event('session.tool.input.started', { id: 'call_1', name: 'bash' }, 'e1');
+  event('session.tool.input.started', { id: 'call_1', name: 'bash' }, 'e2');
+  assert.equal(tools().length, 1);
+  event('session.tool.called', { id: 'call_1', input: { command: 'echo hi' } }, 'e3');
+  event('session.tool.success', { id: 'call_1', content: [{ type: 'text', text: 'hi' }] }, 'e4');
+  event('session.tool.input.started', { id: 'call_1', name: 'bash' }, 'e5');
+  assert.equal(tools().length, 1);
+  assert.equal(tools()[0].status, 'completed');
+  assert.equal(tools()[0].output, 'hi');
+  chat.close();
+});
