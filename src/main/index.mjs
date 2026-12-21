@@ -4,8 +4,10 @@ import { Chat } from '../engine/chat/index.mjs';
 import { McpService } from '../engine/mcp/index.mjs';
 import { registerMcpTools } from '../engine/mcp/tools.mjs';
 import { OpenCode } from '../engine/providers/opencode/index.mjs';
+import { resolveOpenCodeDataDirs } from '../engine/providers/opencode/usage.mjs';
 import { registerIpc } from './ipc.mjs';
 import { SpeechService } from './speech/service.mjs';
+import { UsageService } from './usage/service.mjs';
 import { createWindow, rendererUrl } from './window.mjs';
 
 const devUrl = process.env.GOLEMCODE_DEV_URL ? new URL(process.env.GOLEMCODE_DEV_URL).href : undefined;
@@ -17,6 +19,7 @@ let window;
 let chat;
 let mcp;
 let speech;
+let usage;
 let published;
 let updateTimer;
 let quitting = false;
@@ -54,11 +57,16 @@ void app
       },
     });
     speech.init();
+    usage = new UsageService({
+      roots: resolveOpenCodeDataDirs(process.env),
+      ratesPath: join(app.getPath('userData'), 'usage-rates.json'),
+    });
     registerIpc({
       getWindow: () => window,
       getChat: () => chat,
       getAdapter: () => adapter,
       getSpeech: () => speech,
+      getUsage: () => usage,
       trustedUrl: rendererUrl(),
     });
     openWindow();
