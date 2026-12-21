@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('golem', {
     spawn: (input) => call('agents:spawn', input),
     select: (id) => call('agents:select', id),
     stop: (id) => call('agents:stop', id),
+    handoff: (id) => call('agents:handoff', id),
     remove: (id) => call('agents:remove', id),
   },
   app: {

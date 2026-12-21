@@ -74,6 +74,7 @@ export function App() {
   const [sending, setSending] = useState(false);
   const [answering, setAnswering] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [handoffAgentId, setHandoffAgentId] = useState(null);
   const [editingQueuedId, setEditingQueuedId] = useState(null);
   const [questionDrafts, setQuestionDrafts] = useState({});
   const questionDraftsRef = useRef({});
@@ -852,6 +853,16 @@ export function App() {
     setSettingsOpen(true);
   }
 
+  async function handoffAgent(id) {
+    if (handoffAgentId) return;
+    setHandoffAgentId(id);
+    try {
+      await run(() => api.agents.handoff(id));
+    } finally {
+      setHandoffAgentId(null);
+    }
+  }
+
   return (
     <div
       className={'shell' + (!current?.turns.length ? ' shell-empty' : '')}
@@ -1434,8 +1445,10 @@ export function App() {
           <AgentsCard
             agents={state.agents ?? []}
             selectedAgentId={state.selectedAgentId ?? null}
+            handoffAgentId={handoffAgentId}
             onSelect={(id) => void run(() => api.agents.select(id))}
             onStop={(id) => void run(() => api.agents.stop(id))}
+            onHandoff={(id) => void handoffAgent(id)}
             onRemove={(id) => void run(() => api.agents.remove(id))}
           />
         </div>

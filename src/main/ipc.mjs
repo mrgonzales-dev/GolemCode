@@ -45,6 +45,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, trusted
   handle('agents:spawn', (input) => getChat().spawnAgent(input));
   handle('agents:select', (id) => getChat().selectAgent(id ?? null));
   handle('agents:stop', (id) => getChat().stopAgent(id));
+  handle('agents:handoff', (id) => getChat().handoffAgent(id));
   handle('agents:remove', (id) => getChat().removeAgent(id));
   handle('projects:list', () => getChat().listProjects());
   handle('projects:pick-folder', async () => {

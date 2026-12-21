@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bot, ChevronDown, Square, X } from 'lucide-react';
+import { ArrowUpRight, Bot, ChevronDown, Square, X } from 'lucide-react';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
 
 const STATUS_LABELS = {
@@ -9,7 +9,7 @@ const STATUS_LABELS = {
   failed: 'Failed',
 };
 
-export function AgentsCard({ agents, selectedAgentId, onSelect, onStop, onRemove }) {
+export function AgentsCard({ agents, selectedAgentId, handoffAgentId = null, onSelect, onStop, onHandoff, onRemove }) {
   const [collapsed, setCollapsed] = useState(false);
   if (!agents?.length) return null;
   return (
@@ -51,6 +51,19 @@ export function AgentsCard({ agents, selectedAgentId, onSelect, onStop, onRemove
                   </span>
                 </button>
                 <span className="agent-row-actions">
+                  <button
+                    type="button"
+                    className="agent-row-action"
+                    aria-label={(agent.busy ? 'Take over agent ' : 'Hand off agent ') + agent.title}
+                    title={agent.busy ? 'Take over in main thread' : 'Hand off to main thread'}
+                    disabled={handoffAgentId === agent.id}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onHandoff?.(agent.id);
+                    }}
+                  >
+                    {handoffAgentId === agent.id ? <BrailleSpinner /> : <ArrowUpRight size={12} aria-hidden="true" />}
+                  </button>
                   {agent.busy ? (
                     <button
                       type="button"
