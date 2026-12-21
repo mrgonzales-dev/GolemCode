@@ -13,7 +13,7 @@ function splitLines(text) {
   return lines;
 }
 
-function parsePatch(patch) {
+export function parsePatch(patch) {
   const lines = [];
   let oldNumber = 1;
   let newNumber = 1;
