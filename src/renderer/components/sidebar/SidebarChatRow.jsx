@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { formatCreatedAge, formatDate, formatTime, formatWorkingDuration } from '../../lib/format.js';
+import { chatRowStatus, titleRegenerationAction } from '../../lib/sidebarTitle.js';
 
 function CreatedAge({ created }) {
   const [now, setNow] = useState(() => Date.now());
@@ -26,6 +27,7 @@ export function SidebarChatRow({
   busy,
   onOpen,
   onRename,
+  onRegenerateTitle,
   onRemove,
   dragging = false,
   dropPlacement = null,
@@ -95,6 +97,8 @@ export function SidebarChatRow({
   }
 
   const removeDisabled = busy && isCurrent;
+  const status = chatRowStatus(chat);
+  const titleAction = titleRegenerationAction(chat);
   const createdAt = chat.created ?? chat.updated;
   const workingSince = Number.isFinite(chat.workingSince) ? chat.workingSince : chat.updated;
   const createdTitle = Number.isFinite(Number(createdAt))
@@ -136,7 +140,7 @@ export function SidebarChatRow({
         <span className="chat-row-body">
           <span className="chat-title">{chat.title}</span>
           <span className="chat-meta">
-            {chat.busy ? (
+            {status === 'working' ? (
               <span className="chat-working">
                 <span className="chat-working-label shimmer-text" role="status">
                   Working
@@ -147,6 +151,12 @@ export function SidebarChatRow({
                   </span>
                 )}
               </span>
+            ) : status === 'regenerating' ? (
+              <span className="chat-working">
+                <span className="chat-working-label shimmer-text" role="status">
+                  Regenerating title
+                </span>
+              </span>
             ) : (
               <span className="chat-created" title={createdTitle}>
                 Created <CreatedAge created={createdAt} />
@@ -156,6 +166,16 @@ export function SidebarChatRow({
         </span>
       </button>
       <span className="sidebar-row-actions">
+        <button
+          type="button"
+          className="sidebar-row-action"
+          aria-label={titleAction.ariaLabel}
+          title={titleAction.title}
+          disabled={titleAction.disabled}
+          onClick={() => onRegenerateTitle?.(chat.id)}
+        >
+          <RefreshCw size={11} aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="sidebar-row-action"

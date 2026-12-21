@@ -828,6 +828,15 @@ export function App() {
     return run(() => api.rename(id, title));
   }
 
+  function regenerateChatTitle(id) {
+    return run(async () => {
+      const result = await api.regenerateTitle(id);
+      if (result?.status === 'failed') {
+        throw new Error(result.message || 'Could not regenerate the title.');
+      }
+    });
+  }
+
   function removeChat(id) {
     return run(async () => {
       const wasCurrent = state.current?.id === id;
@@ -994,6 +1003,7 @@ export function App() {
             onAddProject={addProject}
             onDeleteProject={deleteProject}
             onRenameChat={renameChat}
+            onRegenerateTitle={regenerateChatTitle}
             onRemoveChat={removeChat}
             onSetScope={sidebar.setScopeProjectIds}
             onToggleScope={sidebar.toggleScopeProject}
