@@ -103,4 +103,5 @@ export function finishCompaction(chat, run, status, message) {
   }
   chat.emit();
   chat.scheduleDrain(run.chat);
+  chat.flushAgentInjections?.(run.chat);
 }

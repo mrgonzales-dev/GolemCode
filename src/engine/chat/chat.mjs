@@ -7,6 +7,8 @@ import {
   activeAgentRecord,
   agentsForRoot,
   agentSummary,
+  flushAgentInjections,
+  handoffAgent,
   isManagedSession,
   messageIdOf,
   removeAgent,
@@ -68,6 +70,7 @@ export class Chat {
     this.records = [];
     this.agents = [];
     this.runs = new Map();
+    this.pendingAgentInjections = new Map();
     this.compactions = new Map();
     this.draining = new Set();
     this.selectedAgentId = null;
@@ -198,6 +201,7 @@ export class Chat {
       this.records = [];
       this.agents = [];
       this.runs = new Map();
+      this.pendingAgentInjections = new Map();
       this.compactions = new Map();
       this.selectedAgentId = null;
       this.pendingResumes = new Set();
@@ -351,6 +355,7 @@ export class Chat {
     this.selectedAgentId = null;
     this.queueEdit = null;
     this.pendingResumes.clear();
+    this.pendingAgentInjections.clear();
     hydrateLoaded(this, data);
     for (const chat of [...this.records, ...this.agents]) {
       chat.queue ??= [];
@@ -375,6 +380,7 @@ export class Chat {
     this.runs.clear();
     this.compactions.clear();
     this.draining.clear();
+    this.pendingAgentInjections.clear();
     this.store?.close();
     this.store = undefined;
   }
@@ -401,6 +407,9 @@ export class Chat {
       for (const record of pendingResumeRecords(this)) void this.resumeInterruptedTurn(record);
       this.scheduleDrain(this.current);
       for (const agent of this.agents) this.scheduleDrain(agent);
+      const roots = new Map();
+      for (const record of [this.current, ...this.records]) if (record) roots.set(record.id, record);
+      for (const root of roots.values()) this.flushAgentInjections(root);
     }
   }
 
@@ -714,6 +723,7 @@ export class Chat {
     this.persistTurn(run.chat, run.turn);
     this.emit();
     this.scheduleDrain(run.chat);
+    if (!run.chat.parentId) this.flushAgentInjections(run.chat);
     run.steers.clear();
     if (pendingSteers.length && typeof this.adapter.cancelInbox === 'function') {
       for (const inboxID of pendingSteers) {
@@ -846,6 +856,14 @@ export class Chat {
 
   removeAgent(id) {
     return removeAgent(this, id);
+  }
+
+  async handoffAgent(id) {
+    return handoffAgent(this, id);
+  }
+
+  flushAgentInjections(rootRecord) {
+    return flushAgentInjections(this, rootRecord);
   }
 
   async spawnAgent(input) {

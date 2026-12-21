@@ -1254,3 +1254,323 @@ test('removeAgent deletes idle agent, calls adapter.remove, and returns selected
   stored.close();
   chat.close();
 });
+
+test('handoffAgent takes over a running agent by stopping it and continuing in the root thread', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', title: 'Inspect tests', session: 'agent-session-1' }]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.pick({ ...model, variant: 'high' });
+  await chat.setPermission('supervised');
+  harness.calls.selects.length = 0;
+  harness.calls.permissions.length = 0;
+
+  chat.selectAgent('agent-1');
+  await chat.send({ text: 'Fix the parser test', model });
+  await chat.send({ text: 'queued agent follow-up', model, mode: 'queue' });
+  harness.emit('session.text.delta', {
+    sessionID: 'agent-session-1',
+    assistantMessageID: 'a1',
+    ordinal: 0,
+    delta: 'Parser fix is halfway done.',
+  });
+  harness.emit('session.reasoning.delta', {
+    sessionID: 'agent-session-1',
+    assistantMessageID: 'r1',
+    ordinal: 0,
+    delta: 'private chain of thought',
+  });
+  harness.emit('session.tool.input.started', {
+    sessionID: 'agent-session-1',
+    id: 'call_1',
+    name: 'bash',
+  });
+  harness.emit('session.tool.called', {
+    sessionID: 'agent-session-1',
+    id: 'call_1',
+    input: { command: 'npm test' },
+  });
+
+  const result = await chat.handoffAgent('agent-1');
+  assert.deepEqual(result, { id: 'agent-1', title: 'Fix the parser test', queued: false });
+  assert.deepEqual(harness.calls.stops, [['agent-session-1']]);
+  assert.equal(chat.snapshot().selectedAgentId, null);
+  assert.equal(chat.snapshot().activeAgent, null);
+  assert.equal(chat.runs.has('root'), true);
+  assert.equal(harness.calls.prompts.length, 2);
+  assert.equal(harness.calls.prompts[1][0], 'root-session');
+  const rootText = harness.calls.prompts[1][1].text;
+  assert.match(rootText, /^Handoff from GolemCode agent "Fix the parser test" \(agent ID: agent-1\)\./);
+  assert.match(rootText, /The user stopped this agent to take over its work in the main thread\./);
+  assert.match(rootText, /Original task:\nFix the parser test/);
+  assert.match(rootText, /Parser fix is halfway done\./);
+  assert.match(rootText, /- bash \[stopped\]/);
+  assert.match(rootText, /npm test/);
+  assert.equal(rootText.includes('private chain of thought'), false);
+  assert.match(rootText, /\n\nTake over from agent "Fix the parser test"\.$/);
+  assert.deepEqual(harness.calls.selects.at(-1), ['root-session', { providerID: 'test', id: 'demo', variant: 'high' }]);
+  assert.deepEqual(harness.calls.permissions.at(-1), [
+    'root-session',
+    [
+      { action: 'shell', resource: '*', effect: 'ask' },
+      { action: 'edit', resource: '*', effect: 'ask' },
+      { action: 'external_directory', resource: '*', effect: 'ask' },
+    ],
+  ]);
+
+  const snapshot = chat.snapshot();
+  const agent = snapshot.agents.find((entry) => entry.id === 'agent-1');
+  assert.equal(agent.status, 'stopped');
+  assert.equal(agent.busy, false);
+  assert.equal(snapshot.busy, true);
+  assert.equal(chat.agentById('agent-1').queueHeld, true);
+  const rootTurn = snapshot.current.turns.at(-1);
+  assert.equal(rootTurn.text, 'Take over from agent "Fix the parser test".');
+
+  const stored = new Store(path);
+  const loaded = stored.load();
+  assert.equal(loaded.agents.length, 1);
+  assert.equal(loaded.agents[0].turns[0].status, 'stopped');
+  assert.equal(loaded.records[0].turns.at(-1).text, 'Take over from agent "Fix the parser test".');
+  stored.close();
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  chat.close();
+});
+
+test('handoffAgent refers a finished agent without stopping or deleting it', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [
+    {
+      id: 'agent-1',
+      title: 'Inspect tests',
+      session: 'agent-session-1',
+      turns: [
+        {
+          id: 'turn-1',
+          text: 'Inspect the tests',
+          status: 'completed',
+          created: 1,
+          finished: 5,
+          items: [
+            { id: 't1', kind: 'text', text: 'Found two failures and fixed one.' },
+            {
+              id: 'tool1',
+              kind: 'tool',
+              name: 'bash',
+              status: 'completed',
+              input: { command: 'npm test' },
+              output: 'ok',
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  chat.selectAgent('agent-1');
+  const result = await chat.handoffAgent('agent-1');
+  assert.deepEqual(result, { id: 'agent-1', title: 'Inspect tests', queued: false });
+  assert.deepEqual(harness.calls.stops, []);
+  assert.deepEqual(harness.calls.removes, []);
+  assert.equal(chat.snapshot().selectedAgentId, null);
+  assert.equal(harness.calls.prompts.length, 1);
+  assert.equal(harness.calls.prompts[0][0], 'root-session');
+  const text = harness.calls.prompts[0][1].text;
+  assert.match(text, /This agent has finished and is no longer running\./);
+  assert.match(text, /Found two failures and fixed one\./);
+  assert.match(text, /\n\nAgent "Inspect tests" has finished\. Review and continue from its handoff\.$/);
+  const agent = chat.snapshot().agents.find((entry) => entry.id === 'agent-1');
+  assert.equal(agent.status, 'idle');
+  assert.equal(chat.agentById('agent-1').turns[0].status, 'completed');
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  chat.close();
+});
+
+test('handoffAgent queues behind a busy root, prioritizes root queue, and flushes when idle', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', title: 'Inspect tests', session: 'agent-session-1' }]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'root busy', model });
+  await chat.send({ text: 'queued root message', model, mode: 'queue' });
+  chat.selectAgent('agent-1');
+  await chat.send({ text: 'agent task', model });
+  harness.emit('session.text.delta', {
+    sessionID: 'agent-session-1',
+    assistantMessageID: 'a1',
+    ordinal: 0,
+    delta: 'agent progress',
+  });
+
+  const result = await chat.handoffAgent('agent-1');
+  assert.equal(result.queued, true);
+  assert.deepEqual(harness.calls.stops, [['agent-session-1']]);
+  assert.equal(harness.calls.prompts.length, 2);
+  assert.equal(chat.pendingAgentInjections.get('root').length, 1);
+  assert.equal(chat.snapshot().selectedAgentId, null);
+
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await settleUntil(() => harness.calls.prompts.length === 3);
+  assert.equal(harness.calls.prompts[2][0], 'root-session');
+  assert.equal(harness.calls.prompts[2][1].text, 'queued root message');
+  assert.equal(chat.pendingAgentInjections.get('root').length, 1);
+  assert.equal(chat.runs.has('root'), true);
+
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await settleUntil(() => harness.calls.prompts.length === 4);
+  assert.equal(harness.calls.prompts[3][0], 'root-session');
+  assert.match(harness.calls.prompts[3][1].text, /Handoff from GolemCode agent "agent task"/);
+  assert.match(harness.calls.prompts[3][1].text, /agent progress/);
+  assert.equal(chat.pendingAgentInjections.has('root'), false);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  chat.close();
+});
+
+test('handoffAgent queues behind root pending auto-resume and flushes when root resume is stopped', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', title: 'Inspect tests', session: 'agent-session-1' }]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  chat.selectAgent('agent-1');
+  await chat.send({ text: 'agent task', model });
+  harness.emit('session.text.delta', {
+    sessionID: 'agent-session-1',
+    assistantMessageID: 'a1',
+    ordinal: 0,
+    delta: 'pending resume takeover work',
+  });
+  chat.pendingResumes.add('root');
+  const result = await chat.handoffAgent('agent-1');
+  assert.equal(result.queued, true);
+  assert.equal(chat.pendingAgentInjections.get('root').length, 1);
+  assert.equal(harness.calls.prompts.length, 1);
+  await chat.stop();
+  await settleUntil(() => harness.calls.prompts.length === 2);
+  assert.equal(chat.pendingResumes.has('root'), false);
+  assert.equal(chat.pendingAgentInjections.has('root'), false);
+  assert.equal(harness.calls.prompts[1][0], 'root-session');
+  assert.match(harness.calls.prompts[1][1].text, /pending resume takeover work/);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  chat.close();
+});
+
+test('handoffAgent rejects invalid state before stopping or mutating anything', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [
+    {
+      id: 'agent-1',
+      session: 'agent-session-1',
+      turns: [
+        {
+          id: 'turn-1',
+          text: 'Finished task',
+          status: 'completed',
+          created: 1,
+          finished: 2,
+          items: [{ id: 't1', kind: 'text', text: 'Done.' }],
+        },
+      ],
+    },
+    { id: 'agent-2', session: 'agent-session-2' },
+  ]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await assert.rejects(chat.handoffAgent('missing'), /Agent is unavailable/);
+  await assert.rejects(chat.handoffAgent('agent-2'), /This agent has no work to hand off/);
+  chat.runs.set('agent-1', { kind: 'compaction' });
+  await assert.rejects(chat.handoffAgent('agent-1'), /Wait for the agent to finish compacting/);
+  chat.runs.delete('agent-1');
+  chat.models = [];
+  await assert.rejects(chat.handoffAgent('agent-1'), /Choose an available model for the main thread/);
+  assert.deepEqual(harness.calls.stops, []);
+  assert.deepEqual(harness.calls.removes, []);
+  assert.equal(chat.snapshot().agents.length, 2);
+  chat.close();
+});
+
+test('handoffAgent leaves the agent stopped and clears the root run when starting root fails', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', title: 'Inspect tests', session: 'agent-session-1' }]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  chat.selectAgent('agent-1');
+  await chat.send({ text: 'agent task', model });
+  const originalPrompt = harness.adapter.prompt;
+  harness.adapter.prompt = async (...args) => {
+    harness.calls.prompts.push(args);
+    throw new Error('root prompt failed');
+  };
+  await assert.rejects(chat.handoffAgent('agent-1'), /root prompt failed/);
+  harness.adapter.prompt = originalPrompt;
+  assert.equal(chat.agentById('agent-1').turns.at(-1).status, 'stopped');
+  assert.equal(
+    chat.snapshot().agents.some((entry) => entry.id === 'agent-1'),
+    true,
+  );
+  assert.equal(chat.runs.has('root'), false);
+  assert.equal(chat.records.find((record) => record.id === 'root').turns.length, 0);
+  assert.deepEqual(harness.calls.removes, []);
+  chat.close();
+});
+
+test('handoffAgent cancels a pending agent auto-resume before taking over', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [
+    {
+      id: 'agent-1',
+      title: 'Inspect tests',
+      session: 'agent-session-1',
+      turns: [
+        {
+          id: 'turn-1',
+          text: 'Continue the interrupted work',
+          status: 'interrupted',
+          created: 1,
+          finished: 2,
+          error: 'GolemCode closed before this turn finished.',
+          items: [{ id: 'x1', kind: 'text', text: 'partial resumed work' }],
+        },
+      ],
+    },
+  ]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  chat.models = [{ ...model, variants: [], images: true }];
+  assert.equal(chat.resumePendingFor(chat.agentById('agent-1')), true);
+  assert.equal(chat.snapshot().agents[0].status, 'running');
+  assert.equal(chat.snapshot().agents[0].busy, true);
+  const result = await chat.handoffAgent('agent-1');
+  assert.deepEqual(result, { id: 'agent-1', title: 'Inspect tests', queued: false });
+  assert.equal(chat.pendingResumes.has('agent-1'), false);
+  assert.deepEqual(harness.calls.stops, []);
+  assert.equal(chat.agentById('agent-1').turns[0].status, 'stopped');
+  assert.equal(chat.agentById('agent-1').queueHeld, true);
+  assert.equal(chat.runs.has('root'), true);
+  assert.equal(harness.calls.prompts.length, 1);
+  assert.equal(harness.calls.prompts[0][0], 'root-session');
+  assert.match(harness.calls.prompts[0][1].text, /partial resumed work/);
+  assert.match(harness.calls.prompts[0][1].text, /\n\nTake over from agent "Inspect tests"\.$/);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  chat.close();
+});

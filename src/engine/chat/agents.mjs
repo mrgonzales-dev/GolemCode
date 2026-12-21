@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { agentHandoffPrompt, buildAgentHandoff } from './handoff.mjs';
 import { permissionLevel, permissionRules } from './permissions.mjs';
 
 export function messageIdOf(admitted) {
@@ -150,6 +151,83 @@ export function buildLiveHandoff(run) {
   }
   lines.push('', 'Your task:');
   return lines.join('\n');
+}
+
+export function resolveHandoffModel(chat, root, agent) {
+  for (const candidate of [root?.selection, agent?.selection]) {
+    if (!candidate) continue;
+    try {
+      return chat.resolveModel(candidate);
+    } catch {
+      // Try the next candidate before failing.
+    }
+  }
+  throw new Error('Choose an available model for the main thread before handing off an agent.');
+}
+
+export function canDeliverInjection(chat, root) {
+  if (!root || root.parentId || chat.closing) return false;
+  if (!(chat.current?.id === root.id || (chat.records ?? []).some((record) => record.id === root.id))) return false;
+  if (chat.runs.get(root.id) || chat.resumePendingFor?.(root)) return false;
+  if (chat.compactionOf?.(root)?.status === 'running') return false;
+  if (root.queue?.length || chat.queueEdit?.chatId === root.id || chat.draining?.has(root.id)) return false;
+  return true;
+}
+
+export function deliverInjection(chat, root, entry) {
+  void chat.startTurn(entry.prepared, root).catch((error) => {
+    chat.error = error?.message || 'Could not deliver the agent handoff.';
+    chat.emit();
+  });
+}
+
+export function flushAgentInjections(chat, root) {
+  if (!root || root.parentId || chat.closing) return;
+  const queue = chat.pendingAgentInjections?.get(root.id);
+  if (!queue?.length) return;
+  if (!canDeliverInjection(chat, root)) return;
+  const entry = queue.shift();
+  if (!queue.length) chat.pendingAgentInjections.delete(root.id);
+  deliverInjection(chat, root, entry);
+}
+
+export async function handoffAgent(chat, id) {
+  const agent = chat.agentById(id);
+  if (!agent) throw new Error('Agent is unavailable.');
+  const run = chat.runs.get(agent.id);
+  if (run && run.kind !== 'prompt') throw new Error('Wait for the agent to finish compacting before handing it off.');
+  const resuming = Boolean(chat.resumePendingFor?.(agent));
+  if (!run && !resuming && !agent.turns?.length) throw new Error('This agent has no work to hand off.');
+  const root = chat.current;
+  if (!root) throw new Error('Thread is unavailable.');
+  const { entry, selection } = resolveHandoffModel(chat, root, agent);
+  const active = Boolean(run || resuming);
+  const mode = active ? 'takeover' : 'handoff';
+  if (active) await chat.stopRecord(agent);
+  const status = mode === 'takeover' ? 'stopped' : agentStatus(chat, agent);
+  const prepared = {
+    entry,
+    selection,
+    prompt: agentHandoffPrompt(agent, { mode, status }),
+    handoff: buildAgentHandoff(agent, { mode, status }),
+    files: [],
+    names: [],
+    context: '',
+    attachments: [],
+  };
+  agent.pokeUnseen = false;
+  chat.queueEdit = null;
+  chat.selectedAgentId = null;
+  chat.emit();
+  if (canDeliverInjection(chat, root)) {
+    await chat.startTurn(prepared, root);
+    return { id: agent.id, title: agent.title, queued: false };
+  }
+  const queue = chat.pendingAgentInjections.get(root.id) ?? [];
+  queue.push({ kind: 'handoff', prepared, agentId: agent.id, title: agent.title });
+  chat.pendingAgentInjections.set(root.id, queue);
+  chat.emit();
+  return { id: agent.id, title: agent.title, queued: true };
 }
 
 function draftProjectIdFor(chat, id) {
