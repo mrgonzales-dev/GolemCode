@@ -286,6 +286,11 @@ export class OpenCode {
     return Object.hasOwn(sessions, id);
   }
 
+  async session(id) {
+    const result = await this.request(this.sessionPath(id));
+    return result.data ?? result;
+  }
+
   reply(session, kind, id, value) {
     const path = this.sessionPath(session, '/' + kind + '/' + encodeURIComponent(id));
     if (kind === 'form' && value === null) return this.request(path, { method: 'DELETE' });

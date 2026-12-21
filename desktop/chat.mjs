@@ -48,6 +48,8 @@ export function prepareAttachments(attachments, supportsImages) {
 const sameModel = (a, b) => a?.providerID === b?.providerID && a?.id === b?.id;
 
 const TOOL_OUTPUT_LIMIT = 20_000;
+export const MAX_CHILD_DEPTH = 5;
+export const MAX_PENDING_CHILD_EVENTS = 500;
 function toolOutput(content) {
   if (!Array.isArray(content)) return undefined;
   const text = content
@@ -356,7 +358,17 @@ export class Chat {
       model: entry.name,
       created: Date.now(),
     };
-    const run = { chat, turn, seen: new Set(), children: new Set(), dispatched: false, accepted: false };
+    const run = {
+      chat,
+      turn,
+      seen: new Set(),
+      children: new Set(),
+      pending: new Map(),
+      resolving: new Set(),
+      parents: new Map(),
+      dispatched: false,
+      accepted: false,
+    };
     this.run = run;
     this.emit();
 
@@ -440,15 +452,86 @@ export class Chat {
     this.emit();
   }
 
+  markChild(run, id) {
+    if (!id || run.children.has(id)) return;
+    run.children.add(id);
+    const buffered = run.pending.get(id);
+    run.pending.delete(id);
+    if (!buffered?.length) return;
+    if (this.run !== run || run.result) return;
+    for (const bufferedEvent of buffered) this.event(run, bufferedEvent);
+  }
+
+  parentOf(run, id) {
+    if (typeof this.adapter.session !== 'function') return Promise.resolve(null);
+    let lookup = run.parents.get(id);
+    if (!lookup) {
+      lookup = Promise.resolve()
+        .then(() => this.adapter.session(id))
+        .then((info) => {
+          const parent = info?.parentID ?? info?.info?.parentID;
+          return typeof parent === 'string' ? parent : null;
+        })
+        .catch(() => null);
+      run.parents.set(id, lookup);
+    }
+    return lookup;
+  }
+
+  async adoptSession(run, start) {
+    try {
+      const chain = [];
+      const visited = new Set();
+      let current = start;
+      let reached = false;
+      for (let level = 0; level <= MAX_CHILD_DEPTH; level += 1) {
+        if (!current) break;
+        if (current === run.chat.session || run.children.has(current)) {
+          reached = true;
+          break;
+        }
+        if (level === MAX_CHILD_DEPTH || visited.has(current)) break;
+        visited.add(current);
+        chain.push(current);
+        current = await this.parentOf(run, current);
+      }
+      if (this.run !== run || run.result) return;
+      if (!reached) {
+        run.pending.delete(start);
+        return;
+      }
+      for (const id of chain.reverse()) this.markChild(run, id);
+    } finally {
+      run.resolving.delete(start);
+    }
+  }
+
   event(run, event) {
     if (this.run !== run || !run.dispatched || run.result || !event.data) return;
     const { data, type } = event;
     const session = data.form?.sessionID ?? data.sessionID;
     const root = session === run.chat.session;
-    if (type === 'session.created' && (data.parentID === run.chat.session || run.children.has(data.parentID))) {
-      run.children.add(session);
+    if (type === 'session.created') {
+      const parent = data.parentID ?? data.info?.parentID;
+      if (session && session !== run.chat.session && (parent === run.chat.session || run.children.has(parent))) {
+        this.markChild(run, session);
+      }
     }
-    if (!root && !run.children.has(session)) return;
+    if (!root && !run.children.has(session)) {
+      if (session) {
+        let buffered = run.pending.get(session);
+        if (!buffered) {
+          buffered = [];
+          run.pending.set(session, buffered);
+        }
+        if (buffered.length < MAX_PENDING_CHILD_EVENTS) buffered.push(event);
+        if (!run.resolving.has(session)) {
+          run.resolving.add(session);
+          void this.adoptSession(run, session).catch(() => {});
+        }
+      }
+      return;
+    }
     if (event.id) {
       if (run.seen.has(event.id)) return;
       run.seen.add(event.id);

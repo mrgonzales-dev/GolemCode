@@ -732,3 +732,62 @@ test('replayed tool start events do not duplicate or reset tool rows', async (t)
   assert.equal(tools()[0].output, 'hi');
   chat.close();
 });
+
+test('late child sessions are adopted without session.created', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const model = { providerID: 'test', id: 'demo' };
+  let listener;
+  const lookups = [];
+  const adapter = {
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents(fn) {
+      listener = fn;
+      return { close() {} };
+    },
+    async create() {
+      return 'native';
+    },
+    async select() {},
+    async setPermissions() {},
+    async active() {
+      return false;
+    },
+    async prompt() {},
+    async reply() {},
+    async stop() {},
+    async session(id) {
+      lookups.push(id);
+      if (id === 'ghost') return { parentID: 'native' };
+      if (id === 'grandchild') return { parentID: 'ghost' };
+      if (id === 'foreign') return { parentID: 'elsewhere' };
+      throw new Error('OpenCode returned HTTP 404.');
+    },
+  };
+  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'hi', model, attachments: [] });
+  const event = (type, data, id) => listener({ type, id, data: { sessionID: 'native', ...data } });
+  const tools = () => chat.snapshot().current.turns[0].items.filter((item) => item.kind === 'tool');
+  event('session.tool.input.started', { sessionID: 'ghost', id: 'c1', name: 'read' }, 'g1');
+  event('session.tool.called', { sessionID: 'ghost', id: 'c1', input: { path: 'a.js' } }, 'g2');
+  event('session.tool.input.started', { sessionID: 'grandchild', id: 'c2', name: 'grep' }, 'gc1');
+  event('session.tool.input.started', { sessionID: 'foreign', id: 'c3', name: 'bash' }, 'f1');
+  event('session.tool.input.started', { sessionID: 'missing', id: 'c4', name: 'bash' }, 'm1');
+  event('session.created', { sessionID: 'child-2', info: { parentID: 'native' } }, 'sc2');
+  event('session.tool.input.started', { sessionID: 'child-2', id: 'c5', name: 'bash' }, 'c2a');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(
+    tools()
+      .map((tool) => tool.id)
+      .sort(),
+    ['tool:child-2:c5', 'tool:ghost:c1', 'tool:grandchild:c2'],
+  );
+  assert.deepEqual(tools().find((tool) => tool.id === 'tool:ghost:c1').input, { path: 'a.js' });
+  assert.equal(lookups.filter((id) => id === 'ghost').length, 1);
+  assert.equal(lookups.includes('child-2'), false);
+  chat.close();
+});

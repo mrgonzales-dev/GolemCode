@@ -160,3 +160,14 @@ test('connectEvents reports onLost once when reconnects are exhausted', async ()
     await close();
   }
 });
+
+test('session returns the session record', async () => {
+  const { adapter, requests, close } = await serve((req, res) =>
+    json(res, 200, { data: { id: 'ses_1', parentID: 'parent' } }),
+  );
+  const info = await adapter.session('ses_1');
+  assert.equal(requests[0].method, 'GET');
+  assert.equal(requests[0].url, '/api/session/ses_1');
+  assert.equal(info.parentID, 'parent');
+  await close();
+});
