@@ -527,7 +527,8 @@ export class Chat {
     if ('autoStart' in input && typeof input.autoStart !== 'boolean') throw new Error('Invalid Agent Poke setting.');
     const previousAutoStart = this.agentPokeAutoStart;
     const nextEnabled = 'enabled' in input ? input.enabled : this.agentPokeEnabled;
-    const nextAutoStart = 'autoStart' in input ? input.autoStart : this.agentPokeAutoStart;
+    const requestedAutoStart = 'autoStart' in input ? input.autoStart : this.agentPokeAutoStart;
+    const nextAutoStart = nextEnabled ? requestedAutoStart : false;
     const enabledChanged = nextEnabled !== this.agentPokeEnabled;
     const autoStartChanged = nextAutoStart !== this.agentPokeAutoStart;
     this.agentPokeEnabled = nextEnabled;

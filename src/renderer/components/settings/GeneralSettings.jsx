@@ -54,17 +54,19 @@ export function GeneralSettings({
           >
             <SettingsToggle label="Agent Poke" checked={Boolean(agentPoke?.enabled)} onChange={onToggleAgentPoke} />
           </SettingsRow>
-          <SettingsRow
-            label="Auto-start"
-            description="Start a main-thread turn automatically when an agent finishes. When off, the finished agent shimmers in the Agents card until you open or hand it off."
-          >
-            <SettingsToggle
-              label="Agent Poke auto-start"
-              checked={Boolean(agentPoke?.autoStart)}
-              disabled={!agentPoke?.enabled}
-              onChange={onToggleAgentPokeAutoStart}
-            />
-          </SettingsRow>
+          {agentPoke?.enabled && (
+            <SettingsRow
+              nested
+              label="Auto-start"
+              description="Start a main-thread turn automatically when an agent finishes. When off, the finished agent shimmers in the Agents card until you open or hand it off."
+            >
+              <SettingsToggle
+                label="Agent Poke auto-start"
+                checked={Boolean(agentPoke?.autoStart)}
+                onChange={onToggleAgentPokeAutoStart}
+              />
+            </SettingsRow>
+          )}
         </SettingsGroup>
       </SettingsSection>
     </SettingsPage>

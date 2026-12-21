@@ -16,9 +16,9 @@ export function SettingsGroup({ children }) {
   return <div className="settings-group">{children}</div>;
 }
 
-export function SettingsRow({ label, description, children }) {
+export function SettingsRow({ label, description, children, nested = false }) {
   return (
-    <div className="settings-row">
+    <div className={'settings-row' + (nested ? ' nested' : '')}>
       <div className="settings-row-text">
         <span className="settings-row-label">{label}</span>
         {description && <span className="settings-row-description">{description}</span>}

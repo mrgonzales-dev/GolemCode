@@ -125,6 +125,9 @@
 .settings-row + .settings-row {
   border-top: 1px solid var(--border);
 }
+.settings-row.nested {
+  padding-left: 28px;
+}
 .settings-row-text {
   display: flex;
   flex-direction: column;

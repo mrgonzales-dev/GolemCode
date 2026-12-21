@@ -1585,8 +1585,12 @@ test('Agent Poke settings default on, persist partial updates, and reject invali
   await chat.refresh();
   assert.deepEqual(chat.snapshot().agentPoke, { enabled: true, autoStart: true });
   chat.setAgentPoke({ enabled: false });
-  assert.deepEqual(chat.snapshot().agentPoke, { enabled: false, autoStart: true });
+  assert.deepEqual(chat.snapshot().agentPoke, { enabled: false, autoStart: false });
   chat.setAgentPoke({ autoStart: false });
+  assert.deepEqual(chat.snapshot().agentPoke, { enabled: false, autoStart: false });
+  chat.setAgentPoke({ enabled: true, autoStart: true });
+  assert.deepEqual(chat.snapshot().agentPoke, { enabled: true, autoStart: true });
+  chat.setAgentPoke({ enabled: false });
   assert.deepEqual(chat.snapshot().agentPoke, { enabled: false, autoStart: false });
   assert.throws(() => chat.setAgentPoke('yes'), /Invalid Agent Poke setting/);
   assert.throws(() => chat.setAgentPoke([]), /Invalid Agent Poke setting/);
