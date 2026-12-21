@@ -83,15 +83,7 @@ function rankModels(models, query, labelFor) {
     .map((entry) => entry.model);
 }
 
-// The OpenCode mark, from the T3 Code icon set (dark-surface variant).
-function OpenCodeIcon({ size = 20 }) {
-  return (
-    <svg width={size} height={size * 1.25} viewBox="0 0 32 40" aria-hidden="true">
-      <path d="M24 32H8V16H24V32Z" fill="#4B4646" />
-      <path d="M24 8H8V32H24V8ZM32 40H0V0H32V40Z" fill="#F1ECEC" />
-    </svg>
-  );
-}
+import { OpenCodeLogo } from './OpenCodeLogo.jsx';
 
 function providerInitials(label) {
   const words = label.split(/[\s\-_/]+/).filter(Boolean);
@@ -106,7 +98,7 @@ function providerInitials(label) {
 }
 
 function ProviderIcon({ group, label, size = 20 }) {
-  if (group === 'opencode') return <OpenCodeIcon size={size} />;
+  if (group === 'opencode') return <OpenCodeLogo size={size} />;
   return (
     <span className="provider-badge" style={{ width: size, height: size, fontSize: Math.max(8, size * 0.45) }}>
       {providerInitials(label)}

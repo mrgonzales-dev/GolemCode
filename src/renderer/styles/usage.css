@@ -483,9 +483,14 @@
 }
 .usage-limits-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.usage-limits-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 .usage-limits-checked {
   color: var(--soft);

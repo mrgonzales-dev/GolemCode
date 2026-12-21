@@ -15,6 +15,7 @@ import {
 } from '../lib/usageFormat.js';
 import { formatTime } from '../lib/format.js';
 import { IconButton } from './IconButton.jsx';
+import { OpenCodeLogo } from './OpenCodeLogo.jsx';
 import { UsageChart } from './UsageChart.jsx';
 
 const PERIOD_OPTIONS = [
@@ -300,7 +301,10 @@ export function UsageDialog({
         <div className="usage-content usage-limits-content">
           <section className="usage-section">
             <div className="usage-limits-head">
-              <h3 className="usage-section-title">OpenCode Go</h3>
+              <h3 className="usage-section-title usage-limits-title">
+                <OpenCodeLogo size={16} />
+                OpenCode Go
+              </h3>
               <span className="usage-limits-checked">Checked {formatTime(new Date(limits.checkedAt))}</span>
             </div>
             {windows.length === 0 ? (
