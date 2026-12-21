@@ -405,7 +405,7 @@
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 4px;
 }
 .workspace-card-summary {
@@ -425,6 +425,7 @@
 }
 .workspace-card-summary-action {
   flex: none;
+  align-self: flex-start;
   margin-top: 1px;
 }
 .workspace-card-summary-empty {
@@ -456,14 +457,18 @@
   display: none;
 }
 .workspace-card-foot {
+  position: relative;
+  z-index: 1;
   flex: none;
   min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 6px;
+  margin: 0 -12px -10px;
+  padding: 7px 12px 9px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--canvas) 92%, var(--panel));
   color: var(--soft);
   font-size: 10px;
   line-height: 1.3;
