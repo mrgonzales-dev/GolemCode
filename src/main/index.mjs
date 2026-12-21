@@ -4,6 +4,7 @@ import { Chat } from '../engine/chat/index.mjs';
 import { McpService } from '../engine/mcp/index.mjs';
 import { OpenCode } from '../engine/providers/opencode/index.mjs';
 import { registerIpc } from './ipc.mjs';
+import { SpeechService } from './speech/service.mjs';
 import { createWindow, rendererUrl } from './window.mjs';
 
 const devUrl = process.env.GOLEMCODE_DEV_URL ? new URL(process.env.GOLEMCODE_DEV_URL).href : undefined;
@@ -14,6 +15,7 @@ const adapter = new OpenCode();
 let window;
 let chat;
 let mcp;
+let speech;
 let published;
 let updateTimer;
 let quitting = false;
@@ -42,10 +44,19 @@ void app
     await mcp.start();
     chat = new Chat(adapter, join(app.getPath('userData'), 'chats.db'), app.getPath('home'), publish, mcp);
     await chat.init();
+    speech = new SpeechService({
+      modelsDir: join(app.getPath('userData'), 'speech-models'),
+      settingsPath: join(app.getPath('userData'), 'voice.json'),
+      onChange: (status) => {
+        if (window && !window.isDestroyed()) window.webContents.send('voice:state', status);
+      },
+    });
+    speech.init();
     registerIpc({
       getWindow: () => window,
       getChat: () => chat,
       getAdapter: () => adapter,
+      getSpeech: () => speech,
       trustedUrl: rendererUrl(),
     });
     openWindow();
@@ -71,6 +82,7 @@ app.on('before-quit', (event) => {
   quitting = true;
   chat?.interruptForClose();
   chat?.close();
+  speech?.dispose();
   adapter.close();
   void mcp?.close();
   app.quit();

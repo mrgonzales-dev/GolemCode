@@ -15,16 +15,32 @@ import {
 import { AgentBar } from './components/AgentBar.jsx';
 import { AgentsCard } from './components/AgentsCard.jsx';
 import { BrailleSpinner } from './components/BrailleSpinner.jsx';
+import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './components/ComposerVoice.jsx';
 import { IconButton } from './components/IconButton.jsx';
 import { ModelPicker, modelKey } from './components/ModelPicker.jsx';
 import { ProjectSidebar } from './components/sidebar/ProjectSidebar.jsx';
+import { AboutSettings } from './components/settings/AboutSettings.jsx';
+import { GeneralSettings } from './components/settings/GeneralSettings.jsx';
+import { SettingsDialog } from './components/settings/SettingsDialog.jsx';
+import { VoiceSettings } from './components/settings/VoiceSettings.jsx';
 import { QueuedMessages } from './components/QueuedMessages.jsx';
+import { QuestionPanel } from './components/QuestionPanel.jsx';
 import { SlashCommandMenu } from './components/SlashCommandMenu.jsx';
 import { TimelineMinimap } from './components/TimelineMinimap.jsx';
 import { TitleBar } from './components/TitleBar.jsx';
 import { TurnView } from './components/TurnView.jsx';
 import { useSidebarState } from './hooks/useSidebarState.js';
+import { useVoiceInput } from './hooks/useVoiceInput.js';
 import { resolveComposerDispatch } from './lib/composerDispatch.js';
+import { insertDictation } from './lib/dictation.js';
+import {
+  buildQuestionAnswers,
+  deriveQuestionProgress,
+  pendingFormItems,
+  questionDraftKey,
+  setQuestionCustomAnswer,
+  toggleQuestionOption,
+} from './lib/pendingUserInput.js';
 import { buildProjectSidebar } from './lib/projectSidebar.js';
 import { matchSlashCommands, parseSlashCommand, parseSpawnCommand } from './lib/slashCommands.js';
 
@@ -48,13 +64,18 @@ export function App() {
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
   const [localError, setLocalError] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState('general');
   const [dragging, setDragging] = useState(false);
   const [currentTurn, setCurrentTurn] = useState(-1);
   const [showScrollToEnd, setShowScrollToEnd] = useState(false);
   const [sending, setSending] = useState(false);
+  const [answering, setAnswering] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [editingQueuedId, setEditingQueuedId] = useState(null);
+  const [questionDrafts, setQuestionDrafts] = useState({});
+  const questionDraftsRef = useRef({});
+  const answeringRef = useRef(false);
   const queuedEditDraft = useRef(null);
   const editor = useRef(null);
   const scroll = useRef(null);
@@ -74,7 +95,7 @@ export function App() {
   const lastChat = useRef();
   const stateRef = useRef(null);
   const pickingFiles = useRef(false);
-  const menuButton = useRef(null);
+  const settingsButton = useRef(null);
   const revealedInitial = useRef(false);
   const pinToBottom = useCallback(() => {
     const area = scroll.current;
@@ -90,11 +111,66 @@ export function App() {
     clearTimeout(scrollToEndTimer.current);
     scrollToEndTimer.current = setTimeout(() => setShowScrollToEnd(true), 150);
   }, []);
+  const voice = useVoiceInput({
+    onTranscript: (transcript) => {
+      const area = editor.current;
+      const value = area?.value ?? text;
+      const start = area?.selectionStart ?? value.length;
+      const end = area?.selectionEnd ?? value.length;
+      const result = insertDictation({ text: value, selection: { start, end } }, transcript);
+      if (!result.inserted) return;
+      setCommandActive(0);
+      setCommandDismissed(false);
+      draft(result.text, attachments, editingQueuedId === null);
+      requestAnimationFrame(() => {
+        const next = editor.current;
+        if (!next || settingsOpen) return;
+        next.focus();
+        next.setSelectionRange(result.selection.start, result.selection.end);
+      });
+    },
+  });
+  const dictating = voice.phase === 'starting' || voice.phase === 'recording' || voice.phase === 'transcribing';
+  const dictationShortcut = modLabel === '⌘' ? '⌘⇧D' : 'Ctrl+Shift+D';
   const thread = state.current;
   const activeAgent = state.activeAgent ?? null;
   const viewingAgent = Boolean(activeAgent);
   const current = activeAgent ?? thread;
   const hasTurns = Boolean(current?.turns.length);
+  const pendingForm = pendingFormItems(current?.turns ?? [])[0] ?? null;
+  const pendingQuestionKey = pendingForm && current ? questionDraftKey(current.id, pendingForm.id) : null;
+  const questionDraft = pendingQuestionKey ? (questionDrafts[pendingQuestionKey] ?? null) : null;
+  const questionAnswers = questionDraft?.answers ?? {};
+  const questionProgress = pendingForm
+    ? deriveQuestionProgress(pendingForm.questions, questionAnswers, questionDraft?.questionIndex ?? 0)
+    : null;
+  const activeQuestion = questionProgress?.activeQuestion ?? null;
+  const questionActive = Boolean(activeQuestion);
+  const questionResponding = answering || Boolean(pendingForm?.replying);
+  const questionChoiceOnly = Boolean(questionActive && activeQuestion.allowCustomAnswer === false);
+  const displayedText = questionActive ? (questionProgress.customAnswer ?? '') : text;
+  const composerPlaceholder = questionActive
+    ? questionChoiceOnly
+      ? 'Choose an option above'
+      : activeQuestion.options.length === 0
+        ? 'Type your answer'
+        : 'Type your own answer, or leave this blank to use the selected option'
+    : dragging
+      ? 'Drop files to attach'
+      : 'Ask anything. @ files, $ skills, / commands';
+  const questionActionLabel = !questionActive
+    ? ''
+    : questionResponding
+      ? 'Submitting...'
+      : questionProgress.isLastQuestion
+        ? questionProgress.questionIndex > 0
+          ? 'Submit answers'
+          : 'Submit answer'
+        : 'Next question';
+  const questionDisabled =
+    !questionActive ||
+    questionResponding ||
+    (questionProgress.isLastQuestion ? !questionProgress.isComplete : !questionProgress.canAdvance);
   const sidebarModel = useMemo(
     () =>
       buildProjectSidebar({
@@ -130,7 +206,10 @@ export function App() {
   const commandPalette = commandQuery !== null;
   const commandMatches = matchSlashCommands(commandPalette ? commandQuery : text);
   const showCommands =
-    !pickerOpen && editingQueuedId === null && (commandPalette || (!commandDismissed && commandMatches.length > 0));
+    !questionActive &&
+    !pickerOpen &&
+    editingQueuedId === null &&
+    (commandPalette || (!commandDismissed && commandMatches.length > 0));
   const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
   const spawnCommand = parseSpawnCommand(text);
   const inlineCommand = spawnCommand ? 'spawn-agent' : parseSlashCommand(text);
@@ -151,7 +230,7 @@ export function App() {
           : 'Queue message'
         : 'Send message';
   const hasContent = Boolean(text.trim() || attachments.length);
-  const sendDisabled = sending || (!selected && !inlineCommand) || !hasContent;
+  const sendDisabled = sending || dictating || (!selected && !inlineCommand) || !hasContent;
 
   useEffect(() => {
     let changed = false;
@@ -171,15 +250,6 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!menuOpen) return;
-    const dismiss = (event) => {
-      if (!menuButton.current?.contains(event.target)) setMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', dismiss);
-    return () => document.removeEventListener('pointerdown', dismiss);
-  }, [menuOpen]);
-
-  useEffect(() => {
     if (revealedInitial.current || !state.currentProjectId || !(state.projects?.length > 0)) return;
     revealedInitial.current = true;
     sidebarRevealProject(state.currentProjectId);
@@ -187,6 +257,7 @@ export function App() {
 
   useEffect(() => {
     if (!current || current.id === lastChat.current) return;
+    voice.cancel();
     const previousChatId = lastChat.current;
     if (editingQueuedId && queuedEditDraft.current && previousChatId) {
       drafts.current.set(previousChatId, {
@@ -202,7 +273,6 @@ export function App() {
     setText(draft?.text ?? '');
     setAttachments(draft?.attachments ?? []);
     setLocalError('');
-    setMenuOpen(false);
     setCommandQuery(null);
     setCommandDismissed(false);
     setCommandActive(0);
@@ -246,7 +316,7 @@ export function App() {
     if (!area) return;
     area.style.height = '0';
     area.style.height = Math.min(area.scrollHeight, 176) + 'px';
-  }, [text]);
+  }, [displayedText]);
 
   async function run(action) {
     setLocalError('');
@@ -348,7 +418,111 @@ export function App() {
     );
   }
 
+  function currentQuestionContext() {
+    const snapshot = stateRef.current ?? state;
+    const record = snapshot.activeAgent ?? snapshot.current;
+    const form = pendingFormItems(record?.turns ?? [])[0] ?? null;
+    if (!form) return null;
+    const key = questionDraftKey(record.id, form.id);
+    const stored = questionDraftsRef.current[key];
+    const answers = stored?.answers ?? {};
+    const index = stored?.questionIndex ?? 0;
+    return {
+      form,
+      key,
+      answers,
+      progress: deriveQuestionProgress(form.questions, answers, index),
+    };
+  }
+
+  function writeQuestionDraft(key, entry) {
+    const next = { ...questionDraftsRef.current, [key]: entry };
+    questionDraftsRef.current = next;
+    setQuestionDrafts(next);
+  }
+
+  function removeQuestionDraft(key) {
+    const next = { ...questionDraftsRef.current };
+    delete next[key];
+    questionDraftsRef.current = next;
+    setQuestionDrafts(next);
+  }
+
+  function goToQuestion(index) {
+    const context = currentQuestionContext();
+    if (!context || answeringRef.current) return;
+    const nextIndex = Math.max(0, Math.min(index, context.form.questions.length - 1));
+    writeQuestionDraft(context.key, { answers: context.answers, questionIndex: nextIndex });
+  }
+
+  function selectQuestionOption(questionId, optionValue) {
+    const context = currentQuestionContext();
+    const question = context?.progress.activeQuestion;
+    if (!context || !question || question.id !== questionId || answeringRef.current) return false;
+    const next = toggleQuestionOption(question, context.answers[questionId], optionValue);
+    writeQuestionDraft(context.key, {
+      answers: { ...context.answers, [questionId]: next },
+      questionIndex: context.progress.questionIndex,
+    });
+    return true;
+  }
+
+  function changeQuestionAnswer(value) {
+    const context = currentQuestionContext();
+    const question = context?.progress.activeQuestion;
+    if (!context || !question || question.allowCustomAnswer === false || answeringRef.current) return;
+    const next = setQuestionCustomAnswer(question, context.answers[question.id], value);
+    writeQuestionDraft(context.key, {
+      answers: { ...context.answers, [question.id]: next },
+      questionIndex: context.progress.questionIndex,
+    });
+  }
+
+  function previousQuestion() {
+    const context = currentQuestionContext();
+    if (!context || answeringRef.current || context.progress.questionIndex <= 0) return;
+    goToQuestion(context.progress.questionIndex - 1);
+  }
+
+  function advanceQuestion() {
+    const context = currentQuestionContext();
+    if (!context || !context.progress.activeQuestion || answeringRef.current) return;
+    if (context.progress.isLastQuestion) {
+      const answers = buildQuestionAnswers(context.form.questions, context.answers);
+      if (answers) void submitQuestionReply(context.key, context.form.id, answers);
+      return;
+    }
+    if (context.progress.canAdvance) goToQuestion(context.progress.questionIndex + 1);
+  }
+
+  function dismissQuestion() {
+    const context = currentQuestionContext();
+    if (!context || answeringRef.current) return;
+    void submitQuestionReply(context.key, context.form.id, null);
+  }
+
+  async function submitQuestionReply(key, formId, answer) {
+    if (answeringRef.current) return;
+    answeringRef.current = true;
+    setAnswering(true);
+    setLocalError('');
+    try {
+      await api.reply({ id: formId, answer });
+      removeQuestionDraft(key);
+    } catch (error) {
+      setLocalError(error.message);
+    } finally {
+      answeringRef.current = false;
+      setAnswering(false);
+    }
+  }
+
   async function send(alternate = false) {
+    if (questionActive) {
+      advanceQuestion();
+      return;
+    }
+    if (dictating) return;
     if (editingQueuedId) {
       await saveQueuedEdit();
       return;
@@ -370,7 +544,6 @@ export function App() {
     });
     const submitted = { text, attachments };
     setSending(true);
-    setMenuOpen(false);
     setLocalError('');
     atBottom.current = true;
     scrollingToEnd.current = false;
@@ -609,11 +782,23 @@ export function App() {
     area.scrollTo({ top: area.scrollHeight, behavior: 'smooth' });
   }
 
+  function openSettings(section = 'general') {
+    voice.cancel();
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }
+
   return (
     <div
       className={'shell' + (!current?.turns.length ? ' shell-empty' : '')}
       onKeyDown={(event) => {
+        if (event.target instanceof Element && event.target.closest('.settings-dialog')) return;
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
+          event.preventDefault();
+          if (!event.repeat && !settingsOpen) voice.toggle();
+          return;
+        }
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b') {
           if (event.repeat) return;
           event.preventDefault();
@@ -621,22 +806,24 @@ export function App() {
           return;
         }
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === '/') {
+          if (questionActive) return;
           if (event.repeat) return;
           event.preventDefault();
           setPickerOpen(false);
-          setMenuOpen(false);
           setCommandQuery('/');
           setCommandActive(busy ? 2 : 0);
           return;
         }
         if (event.key === 'Escape') {
+          if (voice.phase === 'recording' || voice.phase === 'starting') {
+            event.preventDefault();
+            event.stopPropagation();
+            voice.cancel();
+            return;
+          }
           if (sidebar.isNarrow && sidebar.overlayOpen) {
             sidebar.closeOverlay();
             return;
-          }
-          if (menuOpen) {
-            setMenuOpen(false);
-            menuButton.current?.querySelector('button')?.focus();
           }
         }
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'n') {
@@ -648,21 +835,37 @@ export function App() {
       <TitleBar
         sidebarVisible={sidebar.visible}
         onToggleSidebar={sidebar.toggleSidebar}
-        menuOpen={menuOpen}
-        menuRef={menuButton}
-        onToggleMenu={() => setMenuOpen(!menuOpen)}
-        backgroundCompaction={state.backgroundCompaction}
-        followUpBehavior={state.followUpBehavior ?? 'steer'}
-        onToggleBackgroundCompaction={() =>
-          void run(() => api.backgroundCompaction(!state.backgroundCompaction.enabled))
-        }
-        onToggleFollowUps={() =>
-          void run(() => api.setFollowUpBehavior((state.followUpBehavior ?? 'steer') === 'steer' ? 'queue' : 'steer'))
-        }
+        onOpenSettings={() => openSettings('general')}
+        settingsButtonRef={settingsButton}
         onMinimize={() => void api.window('minimize')}
         onMaximize={() => void api.window('maximize')}
         onClose={() => void api.window('close')}
       />
+
+      {settingsOpen && (
+        <SettingsDialog
+          initialSection={settingsSection}
+          returnFocusRef={settingsButton}
+          onClose={() => setSettingsOpen(false)}
+          renderSection={(section) => {
+            if (section === 'general') {
+              return (
+                <GeneralSettings
+                  backgroundCompaction={state.backgroundCompaction}
+                  followUpBehavior={state.followUpBehavior ?? 'steer'}
+                  onToggleBackgroundCompaction={() =>
+                    void run(() => api.backgroundCompaction(!state.backgroundCompaction.enabled))
+                  }
+                  onChangeFollowUpBehavior={(value) => void run(() => api.setFollowUpBehavior(value))}
+                />
+              );
+            }
+            if (section === 'about') return <AboutSettings />;
+            if (section === 'voice') return <VoiceSettings />;
+            return null;
+          }}
+        />
+      )}
 
       <div className="workspace">
         {sidebar.visible && (
@@ -851,21 +1054,38 @@ export function App() {
                   </span>
                 </div>
               )}
+              <VoiceNotice voice={voice} onOpenSettings={openSettings} />
+              {questionActive && (
+                <QuestionPanel
+                  request={pendingForm}
+                  answers={questionAnswers}
+                  questionIndex={questionProgress.questionIndex}
+                  isResponding={questionResponding}
+                  disabled={answering}
+                  onToggleOption={selectQuestionOption}
+                  onAdvance={advanceQuestion}
+                  onDismiss={dismissQuestion}
+                />
+              )}
               <form
                 ref={composer}
-                className={'composer' + (dragging ? ' dragging' : '')}
+                className={'composer' + (dragging && !questionActive ? ' dragging' : '')}
                 onSubmit={(event) => {
                   event.preventDefault();
+                  if (questionActive) {
+                    advanceQuestion();
+                    return;
+                  }
                   void send();
                 }}
                 onDragEnter={(event) => {
-                  if (!event.dataTransfer.types.includes('Files')) return;
+                  if (questionActive || !event.dataTransfer.types.includes('Files')) return;
                   event.preventDefault();
                   dragDepth.current++;
                   setDragging(true);
                 }}
                 onDragOver={(event) => {
-                  if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+                  if (!questionActive && event.dataTransfer.types.includes('Files')) event.preventDefault();
                 }}
                 onDragLeave={() => {
                   dragDepth.current = Math.max(0, dragDepth.current - 1);
@@ -875,10 +1095,11 @@ export function App() {
                   event.preventDefault();
                   dragDepth.current = 0;
                   setDragging(false);
-                  importFiles([...event.dataTransfer.files]);
+                  if (!questionActive) importFiles([...event.dataTransfer.files]);
                 }}
               >
-                {attachments.length > 0 && (
+                <ComposerDictationPill voice={voice} />
+                {!questionActive && attachments.length > 0 && (
                   <div className="attachment-list">
                     {attachments.map((file) => (
                       <span className="attachment" key={file.id}>
@@ -911,24 +1132,48 @@ export function App() {
                   aria-activedescendant={
                     showCommands && !commandPalette ? 'slash-command-' + commandMatches[commandIndex].id : undefined
                   }
-                  value={text}
-                  placeholder={dragging ? 'Drop files to attach' : 'Ask anything. @ files, $ skills, / commands'}
+                  value={displayedText}
+                  placeholder={composerPlaceholder}
+                  disabled={questionActive && (questionChoiceOnly || questionResponding)}
                   onChange={(event) => {
+                    if (questionActive) {
+                      changeQuestionAnswer(event.target.value);
+                      return;
+                    }
                     setCommandActive(0);
                     setCommandDismissed(false);
                     draft(event.target.value, attachments, editingQueuedId === null);
                   }}
                   onPaste={(event) => {
+                    if (questionActive) return;
                     const files = [...event.clipboardData.files];
                     if (!files.length) return;
                     event.preventDefault();
                     importFiles(files);
                   }}
                   onKeyDown={(event) => {
-                    if (event.key === 'Escape' && editingQueuedId) {
+                    if (event.key === 'Escape' && (voice.phase === 'recording' || voice.phase === 'starting')) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      voice.cancel();
+                      return;
+                    }
+                    if (event.key === 'Escape' && editingQueuedId && !questionActive) {
                       event.preventDefault();
                       event.stopPropagation();
                       cancelQueuedEdit();
+                      return;
+                    }
+                    if (questionActive) {
+                      if (
+                        event.key === 'Enter' &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing &&
+                        event.keyCode !== 229
+                      ) {
+                        event.preventDefault();
+                        if (!dictating) advanceQuestion();
+                      }
                       return;
                     }
                     if (showCommands && !commandPalette && commandKeys(event, false)) return;
@@ -939,18 +1184,24 @@ export function App() {
                       event.keyCode !== 229
                     ) {
                       event.preventDefault();
+                      if (dictating) return;
                       void send(event.ctrlKey || event.metaKey);
                     }
                   }}
                 />
                 <div className="composer-toolbar">
-                  <IconButton
-                    label="Attach files"
-                    disabled={!current}
-                    onClick={() => void addFiles((limit) => api.pickFiles(limit), 0)}
-                  >
-                    <Paperclip size={17} />
-                  </IconButton>
+                  {!questionActive && (
+                    <IconButton
+                      label="Attach files"
+                      disabled={!current}
+                      onClick={() => void addFiles((limit) => api.pickFiles(limit), 0)}
+                    >
+                      <Paperclip size={17} />
+                    </IconButton>
+                  )}
+                  {!questionActive && (
+                    <ComposerVoice voice={voice} shortcutLabel={dictationShortcut} onOpenSettings={openSettings} />
+                  )}
                   <div className="toolbar-spacer"></div>
                   <ModelPicker
                     models={state.models}
@@ -960,13 +1211,45 @@ export function App() {
                     permissions={state.permissions}
                     open={pickerOpen}
                     onOpenChange={setPickerOpen}
-                    disabled={busy || !state.models.length || editingQueuedId !== null}
+                    disabled={busy || !state.models.length || editingQueuedId !== null || questionActive}
                     onPick={(model, effort) =>
                       void run(() => api.pick({ providerID: model.providerID, id: model.id, variant: effort }))
                     }
                     onPermission={(level) => void run(() => api.permission(level))}
                   />
-                  {editingQueuedId ? (
+                  {questionActive ? (
+                    <>
+                      {questionProgress.questionIndex > 0 && (
+                        <button
+                          type="button"
+                          className="question-previous"
+                          disabled={questionResponding}
+                          onClick={previousQuestion}
+                        >
+                          Previous
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        className="send-button question-submit"
+                        aria-label={questionActionLabel}
+                        title={questionActionLabel}
+                        disabled={questionDisabled}
+                      >
+                        {questionActionLabel}
+                      </button>
+                      {busy && (
+                        <IconButton
+                          label="Stop generation"
+                          className="stop-button"
+                          disabled={stopping}
+                          onClick={() => void stop()}
+                        >
+                          <Square size={13} fill="currentColor" />
+                        </IconButton>
+                      )}
+                    </>
+                  ) : editingQueuedId ? (
                     <>
                       <button
                         type="submit"

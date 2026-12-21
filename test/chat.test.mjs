@@ -1863,3 +1863,100 @@ test('permission and form items record their creation timestamps', async (t) => 
   assert.equal(items.find((item) => item.id === 'f1').created, 1300);
   chat.close();
 });
+
+test('forms store normalized questions, serialize answers, and decline unsupported requests', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const requests = [];
+  let listener;
+  const adapter = {
+    ...adapterStub,
+    async connectEvents(fn) {
+      listener = fn;
+      return { close() {} };
+    },
+    async reply(...args) {
+      requests.push(args);
+    },
+  };
+  const chat = new Chat(adapter, path, dir);
+  const event = (type, data, id = crypto.randomUUID()) =>
+    listener({ type, id, data: { sessionID: 'native', ...data } });
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'ask', model: stubModel });
+
+  event('form.created', {
+    form: {
+      id: 'f1',
+      sessionID: 'native',
+      title: 'Questions',
+      fields: [
+        {
+          key: 'q0',
+          type: 'string',
+          title: 'Color',
+          description: 'Pick color',
+          custom: true,
+          options: [{ label: 'Red', description: 'Red', value: 'Red' }],
+        },
+        {
+          key: 'q1',
+          type: 'multiselect',
+          title: 'Extras',
+          options: [
+            { label: 'A', value: 'A' },
+            { label: 'B', value: 'B' },
+          ],
+          minItems: 1,
+        },
+      ],
+    },
+  });
+  let item = chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f1');
+  assert.equal(item.status, 'pending');
+  assert.equal(item.dismissible, true);
+  assert.deepEqual(
+    item.questions.map((question) => question.id),
+    ['q0', 'q1'],
+  );
+
+  await chat.reply({ id: 'f1', answer: { q0: 'Blue', q1: ['A', 'B'] } });
+  assert.deepEqual(requests.at(-1), ['native', 'form', 'f1', { q0: 'Blue', q1: ['A', 'B'] }]);
+  item = chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f1');
+  assert.equal(item.status, 'completed');
+  assert.deepEqual(item.answer, { q0: 'Blue', q1: ['A', 'B'] });
+
+  event('form.created', {
+    form: {
+      id: 'f2',
+      sessionID: 'native',
+      title: 'Dismiss me',
+      fields: [{ key: 'q', type: 'string', title: 'Q', options: [] }],
+    },
+  });
+  await chat.reply({ id: 'f2', answer: null });
+  assert.deepEqual(requests.at(-1), ['native', 'form', 'f2', null]);
+  assert.equal(chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f2').status, 'declined');
+
+  event('form.created', {
+    form: { id: 'f3', sessionID: 'native', title: 'Bad', fields: [{ key: 'n', type: 'number' }] },
+  });
+  event('form.created', { form: { id: 'f4', sessionID: 'native', title: 'Empty', fields: [] } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const bad = chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f3');
+  const empty = chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f4');
+  assert.equal(bad.status, 'declined');
+  assert.match(bad.error, /number value/);
+  assert.equal(empty.status, 'declined');
+  assert.match(empty.error, /an empty form/);
+  assert.ok(requests.some((args) => args[2] === 'f3' && args[3] === null));
+  assert.ok(requests.some((args) => args[2] === 'f4' && args[3] === null));
+
+  chat.close();
+  const store = new Store(path);
+  const stored = store.load().records[0].turns[0].items.find((entry) => entry.id === 'f1');
+  assert.deepEqual(stored.answer, { q0: 'Blue', q1: ['A', 'B'] });
+  store.close();
+});

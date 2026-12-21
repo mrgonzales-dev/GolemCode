@@ -23,6 +23,7 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 - **Folded completed turns** — once a completed reply settles, its thoughts, tools, and intermediate commentary collapse behind one expandable row such as `Worked for 12s · 2 thoughts · 4 tools`, with failed-tool counts and `Continued` segments after steer/anchor breaks. Running, stopped, failed, and interrupted turns stay fully itemized.
 - **Tool and permission activity** — shell commands, edits, and approval prompts render as timeline items you can approve or deny.
 - **Attachments** — attach UTF-8 text files, or paste, drop, or select images for a model that supports them.
+- **Voice input (local)** — dictate into the composer with the microphone button or `Ctrl/Cmd+Shift+D`; transcripts are inserted into the draft for review and nothing is sent until you press Send. Audio and transcripts stay on this computer. In **Settings → Voice**, enable dictation, pick a model (Parakeet Unified English 0.6B by default, Canary 180M Flash, or Nemotron Streaming 3.5 0.6B), and download it once from Hugging Face with verified progress and cancel. Recordings are capped at 5 minutes; `Esc` cancels an active recording.
 - **Folder projects** — folders you open are saved as projects, and each chat belongs to one project. Existing chats are grouped into projects by folder automatically. Project operations are available to the desktop backend and preload API.
 - **Resume after reopen** — if GolemCode closes while a turn is still running, reopening GolemCode continues that turn in the same saved OpenCode session with a continuation prompt. Pressing Stop cancels the automatic resume.
 - **Project sidebar** — the left sidebar lists projects and their chats. Add a project from a local folder, start a new chat in any project, switch between projects/chats, delete projects (the folder on disk is untouched), rename or delete chats, collapse folders, resize or hide the sidebar (`Ctrl/Cmd+B`), and use the project scope menu to view all, one, or Shift-click multiple projects. Unsent drafts stay per project during the session. Each chat keeps its own model, effort, and permission mode.
@@ -30,7 +31,15 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 - **MCP foundation** — GolemCode runs a loopback MCP server with a per-conversation scoped credential and registers it with OpenCode before a turn. The server exposes no GolemCode tools yet; its scoped tool registry is the foundation for future tools.
 - **Conversation minimap** — appears when a chat has at least two turns, with hover previews and keyboard navigation.
 
-Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat in the current project. Click **GOLEM CODE** for app settings (Background compaction, Follow-ups).
+Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat in the current project.
+
+Click **GOLEM CODE** to open **Settings**. Use the left nav to switch sections:
+
+- **General** — background compaction (when supported by OpenCode) and whether messages sent during a running turn steer it or queue behind it.
+- **Voice** — local dictation on this computer: turn it on, choose a speech model, download it once, and review the `Ctrl/Cmd+Shift+D` shortcut. No cloud service or API key is used; speech models are stored under the app's user data folder and microphone permission is required the first time you record.
+- **About** — GolemCode, Electron, and connected OpenCode versions.
+
+Press `Esc`, click the backdrop, or use the close button to dismiss Settings. While Settings is open, `Tab` and `Shift+Tab` stay inside the dialog, and closing returns focus to the titlebar wordmark.
 
 Type `/` to open the command menu. `Ctrl+/` or `Cmd+/` opens it while a reply is running.
 
@@ -42,11 +51,11 @@ Type `/` to open the command menu. `Ctrl+/` or `Cmd+/` opens it while a reply is
 | `/compact`             | Compact the current OpenCode session and keep the visible transcript.                |
 | `/spawn-agent <query>` | Spawn a child agent session from the current thread (root threads only).             |
 
-OpenCode 2.3.1 and later can prepare automatic compaction summaries in the background. GolemCode follows OpenCode’s configuration by default. Choose **Background compaction** under **GOLEM CODE** to turn this off the next time GolemCode starts OpenCode. The switch controls background preparation. OpenCode’s own `compaction.auto` setting controls automatic compaction.
+OpenCode 2.3.1 and later can prepare automatic compaction summaries in the background. GolemCode follows OpenCode’s configuration by default. Choose **Background compaction** under **Settings → General** to turn this off the next time GolemCode starts OpenCode. The switch controls background preparation. OpenCode’s own `compaction.auto` setting controls automatic compaction.
 
 ### Steer and queue while a turn is running
 
-The composer stays editable while a turn runs. With **Follow-ups** set to **Steer** (the default), `Enter` sends your message into the active OpenCode turn; the message appears in the thread with a **Steer** marker (`Steer · waiting to be read` until OpenCode delivers it). Use `Ctrl+Enter` (`Cmd+Enter` on macOS) to queue instead. Set **Follow-ups** to **Queue** in **GOLEM CODE** to make queueing the default and the shortcut steer. During compaction, messages always queue and start after compaction finishes.
+The composer stays editable while a turn runs. With **Follow-ups** set to **Steer** (the default), `Enter` sends your message into the active OpenCode turn; the message appears in the thread with a **Steer** marker (`Steer · waiting to be read` until OpenCode delivers it). Use `Ctrl+Enter` (`Cmd+Enter` on macOS) to queue instead. Set **Follow-ups** to **Queue** in **Settings → General** to make queueing the default and the shortcut steer. During compaction, messages always queue and start after compaction finishes.
 
 Queued messages appear above the composer with **Send now** (promotes to a steer while a turn is active, or starts the turn when idle), **Edit** (loads the message into the composer), **Remove**, and **Move up / Move down** controls. Queued messages persist in SQLite and start automatically after the active turn unless the queue is paused. Pressing **Stop** pauses the queue; use **Resume** (Send now) or send a new message to continue. A new message sent while idle clears the pause and drains the remaining queue after it finishes.
 
@@ -72,6 +81,6 @@ The old `desktop/` folder was removed; the Electron entry point is `src/main/ind
 
 ## Storage
 
-Chat history is stored in SQLite at `<userData>/chats.db` (`~/.config/GolemCode/chats.db` on Linux). Schema migrations run automatically; existing chats are grouped into folder projects. An existing `chats.json` is imported automatically once and renamed `chats.json.imported`; SQLite WAL files (`chats.db-wal`, `chats.db-shm`) may appear alongside the database.
+Chat history is stored in SQLite at `<userData>/chats.db` (`~/.config/GolemCode/chats.db` on Linux). Schema migrations run automatically; existing chats are grouped into folder projects. An existing `chats.json` is imported automatically once and renamed `chats.json.imported`; SQLite WAL files (`chats.db-wal`, `chats.db-shm`) may appear alongside the database. Voice preferences live in `<userData>/voice.json` and downloaded speech models under `<userData>/speech-models`.
 
 Run `npm test` for the protocol and record tests and `npm run build` to build the renderer.

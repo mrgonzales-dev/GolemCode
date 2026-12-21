@@ -1,8 +1,8 @@
-import { dialog, ipcMain, shell } from 'electron';
+import { app, dialog, ipcMain, shell } from 'electron';
 import { externalUrl } from './links.mjs';
 import { pickFiles } from './files.mjs';
 
-export function registerIpc({ getWindow, getChat, getAdapter, trustedUrl }) {
+export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, trustedUrl }) {
   const handle = (name, action) => {
     ipcMain.handle(name, async (event, value) => {
       if (event.sender !== getWindow()?.webContents || event.senderFrame?.url !== trustedUrl) {
@@ -59,6 +59,16 @@ export function registerIpc({ getWindow, getChat, getAdapter, trustedUrl }) {
   handle('projects:new-chat', (projectId) => getChat().newChat(projectId));
   handle('projects:delete', (input) => getChat().deleteProject(input?.id, { force: input?.force === true }));
   handle('projects:open', (id) => getChat().openProject(id));
+  handle('app:info', () => ({
+    appVersion: app.getVersion(),
+    electronVersion: process.versions.electron,
+    opencodeVersion: getChat().version ?? null,
+  }));
+  handle('voice:status', () => getSpeech().status());
+  handle('voice:update', (input) => getSpeech().update(input));
+  handle('voice:download', (modelId) => getSpeech().startDownload(modelId));
+  handle('voice:cancel-download', () => getSpeech().cancelDownload());
+  handle('voice:transcribe', (pcm) => getSpeech().transcribe(pcm));
   handle('window:control', (action) => {
     const window = getWindow();
     if (action === 'minimize') window.minimize();

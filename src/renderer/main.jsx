@@ -9,11 +9,14 @@ import './styles/messages.css';
 import './styles/approvals.css';
 import './styles/minimap.css';
 import './styles/composer.css';
+import './styles/questions.css';
 import './styles/model-picker.css';
 import './styles/tools.css';
 import './styles/history.css';
 import './styles/commands.css';
 import './styles/queue.css';
+import './styles/settings.css';
+import './styles/voice.css';
 
 createRoot(document.getElementById('root')).render(
   <ErrorBoundary>

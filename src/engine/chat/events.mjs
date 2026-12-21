@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { formQuestions } from './questions.mjs';
 
 export const MAX_CHILD_DEPTH = 5;
 export const MAX_PENDING_CHILD_EVENTS = 500;
@@ -166,15 +167,25 @@ export function applyRunEvent(chat, run, event) {
     if (run.accepted) chat.persistItem(run.turn, item);
   } else if (type === 'form.created') {
     const form = data.form;
+    if (items.some((entry) => entry.kind === 'form' && entry.id === form.id)) return;
+    const mapped = formQuestions(form);
+    const supported = 'questions' in mapped && mapped.questions.length > 0;
     const item = {
       id: form.id,
       kind: 'form',
       session,
-      fields: form.fields,
+      fields: form.fields ?? [],
+      questions: supported ? mapped.questions : [],
       name: form.title,
-      status: 'pending',
+      status: supported ? 'pending' : 'declined',
+      dismissible: supported,
       created: event.created ?? Date.now(),
     };
+    if (!supported) {
+      const reason = 'unsupported' in mapped ? mapped.unsupported : 'an empty form';
+      item.error = `GolemCode can't show ${reason}. The question was declined.`;
+      void Promise.resolve(chat.adapter.reply?.(session, 'form', form.id, null)).catch(() => {});
+    }
     items.push(item);
     if (run.accepted) chat.persistItem(run.turn, item);
   } else if (['permission.replied', 'form.replied', 'form.cancelled'].includes(type)) {

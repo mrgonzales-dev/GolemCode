@@ -15,6 +15,7 @@ import {
 } from './agents.mjs';
 import { prepareAttachments } from './attachments.mjs';
 import { MAX_CHILD_DEPTH, applyRunEvent } from './events.mjs';
+import { formAnswer } from './questions.mjs';
 import { PERMISSION_LEVELS, normalizePermissionLevel, permissionLevel, permissionRules } from './permissions.mjs';
 import {
   createProject,
@@ -862,7 +863,10 @@ export class Chat {
     item.replying = true;
     this.emit();
     try {
-      await this.adapter.reply(item.session, item.kind, id, item.kind === 'form' ? answer : decision);
+      const value =
+        item.kind === 'form' ? (answer === null ? null : formAnswer({ fields: item.fields }, answer)) : decision;
+      await this.adapter.reply(item.session, item.kind, id, value);
+      if (item.kind === 'form' && answer !== null) item.answer = answer;
       item.status = decision === 'reject' || answer === null ? 'declined' : 'completed';
       this.persistItem(run.turn, item);
     } finally {

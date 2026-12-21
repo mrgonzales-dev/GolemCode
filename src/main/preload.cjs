@@ -34,6 +34,21 @@ contextBridge.exposeInMainWorld('golem', {
     stop: (id) => call('agents:stop', id),
     remove: (id) => call('agents:remove', id),
   },
+  app: {
+    info: () => call('app:info'),
+  },
+  voice: {
+    status: () => call('voice:status'),
+    update: (input) => call('voice:update', input),
+    download: (modelId) => call('voice:download', modelId),
+    cancelDownload: () => call('voice:cancel-download'),
+    transcribe: (pcm) => call('voice:transcribe', pcm),
+    subscribe: (callback) => {
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on('voice:state', listener);
+      return () => ipcRenderer.off('voice:state', listener);
+    },
+  },
   projects: {
     list: () => call('projects:list'),
     pickFolder: () => call('projects:pick-folder'),
