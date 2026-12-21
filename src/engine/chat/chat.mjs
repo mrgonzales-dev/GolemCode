@@ -54,8 +54,9 @@ export { MAX_CHILD_DEPTH, MAX_PENDING_CHILD_EVENTS } from './events.mjs';
 const sameModel = (a, b) => a?.providerID === b?.providerID && a?.id === b?.id;
 
 export class Chat {
-  constructor(adapter, path, directory, publish = () => {}) {
+  constructor(adapter, path, directory, publish = () => {}, mcp = null) {
     this.adapter = adapter;
+    this.mcp = mcp;
     this.path = path;
     this.publish = publish;
     this.defaultDirectory = directory;
@@ -121,6 +122,46 @@ export class Chat {
 
   isManagedSession(sessionId) {
     return isManagedSession(this, sessionId);
+  }
+
+  /**
+   * Optional provider hook: adapters translate this generic MCP descriptor into
+   * their own provider-native MCP configuration. Best effort for now; a failed
+   * registration must not block the turn.
+   */
+  async ensureMcp(chatRecord) {
+    if (!this.mcp || !chatRecord) return undefined;
+    try {
+      const credential = await this.mcp.ensureCredential({
+        conversationId: chatRecord.id,
+        rootChatId: chatRecord.parentId ?? chatRecord.id,
+        projectId: chatRecord.projectId ?? null,
+        directory: chatRecord.directory,
+        role: chatRecord.parentId ? 'agent' : 'root',
+      });
+      if (typeof this.adapter.ensureMcpServer === 'function') {
+        await this.adapter.ensureMcpServer({
+          name: credential.serverName,
+          directory: chatRecord.directory,
+          url: credential.endpoint,
+          headers: { Authorization: credential.authorizationHeader },
+        });
+      }
+      return credential;
+    } catch {
+      return undefined;
+    }
+  }
+
+  releaseMcp(conversationId) {
+    if (!this.mcp || !conversationId) return undefined;
+    const removed = this.mcp.revoke(conversationId);
+    if (removed && typeof this.adapter.removeMcpServer === 'function') {
+      void Promise.resolve(
+        this.adapter.removeMcpServer({ name: removed.serverName, directory: removed.directory }),
+      ).catch(() => {});
+    }
+    return removed;
   }
 
   async init() {
@@ -576,6 +617,9 @@ export class Chat {
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
       run.dispatched = true;
+      await this.ensureMcp(chat);
+      if (run.lost) throw run.lost;
+      if (run.cancelled) throw new Error('Send stopped.');
       const userText = [handoff, prompt, context].filter(Boolean).join('\n\n') || 'See attached image.';
       const admitted = await this.adapter.prompt(chat.session, {
         text: userText,

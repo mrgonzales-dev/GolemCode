@@ -27,6 +27,7 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 - **Resume after reopen** — if GolemCode closes while a turn is still running, reopening GolemCode continues that turn in the same saved OpenCode session with a continuation prompt. Pressing Stop cancels the automatic resume.
 - **Project sidebar** — the left sidebar lists projects and their chats. Add a project from a local folder, start a new chat in any project, switch between projects/chats, delete projects (the folder on disk is untouched), rename or delete chats, collapse folders, resize or hide the sidebar (`Ctrl/Cmd+B`), and use the project scope menu to view all, one, or Shift-click multiple projects. Unsent drafts stay per project during the session. Each chat keeps its own model, effort, and permission mode.
 - **Spawned agents** — run `/spawn-agent <query>` from a thread to start a child agent session in the same project. Agents run in parallel with the parent and with each other; switching chats, projects, or agent views never pauses background work. Idle parents fork the full OpenCode session history; spawning while the parent is still generating starts immediately with a snapshot of the parent's current request, visible partial reply, and tool progress so far. Agents inherit the parent's model, effort, and permission mode (editable in the agent view), stay available for follow-ups, and appear in a floating **Agents** card on the right. Click an agent to switch the main view to its transcript and composer; use the back bar to return to the thread. Stop or remove individual agents from the card.
+- **MCP foundation** — GolemCode runs a loopback MCP server with a per-conversation scoped credential and registers it with OpenCode before a turn. The server exposes no GolemCode tools yet; its scoped tool registry is the foundation for future tools.
 - **Conversation minimap** — appears when a chat has at least two turns, with hover previews and keyboard navigation.
 
 Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat in the current project. Click **GOLEM CODE** for app settings (Background compaction, Follow-ups).
@@ -58,6 +59,7 @@ src/
   main/       Electron main process — app lifecycle, windows, IPC, preload, launch/dev scripts, shell helpers
   engine/     Node-side backend engine
     chat/     Chat controller plus agents, queue, turn events, compaction, recovery, projects and permissions
+    mcp/      Loopback MCP server, per-conversation credentials, and scoped tool registry
     providers/
       opencode/ OpenCode adapter — process/HTTP client, model catalog, SSE event parsing
     storage/  SQLite store, schema migrations and row encoding

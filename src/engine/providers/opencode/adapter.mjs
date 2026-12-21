@@ -266,6 +266,36 @@ export class OpenCode {
     return this.request(this.sessionPath(id, '/compact'), { method: 'POST', body: { id: inputID } });
   }
 
+  mcpPath(name, directory) {
+    return (
+      '/api/experimental/mcp/' + encodeURIComponent(name) + '?location%5Bdirectory%5D=' + encodeURIComponent(directory)
+    );
+  }
+
+  async ensureMcpServer({ name, directory, url, headers }) {
+    await this.request(this.mcpPath(name, directory), {
+      method: 'PUT',
+      body: {
+        config: {
+          type: 'remote',
+          url,
+          headers,
+          protocol: 'legacy',
+          oauth: false,
+        },
+      },
+      timeout: 30_000,
+    });
+  }
+
+  async removeMcpServer({ name, directory }) {
+    try {
+      await this.request(this.mcpPath(name, directory), { method: 'DELETE' });
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
+
   async fork(id, { before } = {}) {
     const result = await this.request(this.sessionPath(id, '/fork'), {
       method: 'POST',

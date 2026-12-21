@@ -230,6 +230,8 @@ export function deleteProject(chat, id, { force = false } = {}) {
     chat.emit();
     throw error;
   }
+  const projectDrafts = [...(chat.projectDrafts?.values() ?? [])].filter((draft) => draft.projectId === id);
+  for (const entry of [...chats, ...projectAgents, ...projectDrafts]) chat.releaseMcp?.(entry.id);
   chat.records = chat.records.filter((entry) => entry.projectId !== id);
   chat.agents = (chat.agents ?? []).filter((agent) => !chatIds.has(agent.parentId));
   removeSessions(chat, projectAgents);
@@ -325,6 +327,8 @@ export function removeChat(chat, id) {
       agents.some((agent) => chat.runs.has(agent.id)) ||
       Boolean(chat.resumePending && isCurrent);
     if (busy) throw new Error('Stop the running turn before deleting this chat.');
+    chat.releaseMcp?.(id);
+    for (const agent of agents) chat.releaseMcp?.(agent.id);
     const [removed] = chat.records.splice(index, 1);
     chat.agents = (chat.agents ?? []).filter((agent) => agent.parentId !== id);
     removeSessions(chat, agents);
@@ -351,6 +355,7 @@ export function removeChat(chat, id) {
   if (!draftEntry) throw new Error('Chat is unavailable.');
   const [projectId] = draftEntry;
   chat.projectDrafts.delete(projectId);
+  chat.releaseMcp?.(id);
   chat.persist((store) => store.deleteChat(id));
   if (!isCurrent) {
     chat.emit();

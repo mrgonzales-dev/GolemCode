@@ -206,6 +206,8 @@ export async function resumeInterruptedTurn(chat) {
     await chat.adapter.setPermissions(session, permissionRules(chatRecord.permission));
     if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
     run.dispatched = true;
+    await chat.ensureMcp(chatRecord);
+    if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
     const admitted = await chat.adapter.prompt(session, { text: CONTINUATION_PROMPT });
     run.promptMessageId = messageIdOf(admitted);
     if (chat.runs.get(chatRecord.id) !== run) return { resumed: true };

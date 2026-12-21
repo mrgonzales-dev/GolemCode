@@ -84,6 +84,7 @@ export function removeAgent(chat, id) {
   if (!agent) throw new Error('Agent is unavailable.');
   if (chat.runs?.has(agent.id)) throw new Error('Stop the running agent before removing it.');
   chat.agents = chat.agents.filter((entry) => entry !== agent);
+  chat.releaseMcp?.(agent.id);
   if (chat.selectedAgentId === agent.id) chat.selectedAgentId = null;
   if (chat.queueEdit?.chatId === agent.id) chat.queueEdit = null;
   chat.persist((store) => store.deleteChat(agent.id));
@@ -262,6 +263,7 @@ export async function spawnAgent(chat, { query, model } = {}) {
         store.setCurrent(parent.id);
       });
     }
+    chat.releaseMcp?.(agent.id);
     if (childSession && typeof chat.adapter.remove === 'function') {
       try {
         await chat.adapter.remove(childSession);

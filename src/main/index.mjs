@@ -1,6 +1,7 @@
 import { app, Menu } from 'electron';
 import { join } from 'node:path';
 import { Chat } from '../engine/chat/index.mjs';
+import { McpService } from '../engine/mcp/index.mjs';
 import { OpenCode } from '../engine/providers/opencode/index.mjs';
 import { registerIpc } from './ipc.mjs';
 import { createWindow, rendererUrl } from './window.mjs';
@@ -12,6 +13,7 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 const adapter = new OpenCode();
 let window;
 let chat;
+let mcp;
 let published;
 let updateTimer;
 let quitting = false;
@@ -36,7 +38,9 @@ void app
   .whenReady()
   .then(async () => {
     Menu.setApplicationMenu(null);
-    chat = new Chat(adapter, join(app.getPath('userData'), 'chats.db'), app.getPath('home'), publish);
+    mcp = new McpService({ version: app.getVersion() });
+    await mcp.start();
+    chat = new Chat(adapter, join(app.getPath('userData'), 'chats.db'), app.getPath('home'), publish, mcp);
     await chat.init();
     registerIpc({
       getWindow: () => window,
@@ -68,5 +72,6 @@ app.on('before-quit', (event) => {
   chat?.interruptForClose();
   chat?.close();
   adapter.close();
+  void mcp?.close();
   app.quit();
 });

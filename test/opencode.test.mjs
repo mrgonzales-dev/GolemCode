@@ -208,6 +208,50 @@ test('compact queues the native operation with the provided message ID', async (
   assert.deepEqual(JSON.parse(requests[0].body), { id: 'msg_test' });
 });
 
+test('MCP server registration uses the OpenCode experimental endpoint', async (t) => {
+  let deleteStatus = 204;
+  const { adapter, requests, close } = await serve((req, res) => {
+    if (req.method === 'DELETE') {
+      res.writeHead(deleteStatus).end();
+      return;
+    }
+    json(res, 200, { data: {} });
+  });
+  t.after(close);
+  const config = {
+    name: 'golemcode-abcdef0123456789',
+    directory: '/work/my project',
+    url: 'http://127.0.0.1:1234/mcp',
+    headers: { Authorization: 'Bearer secret-token' },
+  };
+  assert.equal(await adapter.ensureMcpServer(config), undefined);
+  assert.equal(requests[0].method, 'PUT');
+  assert.equal(
+    requests[0].url,
+    '/api/experimental/mcp/golemcode-abcdef0123456789?location%5Bdirectory%5D=%2Fwork%2Fmy%20project',
+  );
+  assert.equal(requests[0].headers.authorization, 'Basic dGVzdA==');
+  assert.deepEqual(JSON.parse(requests[0].body), {
+    config: {
+      type: 'remote',
+      url: config.url,
+      headers: config.headers,
+      protocol: 'legacy',
+      oauth: false,
+    },
+  });
+
+  assert.equal(await adapter.removeMcpServer(config), undefined);
+  assert.equal(requests[1].method, 'DELETE');
+  assert.equal(requests[1].url, requests[0].url);
+
+  deleteStatus = 404;
+  assert.equal(await adapter.removeMcpServer(config), undefined);
+
+  deleteStatus = 500;
+  await assert.rejects(adapter.removeMcpServer(config), (error) => error.status === 500);
+});
+
 test('background compaction is configurable on OpenCode 2.3.1 and later', () => {
   assert.equal(supportsBackgroundCompaction('v2.3.0'), false);
   assert.equal(supportsBackgroundCompaction('2.3.1'), true);
