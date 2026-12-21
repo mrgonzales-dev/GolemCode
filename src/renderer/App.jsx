@@ -7,6 +7,7 @@ import {
   CornerUpRight,
   FileText,
   ListPlus,
+  LoaderCircle,
   Paperclip,
   Pencil,
   Square,
@@ -33,6 +34,7 @@ import { useSidebarState } from './hooks/useSidebarState.js';
 import { useVoiceInput } from './hooks/useVoiceInput.js';
 import { resolveComposerDispatch } from './lib/composerDispatch.js';
 import { insertDictation } from './lib/dictation.js';
+import { dictationSubmitCopy, dictationSubmitMode } from './lib/voiceUi.js';
 import {
   buildQuestionAnswers,
   deriveQuestionProgress,
@@ -96,6 +98,7 @@ export function App() {
   const stateRef = useRef(null);
   const pickingFiles = useRef(false);
   const settingsButton = useRef(null);
+  const sendRef = useRef(null);
   const revealedInitial = useRef(false);
   const pinToBottom = useCallback(() => {
     const area = scroll.current;
@@ -114,11 +117,33 @@ export function App() {
   const voice = useVoiceInput({
     onTranscript: (transcript) => {
       const area = editor.current;
+      if (questionActive) {
+        const context = currentQuestionContext();
+        const question = context?.progress.activeQuestion;
+        if (!context || !question || question.allowCustomAnswer === false) return { inserted: false };
+        const value = area?.value ?? context.progress.customAnswer ?? '';
+        const start = area?.selectionStart ?? value.length;
+        const end = area?.selectionEnd ?? value.length;
+        const result = insertDictation({ text: value, selection: { start, end } }, transcript);
+        if (!result.inserted) return { inserted: false };
+        const next = setQuestionCustomAnswer(question, context.answers[question.id], result.text);
+        writeQuestionDraft(context.key, {
+          answers: { ...context.answers, [question.id]: next },
+          questionIndex: context.progress.questionIndex,
+        });
+        requestAnimationFrame(() => {
+          const target = editor.current;
+          if (!target || settingsOpen) return;
+          target.focus();
+          target.setSelectionRange(result.selection.start, result.selection.end);
+        });
+        return { inserted: true, question: true };
+      }
       const value = area?.value ?? text;
       const start = area?.selectionStart ?? value.length;
       const end = area?.selectionEnd ?? value.length;
       const result = insertDictation({ text: value, selection: { start, end } }, transcript);
-      if (!result.inserted) return;
+      if (!result.inserted) return { inserted: false };
       setCommandActive(0);
       setCommandDismissed(false);
       draft(result.text, attachments, editingQueuedId === null);
@@ -128,9 +153,11 @@ export function App() {
         next.focus();
         next.setSelectionRange(result.selection.start, result.selection.end);
       });
+      return { inserted: true, text: result.text, attachments };
     },
   });
-  const dictating = voice.phase === 'starting' || voice.phase === 'recording' || voice.phase === 'transcribing';
+  const dictationSendMode = dictationSubmitMode({ phase: voice.phase, pendingSend: voice.sendPending });
+  const dictationCopy = dictationSubmitCopy({ mode: dictationSendMode, phase: voice.phase });
   const dictationShortcut = modLabel === '⌘' ? '⌘⇧D' : 'Ctrl+Shift+D';
   const thread = state.current;
   const activeAgent = state.activeAgent ?? null;
@@ -162,15 +189,20 @@ export function App() {
     ? ''
     : questionResponding
       ? 'Submitting...'
-      : questionProgress.isLastQuestion
-        ? questionProgress.questionIndex > 0
-          ? 'Submit answers'
-          : 'Submit answer'
-        : 'Next question';
+      : dictationSendMode === 'pending'
+        ? 'Sending…'
+        : questionProgress.isLastQuestion
+          ? questionProgress.questionIndex > 0
+            ? 'Submit answers'
+            : 'Submit answer'
+          : 'Next question';
   const questionDisabled =
     !questionActive ||
     questionResponding ||
-    (questionProgress.isLastQuestion ? !questionProgress.isComplete : !questionProgress.canAdvance);
+    dictationSendMode === 'blocked' ||
+    dictationSendMode === 'pending' ||
+    (dictationSendMode !== 'queue' &&
+      (questionProgress.isLastQuestion ? !questionProgress.isComplete : !questionProgress.canAdvance));
   const sidebarModel = useMemo(
     () =>
       buildProjectSidebar({
@@ -230,7 +262,13 @@ export function App() {
           : 'Queue message'
         : 'Send message';
   const hasContent = Boolean(text.trim() || attachments.length);
-  const sendDisabled = sending || dictating || (!selected && !inlineCommand) || !hasContent;
+  const voiceSendVisible = dictationSendMode === 'queue' || dictationSendMode === 'pending';
+  const sendDisabled =
+    sending ||
+    dictationSendMode === 'blocked' ||
+    dictationSendMode === 'pending' ||
+    (!selected && !inlineCommand) ||
+    (!hasContent && dictationSendMode !== 'queue');
 
   useEffect(() => {
     let changed = false;
@@ -362,13 +400,13 @@ export function App() {
     requestAnimationFrame(() => editor.current?.focus());
   }
 
-  async function saveQueuedEdit() {
+  async function saveQueuedEdit(snapshot = { text, attachments }) {
     if (!editingQueuedId || sending) return;
     const previous = queuedEditDraft.current;
     setSending(true);
     setLocalError('');
     try {
-      await api.editQueued(editingQueuedId, { text, attachments });
+      await api.editQueued(editingQueuedId, { text: snapshot.text, attachments: snapshot.attachments });
       queuedEditDraft.current = null;
       setEditingQueuedId(null);
       draft(previous?.text ?? '', previous?.attachments ?? []);
@@ -517,32 +555,43 @@ export function App() {
     }
   }
 
-  async function send(alternate = false) {
+  async function send(alternate = false, options = {}) {
+    if (!options.afterDictation) {
+      const mode = dictationSubmitMode({ phase: voice.phase, pendingSend: voice.sendPending });
+      if (mode === 'pending' || mode === 'blocked') return;
+      if (mode === 'queue') {
+        voice.submitAfterDictation((result) => {
+          if (result?.inserted) sendRef.current(alternate, { afterDictation: true, snapshot: result });
+        });
+        return;
+      }
+    }
+    const draftText = options.snapshot?.text ?? text;
+    const draftAttachments = options.snapshot?.attachments ?? attachments;
     if (questionActive) {
       advanceQuestion();
       return;
     }
-    if (dictating) return;
     if (editingQueuedId) {
-      await saveQueuedEdit();
+      await saveQueuedEdit({ text: draftText, attachments: draftAttachments });
       return;
     }
     if (inlineCommand) {
       await executeCommand(inlineCommand, false);
       return;
     }
-    if (text.trim() === '/') {
+    if (draftText.trim() === '/') {
       setCommandDismissed(false);
       return;
     }
-    if (!selected || sending || (!text.trim() && !attachments.length)) return;
+    if (!selected || sending || (!draftText.trim() && !draftAttachments.length)) return;
     const action = resolveComposerDispatch({
       running: Boolean(state.busy),
       canSteer: Boolean(state.canSteer),
       followUpBehavior: state.followUpBehavior ?? 'steer',
       alternate,
     });
-    const submitted = { text, attachments };
+    const submitted = { text: draftText, attachments: draftAttachments };
     setSending(true);
     setLocalError('');
     atBottom.current = true;
@@ -565,6 +614,10 @@ export function App() {
       setSending(false);
     }
   }
+
+  useLayoutEffect(() => {
+    sendRef.current = send;
+  });
 
   async function stop() {
     if (stopping) return;
@@ -815,7 +868,7 @@ export function App() {
           return;
         }
         if (event.key === 'Escape') {
-          if (voice.phase === 'recording' || voice.phase === 'starting') {
+          if (voice.phase === 'recording' || voice.phase === 'starting' || voice.sendPending) {
             event.preventDefault();
             event.stopPropagation();
             voice.cancel();
@@ -1061,7 +1114,7 @@ export function App() {
                   answers={questionAnswers}
                   questionIndex={questionProgress.questionIndex}
                   isResponding={questionResponding}
-                  disabled={answering}
+                  disabled={answering || voice.sendPending}
                   onToggleOption={selectQuestionOption}
                   onAdvance={advanceQuestion}
                   onDismiss={dismissQuestion}
@@ -1135,7 +1188,9 @@ export function App() {
                   value={displayedText}
                   placeholder={composerPlaceholder}
                   disabled={questionActive && (questionChoiceOnly || questionResponding)}
+                  readOnly={voice.sendPending}
                   onChange={(event) => {
+                    if (voice.sendPending) return;
                     if (questionActive) {
                       changeQuestionAnswer(event.target.value);
                       return;
@@ -1152,7 +1207,10 @@ export function App() {
                     importFiles(files);
                   }}
                   onKeyDown={(event) => {
-                    if (event.key === 'Escape' && (voice.phase === 'recording' || voice.phase === 'starting')) {
+                    if (
+                      event.key === 'Escape' &&
+                      (voice.phase === 'recording' || voice.phase === 'starting' || voice.sendPending)
+                    ) {
                       event.preventDefault();
                       event.stopPropagation();
                       voice.cancel();
@@ -1172,7 +1230,7 @@ export function App() {
                         event.keyCode !== 229
                       ) {
                         event.preventDefault();
-                        if (!dictating) advanceQuestion();
+                        void send(false);
                       }
                       return;
                     }
@@ -1184,7 +1242,6 @@ export function App() {
                       event.keyCode !== 229
                     ) {
                       event.preventDefault();
-                      if (dictating) return;
                       void send(event.ctrlKey || event.metaKey);
                     }
                   }}
@@ -1193,7 +1250,7 @@ export function App() {
                   {!questionActive && (
                     <IconButton
                       label="Attach files"
-                      disabled={!current}
+                      disabled={!current || voice.sendPending}
                       onClick={() => void addFiles((limit) => api.pickFiles(limit), 0)}
                     >
                       <Paperclip size={17} />
@@ -1211,7 +1268,9 @@ export function App() {
                     permissions={state.permissions}
                     open={pickerOpen}
                     onOpenChange={setPickerOpen}
-                    disabled={busy || !state.models.length || editingQueuedId !== null || questionActive}
+                    disabled={
+                      busy || !state.models.length || editingQueuedId !== null || questionActive || voice.sendPending
+                    }
                     onPick={(model, effort) =>
                       void run(() => api.pick({ providerID: model.providerID, id: model.id, variant: effort }))
                     }
@@ -1232,8 +1291,9 @@ export function App() {
                       <button
                         type="submit"
                         className="send-button question-submit"
-                        aria-label={questionActionLabel}
-                        title={questionActionLabel}
+                        aria-label={dictationCopy?.label ?? questionActionLabel}
+                        title={dictationCopy?.title ?? questionActionLabel}
+                        aria-busy={dictationSendMode === 'pending' || undefined}
                         disabled={questionDisabled}
                       >
                         {questionActionLabel}
@@ -1254,11 +1314,21 @@ export function App() {
                       <button
                         type="submit"
                         className="send-button"
-                        aria-label="Update queued message"
-                        title="Update queued message"
-                        disabled={sending || !hasContent}
+                        aria-label={dictationCopy?.label ?? 'Update queued message'}
+                        title={dictationCopy?.title ?? 'Update queued message'}
+                        aria-busy={dictationSendMode === 'pending' || undefined}
+                        disabled={
+                          sending ||
+                          dictationSendMode === 'blocked' ||
+                          dictationSendMode === 'pending' ||
+                          (!hasContent && dictationSendMode !== 'queue')
+                        }
                       >
-                        <Check size={17} strokeWidth={2.4} />
+                        {dictationSendMode === 'pending' ? (
+                          <LoaderCircle size={16} className="voice-spin" />
+                        ) : (
+                          <Check size={17} strokeWidth={2.4} />
+                        )}
                       </button>
                       {busy && (
                         <IconButton
@@ -1273,12 +1343,13 @@ export function App() {
                     </>
                   ) : busy ? (
                     <>
-                      {hasContent && (
+                      {(hasContent || voiceSendVisible) && (
                         <button
                           type="submit"
                           className="send-button"
-                          aria-label={actionLabel}
-                          title={actionTitle}
+                          aria-label={dictationCopy?.label ?? actionLabel}
+                          title={dictationCopy?.title ?? actionTitle}
+                          aria-busy={dictationSendMode === 'pending' || undefined}
                           disabled={sendDisabled}
                           onClick={(event) => {
                             if ((event.ctrlKey || event.metaKey) && running && state.canSteer) {
@@ -1287,7 +1358,9 @@ export function App() {
                             }
                           }}
                         >
-                          {primaryAction === 'steer' ? (
+                          {dictationSendMode === 'pending' ? (
+                            <LoaderCircle size={16} className="voice-spin" />
+                          ) : primaryAction === 'steer' ? (
                             <CornerUpRight size={18} strokeWidth={2.2} />
                           ) : primaryAction === 'queue' ? (
                             <ListPlus size={18} strokeWidth={2.2} />
@@ -1298,7 +1371,7 @@ export function App() {
                       )}
                       <IconButton
                         label="Stop generation"
-                        className={hasContent ? 'stop-button' : 'send-button'}
+                        className={hasContent || voiceSendVisible ? 'stop-button' : 'send-button'}
                         disabled={stopping}
                         onClick={() => void stop()}
                       >
@@ -1309,11 +1382,16 @@ export function App() {
                     <button
                       type="submit"
                       className="send-button"
-                      aria-label="Send message"
-                      title="Send message"
+                      aria-label={dictationCopy?.label ?? 'Send message'}
+                      title={dictationCopy?.title ?? 'Send message'}
+                      aria-busy={dictationSendMode === 'pending' || undefined}
                       disabled={sendDisabled}
                     >
-                      <ArrowUp size={19} strokeWidth={2.3} />
+                      {dictationSendMode === 'pending' ? (
+                        <LoaderCircle size={16} className="voice-spin" />
+                      ) : (
+                        <ArrowUp size={19} strokeWidth={2.3} />
+                      )}
                     </button>
                   )}
                 </div>

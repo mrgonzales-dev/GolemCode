@@ -17,6 +17,7 @@ export function ComposerVoice({ voice, shortcutLabel, onOpenSettings }) {
       label={label}
       className={'voice-button' + (ui.mode === 'recording' ? ' recording' : '')}
       disabled={ui.disabled}
+      onPointerDown={(event) => event.preventDefault()}
       onClick={onClick}
     >
       {ui.mode === 'recording' ? (
