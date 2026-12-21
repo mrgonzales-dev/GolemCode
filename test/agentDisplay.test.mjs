@@ -5,7 +5,7 @@ import { agentPokeNoteText, agentRowView } from '../src/renderer/lib/agentDispla
 test('agentRowView shows Done shimmer only for unseen idle completions', () => {
   assert.deepEqual(agentRowView({ busy: true, status: 'running' }), {
     status: 'running',
-    label: 'Running',
+    label: 'Working',
     shimmer: false,
   });
   assert.deepEqual(agentRowView({ busy: false, status: 'idle', pokeUnseen: true }), {

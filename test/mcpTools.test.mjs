@@ -46,7 +46,7 @@ test('regenerate_summary is root-only and delegates to the caller chat without a
   const rootList = await rpc(service, tokenOf(root), { jsonrpc: '2.0', id: 1, method: 'tools/list' });
   assert.deepEqual(
     rootList.body.result.tools.map((tool) => tool.name),
-    ['regenerate_summary', 'regenerate_title', 'spawn_agent', 'agent_status', 'agent_cancel'],
+    ['regenerate_summary', 'regenerate_title', 'spawn_agent', 'agent_status', 'agent_cancel', 'agent_remove'],
   );
   const agentList = await rpc(service, tokenOf(agent), { jsonrpc: '2.0', id: 2, method: 'tools/list' });
   assert.deepEqual(agentList.body.result.tools, []);
@@ -197,7 +197,7 @@ test('regenerate_title is root-only and delegates to the caller chat without awa
   const rootList = await rpc(service, tokenOf(root), { jsonrpc: '2.0', id: 1, method: 'tools/list' });
   assert.deepEqual(
     rootList.body.result.tools.map((tool) => tool.name),
-    ['regenerate_summary', 'regenerate_title', 'spawn_agent', 'agent_status', 'agent_cancel'],
+    ['regenerate_summary', 'regenerate_title', 'spawn_agent', 'agent_status', 'agent_cancel', 'agent_remove'],
   );
   const agentList = await rpc(service, tokenOf(agent), { jsonrpc: '2.0', id: 2, method: 'tools/list' });
   assert.deepEqual(agentList.body.result.tools, []);
@@ -325,6 +325,10 @@ test('agent MCP tools derive parent from credential scope and validate arguments
         calls.push(['cancel', input]);
         return { agentId: input.agentId, title: 'Task', status: 'stopped', cancelled: true };
       },
+      removeAgentForRoot(input) {
+        calls.push(['remove', input]);
+        return { agentId: input.agentId, title: 'Task', removed: true };
+      },
     },
   });
   const root = await service.ensureCredential({ conversationId: 'root-chat', directory: '/work', role: 'root' });
@@ -406,6 +410,19 @@ test('agent MCP tools derive parent from credential scope and validate arguments
   });
   assert.deepEqual(calls[2], ['cancel', { parentId: 'root-chat', agentId: 'a1' }]);
 
+  const removed = await rpc(service, tokenOf(root), {
+    jsonrpc: '2.0',
+    id: 12,
+    method: 'tools/call',
+    params: { name: 'agent_remove', arguments: { agentId: 'a1' } },
+  });
+  assert.deepEqual(JSON.parse(removed.body.result.content[0].text), {
+    agentId: 'a1',
+    title: 'Task',
+    removed: true,
+  });
+  assert.deepEqual(calls[3], ['remove', { parentId: 'root-chat', agentId: 'a1' }]);
+
   for (const args of [{}, { task: '   ' }]) {
     const invalid = await rpc(service, tokenOf(root), {
       jsonrpc: '2.0',
@@ -440,7 +457,7 @@ test('agent MCP tools derive parent from credential scope and validate arguments
   });
   assert.equal(badModel.body.result.isError, true);
   assert.match(badModel.body.result.content[0].text, /model/i);
-  for (const name of ['agent_status', 'agent_cancel']) {
+  for (const name of ['agent_status', 'agent_cancel', 'agent_remove']) {
     const missing = await rpc(service, tokenOf(root), {
       jsonrpc: '2.0',
       id: 10,
@@ -495,7 +512,7 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
   store.close();
 
   const listeners = new Set();
-  const calls = { creates: [], forks: [], prompts: [], stops: [] };
+  const calls = { creates: [], forks: [], prompts: [], stops: [], removes: [] };
   const mcpAuth = new Map();
   const adapter = {
     async catalog() {
@@ -517,7 +534,9 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
       calls.forks.push([sessionID, input]);
       return `forked-${calls.forks.length}`;
     },
-    async remove() {},
+    async remove(...args) {
+      calls.removes.push(args);
+    },
     async select() {},
     async setPermissions() {},
     async active() {
@@ -599,6 +618,19 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
   assert.equal(runningStatus.busy, true);
   assert.equal(runningStatus.latestResult, '');
 
+  const runningRemove = await rpc(service, rootToken, {
+    jsonrpc: '2.0',
+    id: 20,
+    method: 'tools/call',
+    params: { name: 'agent_remove', arguments: { agentId: child.agentId } },
+  });
+  assert.equal(runningRemove.body.result.isError, true);
+  assert.match(runningRemove.body.result.content[0].text, /Stop the running agent before removing it/);
+  assert.equal(
+    chat.snapshot().agents.some((agent) => agent.id === child.agentId),
+    true,
+  );
+
   const second = await rpc(service, rootToken, {
     jsonrpc: '2.0',
     id: 3,
@@ -650,4 +682,20 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
   assert.equal(finishedStatus.status, 'idle');
   assert.equal(finishedStatus.busy, false);
   assert.equal(finishedStatus.latestResult, 'child finished result');
+  const removed = await rpc(service, rootToken, {
+    jsonrpc: '2.0',
+    id: 6,
+    method: 'tools/call',
+    params: { name: 'agent_remove', arguments: { agentId: child.agentId } },
+  });
+  assert.deepEqual(JSON.parse(removed.body.result.content[0].text), {
+    agentId: child.agentId,
+    title: 'Delegated child',
+    removed: true,
+  });
+  assert.equal(
+    chat.snapshot().agents.some((agent) => agent.id === child.agentId),
+    false,
+  );
+  assert.deepEqual(calls.removes, [['forked-1']]);
 });

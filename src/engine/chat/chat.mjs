@@ -18,6 +18,7 @@ import {
   queueOrDeferAgentCompletion,
   messageIdOf,
   removeAgent,
+  removeAgentForRoot,
   selectAgent,
   spawnAgent,
   spawnAgentForRoot,
@@ -1607,6 +1608,10 @@ export class Chat {
 
   async cancelAgentForRoot({ parentId, agentId } = {}) {
     return cancelAgentForRoot(this, parentId, agentId);
+  }
+
+  removeAgentForRoot({ parentId, agentId } = {}) {
+    return removeAgentForRoot(this, parentId, agentId);
   }
 
   async reply({ id, decision, answer }) {

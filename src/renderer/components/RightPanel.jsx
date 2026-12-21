@@ -1,8 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowUpRight, Bot, Compass, RefreshCw, Square, SquareMenu, X } from 'lucide-react';
 import { agentRowView } from '../lib/agentDisplay.js';
+import { formatWorkingDuration } from '../lib/format.js';
+import { providerView } from '../lib/providers.js';
 import { summarySectionView, titleSectionView } from '../lib/threadSummary.js';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
+import { ProviderIcon } from './ProviderIcon.jsx';
+
+function AgentWorkingDuration({ startedAt }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+  return formatWorkingDuration(now - startedAt);
+}
 
 export function RightPanel({
   open,
@@ -157,9 +169,11 @@ export function RightPanel({
       <div className="right-panel-section-head">
         <Bot size={14} aria-hidden="true" />
         <span>Agents</span>
-        <span className="right-panel-count" aria-label={`${agents.length} agents`}>
-          {agents.length}
-        </span>
+        {agents.length > 0 && (
+          <span className="right-panel-count" aria-label={agents.length === 1 ? '1 agent' : `${agents.length} agents`}>
+            {agents.length}
+          </span>
+        )}
       </div>
       <div className="right-panel-body">
         {agents.length > 0 ? (
@@ -168,7 +182,11 @@ export function RightPanel({
               const selected = agent.id === selectedAgentId;
               const view = agentRowView(agent);
               const status = view.status;
+              const state = view.shimmer ? 'done' : status;
               const showState = status !== 'idle' || view.shimmer;
+              const provider = providerView(agent.selection?.providerID);
+              const workingSince = Number.isFinite(agent.workingSince) ? agent.workingSince : agent.updated;
+              const working = status === 'running';
               return (
                 <div key={agent.id} className={'agent-row' + (selected ? ' selected' : '')} role="listitem">
                   <button
@@ -178,19 +196,28 @@ export function RightPanel({
                     title={agent.title}
                     onClick={() => onSelect?.(agent.id)}
                   >
-                    <span className="agent-row-avatar" aria-hidden="true">
-                      <Bot size={16} strokeWidth={1.9} />
-                      <span className="agent-row-status">
-                        <span className={'agent-dot status-' + status} />
-                      </span>
+                    <span className="agent-row-provider" aria-hidden="true">
+                      <ProviderIcon group={provider.group} label={provider.label} size={16} plain />
                     </span>
                     <span className="agent-row-text">
                       <span className={'agent-row-title' + (view.shimmer ? ' agent-poke-shimmer' : '')}>
                         {agent.title}
                       </span>
                       {showState && (
-                        <span className={'agent-row-state state-' + (view.shimmer ? 'done' : status)}>
-                          {view.label}
+                        <span className={'agent-row-state state-' + state}>
+                          <span className={'agent-dot status-' + status} aria-hidden="true" />
+                          {working ? (
+                            <>
+                              <span className="agent-working-label">Working</span>
+                              {Number.isFinite(workingSince) && (
+                                <span className="agent-working-duration">
+                                  <AgentWorkingDuration key={workingSince} startedAt={workingSince} />
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            view.label
+                          )}
                         </span>
                       )}
                     </span>
@@ -243,11 +270,7 @@ export function RightPanel({
           </div>
         ) : (
           <div className="right-panel-empty">
-            <Bot size={18} aria-hidden="true" />
             <p>No agents yet</p>
-            <span>
-              Use the agent button in the composer or <code>/spawn &lt;query&gt;</code> to start one.
-            </span>
           </div>
         )}
       </div>

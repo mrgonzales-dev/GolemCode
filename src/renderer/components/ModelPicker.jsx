@@ -1,15 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Search } from 'lucide-react';
+import { PROVIDER_LABELS, providerGroup } from '../lib/providers.js';
+import { ProviderIcon } from './ProviderIcon.jsx';
 
 export function modelKey(model) {
   return JSON.stringify([model.providerID, model.id]);
 }
-
-// OpenCode Go and OpenCode are the same provider surface for picking.
-const PROVIDER_ALIASES = { 'opencode-go': 'opencode' };
-const PROVIDER_LABELS = { opencode: 'OpenCode' };
-const providerGroup = (providerID) => PROVIDER_ALIASES[providerID] ?? providerID;
 
 const EFFORT_LABELS = {
   none: 'None',
@@ -81,29 +78,6 @@ function rankModels(models, query, labelFor) {
     .filter((entry) => entry.score !== null)
     .sort((a, b) => a.score - b.score || a.order - b.order)
     .map((entry) => entry.model);
-}
-
-import { OpenCodeLogo } from './OpenCodeLogo.jsx';
-
-function providerInitials(label) {
-  const words = label.split(/[\s\-_/]+/).filter(Boolean);
-  return (
-    words.length > 1
-      ? words
-          .slice(0, 2)
-          .map((word) => word[0])
-          .join('')
-      : label.slice(0, 2)
-  ).toUpperCase();
-}
-
-function ProviderIcon({ group, label, size = 20 }) {
-  if (group === 'opencode') return <OpenCodeLogo size={size} />;
-  return (
-    <span className="provider-badge" style={{ width: size, height: size, fontSize: Math.max(8, size * 0.45) }}>
-      {providerInitials(label)}
-    </span>
-  );
 }
 
 function moveBetweenRows(event) {

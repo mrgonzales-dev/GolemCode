@@ -42,6 +42,9 @@
   font-weight: 600;
   line-height: 1;
 }
+.provider-badge-plain {
+  background: transparent;
+}
 .model-popover {
   position: fixed;
   width: min(540px, calc(100vw - 64px));

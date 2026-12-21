@@ -112,8 +112,27 @@ export async function cancelAgentForRoot(chat, rootId, agentId) {
   };
 }
 
+export function agentWorkingSince(chat, agent) {
+  const run = chat.runs?.get(agent.id);
+  const resuming = Boolean(chat.resumePendingFor?.(agent));
+  const latest = agent.turns?.at(-1);
+  if (!run && !resuming && latest?.status !== 'running') return null;
+  if (run) {
+    const turn = run.turn;
+    const start = turn ? (run.resume ? (turn.items?.at(-1)?.created ?? turn.created) : turn.created) : run.startedAt;
+    return Number.isFinite(start) ? start : null;
+  }
+  if (resuming) {
+    const start = agent.turns?.at(-1)?.created ?? agent.updated ?? null;
+    return Number.isFinite(start) ? start : null;
+  }
+  const start = latest?.created ?? agent.updated ?? null;
+  return Number.isFinite(start) ? start : null;
+}
+
 export function agentSummary(chat, agent) {
   const status = agentStatus(chat, agent);
+  const workingSince = agentWorkingSince(chat, agent);
   const summary = {
     id: agent.id,
     parentId: agent.parentId,
@@ -124,6 +143,7 @@ export function agentSummary(chat, agent) {
     status,
     pokeUnseen: Boolean(agent.pokeUnseen),
   };
+  if (workingSince !== null) summary.workingSince = workingSince;
   if (agent.selection) summary.selection = agent.selection;
   return summary;
 }
@@ -144,9 +164,7 @@ export function selectAgent(chat, id) {
   chat.emit();
 }
 
-export function removeAgent(chat, id) {
-  const agent = (chat.agents ?? []).find((entry) => entry.id === id && entry.parentId === chat.current?.id);
-  if (!agent) throw new Error('Agent is unavailable.');
+function removeAgentRecord(chat, agent) {
   if (chat.runs?.has(agent.id) || chat.resumePendingFor?.(agent)) {
     throw new Error('Stop the running agent before removing it.');
   }
@@ -165,6 +183,20 @@ export function removeAgent(chat, id) {
     void Promise.resolve(chat.adapter.remove(agent.session)).catch(() => {});
   }
   chat.emit();
+}
+
+export function removeAgent(chat, id) {
+  const agent = (chat.agents ?? []).find((entry) => entry.id === id && entry.parentId === chat.current?.id);
+  if (!agent) throw new Error('Agent is unavailable.');
+  removeAgentRecord(chat, agent);
+}
+
+export function removeAgentForRoot(chat, rootId, agentId) {
+  const agent = agentForRoot(chat, rootId, agentId);
+  if (!agent) throw new Error('Agent is unavailable.');
+  const removed = { agentId: agent.id, title: agent.title, removed: true };
+  removeAgentRecord(chat, agent);
+  return removed;
 }
 
 const HANDOFF_CLIP = 2000;

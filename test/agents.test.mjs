@@ -2112,6 +2112,45 @@ test('removeAgent deletes idle agent, calls adapter.remove, and returns selected
   chat.close();
 });
 
+test('removeAgentForRoot deletes scoped idle agent and rejects running and cross-root agents', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(
+    path,
+    dir,
+    [
+      { id: 'agent-1', title: 'Scoped task', session: 'agent-session-1' },
+      { id: 'agent-other', parentId: 'other-root', title: 'Other task', session: 'agent-session-other' },
+    ],
+    { extraRoots: [{ id: 'other-root', session: 'other-root-session', selection: model }] },
+  );
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+
+  assert.throws(() => chat.removeAgentForRoot({ parentId: 'root', agentId: 'agent-other' }), /Agent is unavailable/);
+  assert.throws(() => chat.removeAgentForRoot({ parentId: 'root', agentId: 'missing' }), /Agent is unavailable/);
+
+  chat.selectAgent('agent-1');
+  await chat.send({ text: 'agent work', model });
+  assert.throws(() => chat.removeAgentForRoot({ parentId: 'root', agentId: 'agent-1' }), /Stop the running agent/);
+  await chat.stopAgent('agent-1');
+  const title = chat.agentById('agent-1').title;
+  const result = chat.removeAgentForRoot({ parentId: 'root', agentId: 'agent-1' });
+  assert.deepEqual(result, { agentId: 'agent-1', title, removed: true });
+  assert.equal(chat.snapshot().selectedAgentId, null);
+  assert.deepEqual(chat.snapshot().agents, []);
+  assert.deepEqual(harness.calls.removes, ['agent-session-1']);
+  const stored = new Store(path);
+  assert.deepEqual(
+    stored.load().agents.map((agent) => agent.id),
+    ['agent-other'],
+  );
+  stored.close();
+  chat.close();
+});
+
 test('handoffAgent takes over a running agent by stopping it and continuing in the root thread', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');

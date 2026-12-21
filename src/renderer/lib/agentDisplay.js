@@ -1,4 +1,4 @@
-const STATUS_LABELS = { running: 'Running', idle: 'Idle', stopped: 'Stopped', failed: 'Failed' };
+const STATUS_LABELS = { running: 'Working', idle: 'Idle', stopped: 'Stopped', failed: 'Failed' };
 
 export function agentRowView(agent) {
   const status = agent.busy ? 'running' : (agent.status ?? 'idle');

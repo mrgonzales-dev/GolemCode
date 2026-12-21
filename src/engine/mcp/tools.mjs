@@ -75,7 +75,7 @@ export function registerMcpTools(mcp, { chat } = {}) {
   mcp.registerTool({
     name: 'spawn_agent',
     description:
-      'Start a GolemCode sub-agent in parallel for a delegated task. Use when the user asks to delegate or parallelize work; do not call repeatedly for the same task. The child inherits context from this thread and runs independently. Returns immediately with an agentId; do not poll in a loop because completion wakes this thread with a result note. Use agent_status for status and agent_cancel to stop it. Root thread only.',
+      'Start a GolemCode sub-agent in parallel for a delegated task. Use when the user asks to delegate or parallelize work; do not call repeatedly for the same task. The child inherits context from this thread and runs independently. Returns immediately with an agentId; do not poll in a loop because completion wakes this thread with a result note. Use agent_status for status, agent_cancel to stop it, and agent_remove to delete a stopped agent. Root thread only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -144,6 +144,17 @@ export function registerMcpTools(mcp, { chat } = {}) {
     handle: async (args, scope) => {
       const agentId = requireAgentId(args);
       return chat.cancelAgentForRoot({ parentId: scope.rootChatId, agentId });
+    },
+  });
+  mcp.registerTool({
+    name: 'agent_remove',
+    description:
+      'Delete a stopped GolemCode sub-agent spawned from this root thread. Call agent_cancel first if it is still running. Owner-scoped to the credential root.',
+    inputSchema: agentIdSchema,
+    available: rootScope,
+    handle: (args, scope) => {
+      const agentId = requireAgentId(args);
+      return chat.removeAgentForRoot({ parentId: scope.rootChatId, agentId });
     },
   });
   return mcp;
