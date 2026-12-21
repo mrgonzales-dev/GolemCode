@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { markdownHtml } from './markdown.js';
 import {
   ArrowUp,
@@ -44,6 +44,7 @@ function IconButton({ label, children, className = '', ...props }) {
 
 function Markdown({ text, onError }) {
   const container = useRef(null);
+  const html = useMemo(() => markdownHtml(text), [text]);
   useEffect(() => {
     const root = container.current;
     if (!root) return;
@@ -66,7 +67,7 @@ function Markdown({ text, onError }) {
       return button;
     });
     return () => buttons.forEach((button) => button.remove());
-  }, [text]);
+  }, [html]);
   return (
     <div
       ref={container}
@@ -77,7 +78,7 @@ function Markdown({ text, onError }) {
         event.preventDefault();
         void api.openExternal(link.getAttribute('href')).catch((error) => onError?.(error.message));
       }}
-      dangerouslySetInnerHTML={{ __html: markdownHtml(text) }}
+      dangerouslySetInnerHTML={{ __html: html }}
     />
   );
 }

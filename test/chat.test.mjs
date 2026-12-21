@@ -694,3 +694,14 @@ test('recovery keeps records read-only when the unreadable file cannot be moved'
   assert.equal(chat.snapshot().storageRecoverable, true);
   assert.match(chat.snapshot().storageError, /could not move/i);
 });
+
+test('snapshot returns a live state view without deep cloning', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const chat = new Chat(adapterStub, join(dir, 'chats.db'), dir);
+  await chat.init();
+  const snapshot = chat.snapshot();
+  assert.equal(snapshot.current, chat.current);
+  assert.equal(snapshot.models, chat.models);
+  chat.close();
+});

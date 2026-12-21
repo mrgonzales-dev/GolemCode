@@ -157,7 +157,8 @@ export class Chat {
   }
 
   snapshot() {
-    return structuredClone({
+    // Electron serializes the snapshot on IPC delivery; main never mutates the returned view.
+    return {
       current: this.current,
       models: this.models,
       version: this.version,
@@ -168,7 +169,7 @@ export class Chat {
       storageRecoverable: Boolean(this.readOnlyRecords),
       busy: Boolean(this.run),
       history: this.records.map(({ id, title, updated, directory }) => ({ id, title, updated, directory })),
-    });
+    };
   }
 
   emit() {
