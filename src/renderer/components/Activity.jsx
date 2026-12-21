@@ -16,7 +16,7 @@ export function Activity({ item, reply, onError }) {
   if (item.kind === 'tool') return <ToolCall item={item} />;
   if (item.kind === 'steer') return <SteerMessage item={item} />;
   if (item.kind === 'compaction') return <CompactionDivider item={item} />;
-  if (item.kind === 'agent-poke') return <AgentPokeDivider item={item} />;
+  if (item.kind === 'agent-poke') return <AgentPokeDivider item={item} onError={onError} />;
   if (item.kind === 'form') return <QuestionCard item={item} />;
   if (item.kind === 'permission' && item.status === 'pending') {
     return <PermissionCard item={item} reply={reply} />;

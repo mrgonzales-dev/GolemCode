@@ -5,3 +5,7 @@ export function agentRowView(agent) {
   const shimmer = !agent.busy && status === 'idle' && Boolean(agent.pokeUnseen);
   return { status, label: shimmer ? 'Done' : (STATUS_LABELS[status] ?? 'Idle'), shimmer };
 }
+
+export function agentPokeNoteText(item) {
+  return typeof item?.summary === 'string' ? item.summary.trim() : '';
+}

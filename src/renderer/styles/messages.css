@@ -35,6 +35,28 @@
   font-size: 16px;
   overflow-wrap: anywhere;
 }
+.agent-poke {
+  margin: 18px 0 10px;
+}
+.agent-poke .compaction-divider {
+  margin: 0 0 8px;
+}
+.agent-poke-note {
+  padding: 10px 12px;
+  border-left: 2px solid var(--border);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+  color: var(--secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.agent-poke-note .markdown p {
+  margin: 0 0 0.55em;
+}
+.agent-poke-note .markdown p:last-child {
+  margin-bottom: 0;
+}
 .markdown p,
 .markdown ul,
 .markdown ol,
