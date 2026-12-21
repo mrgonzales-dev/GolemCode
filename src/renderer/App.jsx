@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
+  Bot,
   Check,
   ChevronDown,
   CircleAlert,
@@ -1306,6 +1307,11 @@ export function App() {
                   )}
                   {!questionActive && (
                     <ComposerVoice voice={voice} shortcutLabel={dictationShortcut} onOpenSettings={openSettings} />
+                  )}
+                  {!questionActive && (
+                    <IconButton label="Add agent" title="Add agent (coming soon)" disabled>
+                      <Bot size={16} />
+                    </IconButton>
                   )}
                   <div className="toolbar-spacer"></div>
                   <ModelPicker

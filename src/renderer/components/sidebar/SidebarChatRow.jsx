@@ -21,7 +21,20 @@ export function SidebarChatRow({
   const [draftTitle, setDraftTitle] = useState(chat.title);
   const [confirming, setConfirming] = useState(false);
   const confirmTimer = useRef(null);
+  const rowRef = useRef(null);
   useEffect(() => () => clearTimeout(confirmTimer.current), []);
+
+  useEffect(() => {
+    if (!confirming) return undefined;
+    const onPointerDown = (event) => {
+      if (!rowRef.current?.contains(event.target)) {
+        clearTimeout(confirmTimer.current);
+        setConfirming(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [confirming]);
 
   const armDelete = () => {
     if (!confirming) {
@@ -67,12 +80,20 @@ export function SidebarChatRow({
 
   return (
     <div
+      ref={rowRef}
       className={
         'sidebar-chat-row' +
         (isCurrent ? ' current' : '') +
+        (confirming ? ' confirming' : '') +
         (dragging ? ' dragging' : '') +
         (dropPlacement ? ' drop-' + dropPlacement : '')
       }
+      onBlur={(event) => {
+        if (confirming && !event.currentTarget.contains(event.relatedTarget)) {
+          clearTimeout(confirmTimer.current);
+          setConfirming(false);
+        }
+      }}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}

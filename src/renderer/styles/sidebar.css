@@ -298,8 +298,20 @@
   transition: opacity 0.12s ease;
 }
 .sidebar-chat-row:hover .sidebar-row-actions,
-.sidebar-chat-row:focus-within .sidebar-row-actions {
+.sidebar-chat-row:focus-within .sidebar-row-actions,
+.sidebar-chat-row.confirming .sidebar-row-actions {
   opacity: 1;
+}
+.sidebar-chat-row.confirming .sidebar-chat-open,
+.sidebar-chat-row.confirming .sidebar-chat-open:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.sidebar-chat-row.confirming .chat-time {
+  color: color-mix(in srgb, var(--danger) 75%, var(--secondary));
+}
+.sidebar-chat-row.confirming .sidebar-row-actions {
+  background: color-mix(in srgb, var(--danger) 14%, var(--hover));
 }
 .sidebar-row-action {
   height: 22px;
@@ -323,7 +335,12 @@
 .sidebar-row-action.confirm {
   width: auto;
   padding: 0 6px;
-  color: var(--primary);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+.sidebar-row-action.confirm:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 28%, transparent);
+  color: var(--danger);
 }
 .sidebar-chat-row.editing {
   padding: 2px 4px 2px 22px;

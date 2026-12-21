@@ -10,6 +10,7 @@
   --soft: #898989;
   --secondary: #bebebe;
   --primary: #f3f3f3;
+  --danger: #f87171;
   --muted: var(--soft);
   --border: color-mix(in srgb, var(--accent) 63%, var(--canvas));
   --panel: color-mix(in srgb, var(--accent) 14%, var(--canvas));
