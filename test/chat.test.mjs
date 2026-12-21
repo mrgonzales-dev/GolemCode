@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { Chat, prepareAttachments, permissionRules } from '../src/engine/chat/index.mjs';
+import { Chat, PERMISSION_LEVELS, prepareAttachments, permissionRules } from '../src/engine/chat/index.mjs';
 import { readEvents, modelCatalog } from '../src/engine/providers/opencode/index.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
 
@@ -213,7 +213,11 @@ test('turns route events, preserve receipts, and restore sessions from records',
   await restored.setPermission('full-access');
   assert.equal(restored.snapshot().error, undefined);
   assert.deepEqual(permissionRules('full-access').at(-1), { action: 'question', resource: '*', effect: 'deny' });
-  assert.equal(permissionRules('bogus'), permissionRules('supervised'));
+  assert.deepEqual(
+    PERMISSION_LEVELS.filter((level) => level.isDefault).map((level) => level.id),
+    ['full-access'],
+  );
+  assert.equal(permissionRules('bogus'), permissionRules('full-access'));
   assert.equal(permissionRules('auto'), permissionRules('full-access'));
   restored.error = 'stale error';
   await restored.send({ text: 'again', model });

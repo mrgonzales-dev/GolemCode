@@ -228,10 +228,9 @@ export function ModelPicker({
   }, [selected]);
   const effortSelected = effortRows.findIndex((row) => row.id === (variant ?? ''));
   const permissionRows = permissions?.length ? permissions : [];
-  const permissionSelected = Math.max(
-    0,
-    permissionRows.findIndex((level) => level.id === permission),
-  );
+  const explicitPermission = permissionRows.findIndex((level) => level.id === permission);
+  const defaultPermission = permissionRows.findIndex((level) => level.isDefault);
+  const permissionSelected = explicitPermission !== -1 ? explicitPermission : Math.max(0, defaultPermission);
 
   useEffect(() => {
     if (!open) return;

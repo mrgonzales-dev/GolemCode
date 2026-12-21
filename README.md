@@ -18,7 +18,7 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 ## Features
 
 - **Model picker** — provider rail, fuzzy search, and a docked effort column with per-model reasoning levels.
-- **Permission modes** — Supervised (asks before commands and edits), Auto-accept edits (edits apply freely, shell still asks), and Full access (approves everything and never asks the model questions). Stored per chat and applied to every turn.
+- **Permission modes** — Full access (approves everything and never asks the model questions) is the default for new chats; Supervised (asks before commands, edits, and outside files) and Auto-accept edits (edits apply freely, shell still asks) remain selectable. Stored per chat and applied to every turn.
 - **Thinking display** — reasoning streams inline as collapsible "Thought for Xs" rows with a live shimmer while running.
 - **Tool and permission activity** — shell commands, edits, and approval prompts render as timeline items you can approve or deny.
 - **Attachments** — attach UTF-8 text files, or paste, drop, or select images for a model that supports them.

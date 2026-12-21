@@ -1,7 +1,7 @@
 export const PERMISSION_LEVELS = [
-  { id: 'supervised', label: 'Supervised', hint: 'Ask before commands, edits, and outside files', isDefault: true },
+  { id: 'supervised', label: 'Supervised', hint: 'Ask before commands, edits, and outside files' },
   { id: 'auto-accept-edits', label: 'Auto-accept edits', hint: 'Apply edits freely, ask before shell commands' },
-  { id: 'full-access', label: 'Full access', hint: 'Approve everything, never ask questions' },
+  { id: 'full-access', label: 'Full access', hint: 'Approve everything, never ask questions', isDefault: true },
 ];
 
 const PERMISSION_RULES = {
@@ -24,7 +24,7 @@ const PERMISSION_RULES = {
 const LEGACY_PERMISSIONS = { ask: 'supervised', auto: 'full-access', autonomous: 'full-access' };
 
 export function permissionLevel(level) {
-  return LEGACY_PERMISSIONS[level] ?? (PERMISSION_RULES[level] ? level : 'supervised');
+  return LEGACY_PERMISSIONS[level] ?? (PERMISSION_RULES[level] ? level : 'full-access');
 }
 
 export function normalizePermissionLevel(level) {
