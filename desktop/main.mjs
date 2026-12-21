@@ -97,7 +97,7 @@ void app
   .whenReady()
   .then(async () => {
     Menu.setApplicationMenu(null);
-    chat = new Chat(adapter, join(app.getPath('userData'), 'chats.json'), process.cwd(), publish);
+    chat = new Chat(adapter, join(app.getPath('userData'), 'chats.db'), process.cwd(), publish);
     await chat.init();
     handle('chat:snapshot', () => chat.snapshot());
     handle('chat:refresh', () => {

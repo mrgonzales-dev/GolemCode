@@ -5,6 +5,38 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Chat, prepareAttachments, permissionRules } from '../desktop/chat.mjs';
 import { readEvents, modelCatalog } from '../desktop/opencode.mjs';
+import { Store } from '../desktop/store.mjs';
+
+function seed(path, data) {
+  const store = new Store(path);
+  for (const chat of data.records) {
+    store.saveChat(chat);
+    chat.turns.forEach((turn, index) => store.saveTurn(chat.id, turn, index));
+  }
+  store.setCurrent(data.current);
+  store.close();
+}
+
+const stubModel = { providerID: 'test', id: 'demo' };
+const adapterStub = {
+  async catalog() {
+    return { version: '2.6.4', models: [stubModel] };
+  },
+  async connectEvents() {
+    return { close() {} };
+  },
+  async create() {
+    return 'native';
+  },
+  async select() {},
+  async setPermissions() {},
+  async active() {
+    return false;
+  },
+  async prompt() {},
+  async reply() {},
+  async stop() {},
+};
 
 test('SSE handles CRLF, comments and a Unicode character split across network reads', async () => {
   const bytes = Buffer.from(': comment\r\ndata: {"type":"connected",\r\ndata: "text":"café"}\r\n\r\n');
@@ -49,7 +81,7 @@ test('attachments support files alone and enforce image capability and UTF-8', (
 test('turns route events, preserve receipts, and restore sessions from records', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, 'records.json');
+  const path = join(dir, 'chats.db');
   const model = { providerID: 'test', id: 'demo', variants: ['high'] };
   const requests = [];
   let listener;
@@ -142,14 +174,15 @@ test('turns route events, preserve receipts, and restore sessions from records',
   assert.deepEqual(requests.at(-1), ['native', 'form', 'f', { q: 'yes' }]);
   event('session.text.ended', { assistantMessageID: 'a', ordinal: 0, text: 'hello' });
   event('session.execution.succeeded', {});
-  await chat.saved;
   const restored = new Chat(adapter, path, dir);
   await restored.init();
   assert.equal(restored.snapshot().current.session, 'native');
   assert.equal(restored.snapshot().current.turns[0].items[0].text, 'hello');
   assert.equal(restored.snapshot().current.turns[0].items[1].text, 'thinking hard');
   assert.equal(restored.snapshot().current.turns[0].status, 'completed');
-  assert.doesNotMatch(await readFile(path, 'utf8'), /private reasoning|wrong/);
+  const check = new Store(path);
+  assert.doesNotMatch(JSON.stringify(check.load()), /private reasoning|wrong/);
+  check.close();
   await restored.refresh();
   await restored.setPermission('full-access');
   assert.equal(restored.snapshot().current.permission, 'full-access');
@@ -169,13 +202,14 @@ test('turns route events, preserve receipts, and restore sessions from records',
   assert.deepEqual(requests.at(-2), ['permissions', 'native', permissionRules('full-access')]);
   await restored.stop();
   assert.equal(restored.snapshot().current.turns.at(-1).status, 'stopped');
-  await restored.saved;
+  chat.close();
+  restored.close();
 });
 
 test('send recovers transparently when the stored session is gone', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, 'records.json');
+  const path = join(dir, 'chats.db');
   const model = { providerID: 'test', id: 'demo' };
   const requests = [];
   const creates = [];
@@ -216,24 +250,21 @@ test('send recovers transparently when the stored session is gone', async (t) =>
     async reply() {},
     async stop() {},
   };
+  seed(path, {
+    records: [
+      {
+        id: 'chat-1',
+        directory: dir,
+        title: 'Old',
+        updated: Date.now(),
+        session: 'old-session',
+        selection: model,
+        turns: [],
+      },
+    ],
+    current: 'chat-1',
+  });
   const chat = new Chat(adapter, path, dir);
-  await writeFile(
-    path,
-    JSON.stringify({
-      records: [
-        {
-          id: 'chat-1',
-          directory: dir,
-          title: 'Old',
-          updated: Date.now(),
-          session: 'old-session',
-          selection: model,
-          turns: [],
-        },
-      ],
-      current: 'chat-1',
-    }),
-  );
   await chat.init();
   await chat.refresh();
   const event = (type, data, id = crypto.randomUUID()) =>
@@ -248,7 +279,6 @@ test('send recovers transparently when the stored session is gone', async (t) =>
   event('session.execution.started', {});
   event('session.text.ended', { assistantMessageID: 'a', ordinal: 0, text: 'recovered' });
   event('session.execution.succeeded', {});
-  await chat.saved;
   assert.equal(chat.snapshot().current.turns.at(-1).status, 'completed');
   assert.equal(chat.snapshot().error, undefined);
 
@@ -256,13 +286,13 @@ test('send recovers transparently when the stored session is gone', async (t) =>
   failCreate = true;
   await assert.rejects(chat.send({ text: 'again', model, attachments: [] }), /create failed/);
   assert.equal(chat.snapshot().current.turns.length, 1);
-  await chat.saved;
+  chat.close();
 });
 
 test('rename and remove manage chat records', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, 'records.json');
+  const path = join(dir, 'chats.db');
   const model = { providerID: 'test', id: 'demo' };
   let listener;
   const adapter = {
@@ -285,17 +315,14 @@ test('rename and remove manage chat records', async (t) => {
     async reply() {},
     async stop() {},
   };
+  seed(path, {
+    records: [
+      { id: 'a', directory: dir, title: 'Alpha', updated: 1, turns: [], session: 's-a' },
+      { id: 'b', directory: dir, title: 'Beta', updated: 2, turns: [], session: 's-b' },
+    ],
+    current: 'a',
+  });
   const chat = new Chat(adapter, path, dir);
-  await writeFile(
-    path,
-    JSON.stringify({
-      records: [
-        { id: 'a', directory: dir, title: 'Alpha', updated: 1, turns: [], session: 's-a' },
-        { id: 'b', directory: dir, title: 'Beta', updated: 2, turns: [], session: 's-b' },
-      ],
-      current: 'a',
-    }),
-  );
   await chat.init();
   await chat.refresh();
 
@@ -314,10 +341,85 @@ test('rename and remove manage chat records', async (t) => {
 
   listener({ type: 'session.execution.started', id: 'e1', data: { sessionID: 's-a' } });
   listener({ type: 'session.execution.succeeded', id: 'e2', data: { sessionID: 's-a' } });
-  await chat.saved;
   chat.remove('a');
   assert.notEqual(chat.snapshot().current.id, 'a');
   assert.equal(chat.snapshot().history.length, 0);
   assert.throws(() => chat.remove('zzz'), /unavailable/);
-  await chat.saved;
+  chat.close();
+});
+
+test('init imports legacy chats.json once and normalizes legacy permissions', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const model = { providerID: 'test', id: 'demo' };
+  await writeFile(
+    join(dir, 'chats.json'),
+    JSON.stringify({
+      current: 'legacy',
+      records: [
+        {
+          id: 'legacy',
+          directory: dir,
+          title: 'Legacy chat',
+          updated: 5,
+          session: 'ses_legacy',
+          selection: model,
+          permission: 'ask',
+          turns: [
+            { id: 't1', text: 'old', attachments: [], status: 'completed', model: 'Demo', created: 1, items: [] },
+          ],
+        },
+      ],
+    }),
+  );
+  const chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  const state = chat.snapshot();
+  assert.equal(state.storageError, undefined);
+  assert.equal(state.current.id, 'legacy');
+  assert.equal(state.current.session, 'ses_legacy');
+  assert.equal(state.current.permission, 'supervised');
+  assert.equal(state.current.turns.length, 1);
+  chat.close();
+  const reopened = new Chat(adapterStub, path, dir);
+  await reopened.init();
+  assert.equal(reopened.snapshot().current.id, 'legacy');
+  reopened.close();
+});
+
+test('init preserves corrupt legacy JSON and marks storage read-only', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  await writeFile(join(dir, 'chats.json'), '{ broken');
+  const chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  const state = chat.snapshot();
+  assert.match(state.storageError, /could not be opened/);
+  assert.deepEqual(state.history, []);
+  assert.equal(await readFile(join(dir, 'chats.json'), 'utf8'), '{ broken');
+  chat.close();
+});
+
+test('storage write failures set storageError and clear on the next success', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'a',
+    records: [{ id: 'a', directory: dir, title: 'Alpha', updated: 1, turns: [] }],
+  });
+  const chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  const original = chat.store.saveChat.bind(chat.store);
+  chat.store.saveChat = () => {
+    throw new Error('disk full');
+  };
+  chat.rename('a', 'Renamed');
+  assert.equal(chat.snapshot().storageError, 'Could not save chat history to disk.');
+  chat.store.saveChat = original;
+  chat.rename('a', 'Renamed again');
+  assert.equal(chat.snapshot().storageError, undefined);
+  chat.close();
 });

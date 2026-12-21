@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, mkdir, rename, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
+import { Store } from './store.mjs';
 
 export const MAX_FILES = 6;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -110,15 +110,16 @@ export class Chat {
     this.current = blank(directory);
     this.records = [];
     this.models = [];
-    this.saved = Promise.resolve();
     this.connection = 'connecting';
   }
 
   async init() {
     try {
-      const data = JSON.parse(await readFile(this.path, 'utf8'));
+      this.store = new Store(this.path);
+      this.store.importLegacy(join(dirname(this.path), 'chats.json'));
+      const data = this.store.load();
       this.records = data.records;
-      this.current = this.records.find((chat) => chat.id === data.current) ?? blank(this.current.directory);
+      this.current = this.records.find((chat) => chat.id === data.currentId) ?? blank(this.current.directory);
       for (const chat of this.records) {
         if (chat.permission) chat.permission = permissionLevel(chat.permission);
         for (const turn of chat.turns) {
@@ -131,11 +132,11 @@ export class Chat {
           }
         }
       }
-    } catch (error) {
-      if (error.code !== 'ENOENT') {
-        this.storageError = 'Chat records could not be opened. The original file was preserved.';
-        this.readOnlyRecords = true;
-      }
+    } catch {
+      this.store?.close();
+      this.store = undefined;
+      this.storageError = 'Chat records could not be opened. The original file was preserved.';
+      this.readOnlyRecords = true;
     }
     this.emit();
   }
@@ -158,21 +159,31 @@ export class Chat {
     this.publish(this.snapshot());
   }
 
-  save() {
-    if (this.readOnlyRecords) return;
-    const contents = JSON.stringify({ current: this.current.id, records: this.records });
-    this.saved = this.saved
-      .then(async () => {
-        await mkdir(dirname(this.path), { recursive: true });
-        const temp = this.path + '.tmp';
-        await writeFile(temp, contents, { mode: 0o600 });
-        await rename(temp, this.path);
-        this.storageError = undefined;
-      })
-      .catch(() => {
-        this.storageError = 'Could not save chat history to disk.';
-        this.emit();
-      });
+  persist(action) {
+    if (!this.store || this.readOnlyRecords) return;
+    try {
+      action(this.store);
+      this.storageError = undefined;
+    } catch {
+      this.storageError = 'Could not save chat history to disk.';
+    }
+  }
+
+  persistChat(chat = this.current) {
+    this.persist((store) => store.saveChat(chat));
+  }
+
+  persistTurn(chat, turn) {
+    this.persist((store) => store.saveTurn(chat.id, turn, chat.turns.indexOf(turn)));
+  }
+
+  persistItem(turn, item) {
+    this.persist((store) => store.saveItem(turn.id, item, turn.items.indexOf(item)));
+  }
+
+  close() {
+    this.store?.close();
+    this.store = undefined;
   }
 
   async refresh() {
@@ -201,7 +212,7 @@ export class Chat {
     if (!chat) throw new Error('Chat is unavailable.');
     const changed = chat.directory !== this.current.directory;
     this.current = chat;
-    this.save();
+    this.persist((store) => store.setCurrent(chat.id));
     if (changed || this.connection === 'offline') {
       this.models = [];
       void this.refresh();
@@ -214,7 +225,7 @@ export class Chat {
     if (index === -1) throw new Error('Chat is unavailable.');
     const wasCurrent = this.records[index].id === this.current.id;
     this.records.splice(index, 1);
-    this.save();
+    this.persist((store) => store.deleteChat(id));
     if (wasCurrent) this.open(this.records[0]?.id ?? null, this.current.directory);
     else this.emit();
   }
@@ -227,7 +238,7 @@ export class Chat {
       .replace(/\s+/g, ' ');
     if (!clean || clean.length > 80) throw new Error('Name the chat in under 80 characters.');
     chat.title = clean;
-    this.save();
+    this.persistChat();
     this.emit();
   }
 
@@ -242,7 +253,7 @@ export class Chat {
       id: model.id,
       ...(selection.variant ? { variant: selection.variant } : {}),
     };
-    this.save();
+    this.persistChat();
     this.emit();
   }
 
@@ -251,7 +262,7 @@ export class Chat {
     if (!PERMISSION_RULES[normalized]) throw new Error('Unknown permission level.');
     this.current.permission = normalized;
     this.error = undefined;
-    this.save();
+    this.persistChat();
     if (this.current.session) {
       try {
         await this.adapter.setPermissions(this.current.session, permissionRules(level));
@@ -323,7 +334,9 @@ export class Chat {
       if (chat.turns.length === 1) chat.title = (prompt || names[0]).replace(/\s+/g, ' ').slice(0, 58);
       chat.updated = Date.now();
       this.records = [chat, ...this.records.filter((record) => record !== chat)];
-      this.save();
+      this.persist((store) => store.setCurrent(chat.id));
+      this.persistChat(chat);
+      this.persistTurn(chat, turn);
       if (run.result) this.finish(run, ...run.result);
       else if (run.lost) void this.recover(run);
       else if (run.cancelled) void this.stop().catch(() => {});
@@ -363,7 +376,8 @@ export class Chat {
       if (item.kind === 'reasoning' && item.finished === undefined) item.finished = run.turn.finished;
     }
     this.run = undefined;
-    this.save();
+    this.persistChat(run.chat);
+    this.persistTurn(run.chat, run.turn);
     this.emit();
   }
 
@@ -478,7 +492,7 @@ export class Chat {
     try {
       await this.adapter.reply(item.session, item.kind, id, item.kind === 'form' ? answer : decision);
       item.status = decision === 'reject' || answer === null ? 'declined' : 'completed';
-      this.save();
+      this.persistItem(run.turn, item);
     } finally {
       delete item.replying;
       this.emit();
