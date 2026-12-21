@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  agentCompletionPrompt,
   agentHandoffPrompt,
   agentPokePrompt,
+  buildAgentCompletion,
   buildAgentHandoff,
   buildAgentPoke,
   buildAgentPokeSummary,
@@ -55,6 +57,59 @@ export function agentStatus(chat, agent) {
   if (latest.status === 'failed') return 'failed';
   if (latest.status === 'stopped' || latest.status === 'interrupted') return 'stopped';
   return 'idle';
+}
+
+export function agentForRoot(chat, rootId, agentId) {
+  return (chat.agents ?? []).find((agent) => agent.id === agentId && agent.parentId === rootId) ?? null;
+}
+
+export function agentLatestResult(agent, maxChars = 16_000) {
+  const turns = Array.isArray(agent?.turns) ? agent.turns : [];
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const visible = (turns[index]?.items ?? [])
+      .filter((item) => item.kind === 'text' && typeof item.text === 'string' && item.text.trim())
+      .map((item) => item.text)
+      .join('\n')
+      .trim();
+    if (!visible) continue;
+    return visible.length > maxChars ? visible.slice(0, maxChars - 1) + '…' : visible;
+  }
+  return '';
+}
+
+export function latestAgentError(agent) {
+  const latest = agent?.turns?.at(-1);
+  return typeof latest?.error === 'string' && latest.error.trim() ? latest.error : undefined;
+}
+
+export function agentStatusForRoot(chat, rootId, agentId) {
+  const agent = agentForRoot(chat, rootId, agentId);
+  if (!agent) throw new Error('Agent is unavailable.');
+  const status = agentStatus(chat, agent);
+  const result = {
+    agentId: agent.id,
+    title: agent.title,
+    status,
+    busy: status === 'running',
+    latestResult: agentLatestResult(agent),
+    updated: agent.updated ?? 0,
+  };
+  const error = latestAgentError(agent);
+  if (error) result.latestError = error;
+  return result;
+}
+
+export async function cancelAgentForRoot(chat, rootId, agentId) {
+  const agent = agentForRoot(chat, rootId, agentId);
+  if (!agent) throw new Error('Agent is unavailable.');
+  const active = Boolean(chat.runs?.has(agent.id) || chat.resumePendingFor?.(agent));
+  if (active) await chat.stopRecord(agent);
+  return {
+    agentId: agent.id,
+    title: agent.title,
+    status: agentStatus(chat, agent),
+    cancelled: active,
+  };
 }
 
 export function agentSummary(chat, agent) {
@@ -251,6 +306,7 @@ export async function handoffAgent(chat, id) {
   const active = Boolean(run || resuming);
   const mode = active ? 'takeover' : 'handoff';
   if (active) {
+    if (run) run.suppressCompletionWake = true;
     await chat.stopRecord(agent);
     while (chat.runs.has(agent.id)) {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -321,6 +377,40 @@ export function queueAgentPoke(chat, agent, status) {
   };
   const queue = chat.pendingAgentInjections.get(root.id) ?? [];
   queue.push({ kind: 'poke', prepared, agentId: agent.id, title: agent.title });
+  chat.pendingAgentInjections.set(root.id, queue);
+  flushAgentInjections(chat, root);
+}
+
+export function queueAgentCompletion(chat, agent, status, { suppressed = false } = {}) {
+  if (suppressed || agent.origin !== 'mcp') return;
+  if (!['completed', 'failed', 'stopped'].includes(status)) return;
+  const willContinue = Boolean(agent.queue?.length) && !agent.queueHeld && chat.queueEdit?.chatId !== agent.id;
+  if (willContinue) return;
+  const root = rootRecordFor(chat, agent.parentId);
+  if (!root) return;
+  let resolved;
+  try {
+    resolved = resolveHandoffModel(chat, root, agent);
+  } catch (error) {
+    chat.error = error.message;
+    chat.emit();
+    return;
+  }
+  const { entry, selection } = resolved;
+  const summary = buildAgentPokeSummary(agent);
+  const prepared = {
+    entry,
+    selection,
+    prompt: agentCompletionPrompt(agent, { status }),
+    handoff: buildAgentCompletion(agent, { status }),
+    files: [],
+    names: [],
+    context: '',
+    attachments: [],
+    injection: { agentId: agent.id, title: agent.title, summary },
+  };
+  const queue = chat.pendingAgentInjections.get(root.id) ?? [];
+  queue.push({ kind: 'completion', prepared, agentId: agent.id, title: agent.title });
   chat.pendingAgentInjections.set(root.id, queue);
   flushAgentInjections(chat, root);
 }

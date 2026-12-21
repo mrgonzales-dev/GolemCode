@@ -7,10 +7,13 @@ import {
   activeAgentRecord,
   agentsForRoot,
   agentStatus,
+  agentStatusForRoot,
   agentSummary,
+  cancelAgentForRoot,
   flushAgentInjections,
   handoffAgent,
   isManagedSession,
+  queueAgentCompletion,
   queueAgentPoke,
   messageIdOf,
   removeAgent,
@@ -1260,7 +1263,11 @@ export class Chat {
     this.emit();
     this.scheduleDrain(run.chat);
     if (run.chat.parentId) {
-      queueAgentPoke(this, run.chat, status);
+      if (run.chat.origin === 'mcp') {
+        queueAgentCompletion(this, run.chat, status, { suppressed: Boolean(run.suppressCompletionWake) });
+      } else {
+        queueAgentPoke(this, run.chat, status);
+      }
       const root = this.summaryRootRecord(run.chat.parentId);
       if (root) this.scheduleIdleSummary(root);
     } else {
@@ -1427,6 +1434,14 @@ export class Chat {
 
   async spawnAgentForRoot(input = {}) {
     return spawnAgentForRoot(this, input.parentId, input);
+  }
+
+  agentStatusForRoot({ parentId, agentId } = {}) {
+    return agentStatusForRoot(this, parentId, agentId);
+  }
+
+  async cancelAgentForRoot({ parentId, agentId } = {}) {
+    return cancelAgentForRoot(this, parentId, agentId);
   }
 
   async reply({ id, decision, answer }) {

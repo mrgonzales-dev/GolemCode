@@ -208,3 +208,39 @@ export function buildAgentPokeSummary(agent) {
 export function agentPokePrompt(agent) {
   return `Agent "${cleanTitle(agent)}" finished in the background.`;
 }
+
+export const AGENT_COMPLETION_MAX_CHARS = 16_000;
+const COMPLETION_RESULT_CLIP = 12_000;
+
+export function agentCompletionPrompt(agent, { status = 'idle' } = {}) {
+  return `Delegated agent "${cleanTitle(agent)}" finished with status ${status}. Review its result in the main thread.`;
+}
+
+export function buildAgentCompletion(agent, { status = 'idle', maxChars = AGENT_COMPLETION_MAX_CHARS } = {}) {
+  const title = cleanTitle(agent);
+  const id = cleanId(agent);
+  const { firstTask, latestTask, result, tools, failed } = collectAgentPokeData(agent);
+  const lines = [
+    `Delegated agent "${title}" (agent ID: ${id}) finished with status ${status}.`,
+    'The agent ran in the background and remains available in the Agents card (not deleted).',
+    '',
+    'Original task:',
+    clip(firstTask, POKE_TASK_CLIP),
+  ];
+  if (latestTask !== firstTask) lines.push('', 'Latest task:', clip(latestTask, POKE_TASK_CLIP));
+  lines.push('', 'What it did:', result ? clip(result, COMPLETION_RESULT_CLIP) : '(no visible output)');
+  if (tools.length) {
+    const toolLine = clip(
+      tools.map((name) => (failed.has(name) ? `${name} (failed)` : name)).join(', '),
+      POKE_TOOLS_CLIP,
+    );
+    lines.push('', 'Tools used: ' + toolLine);
+  }
+  const closing = `Use agent_status with agentId "${id}" to inspect the full latest result if you need more detail, then continue any remaining work in the main thread.`;
+  lines.push('', closing);
+  const text = lines.join('\n');
+  if (text.length <= maxChars) return text;
+  const tail = `\n\n${closing}`;
+  if (maxChars <= tail.length) return text.slice(0, Math.max(0, maxChars));
+  return text.slice(0, maxChars - tail.length - 1) + '…' + tail;
+}
