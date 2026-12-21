@@ -366,6 +366,7 @@ function WorkspaceCard({
           }}
           onKeyDown={(event) => {
             if (event.target !== event.currentTarget) return;
+            if (event.repeat) return;
             if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
