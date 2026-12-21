@@ -42,7 +42,7 @@ function IconButton({ label, children, className = '', ...props }) {
   );
 }
 
-function Markdown({ text }) {
+function Markdown({ text, onError }) {
   const container = useRef(null);
   useEffect(() => {
     const root = container.current;
@@ -73,10 +73,9 @@ function Markdown({ text }) {
       className="markdown"
       onClick={(event) => {
         const link = event.target.closest('a[href]');
-        if (link) {
-          event.preventDefault();
-          void api.openExternal(link.getAttribute('href'));
-        }
+        if (!link) return;
+        event.preventDefault();
+        void api.openExternal(link.getAttribute('href')).catch((error) => onError?.(error.message));
       }}
       dangerouslySetInnerHTML={{ __html: markdownHtml(text) }}
     />
@@ -222,7 +221,7 @@ function formatThought(ms) {
   return Math.round(seconds) + 's';
 }
 
-function Thinking({ item }) {
+function Thinking({ item, onError }) {
   const [open, setOpen] = useState(false);
   const running = item.status === 'running';
   const duration =
@@ -242,7 +241,7 @@ function Thinking({ item }) {
       </button>
       {open && item.text ? (
         <div className="thinking-body">
-          <Markdown text={item.text} />
+          <Markdown text={item.text} onError={onError} />
         </div>
       ) : null}
     </div>
@@ -381,9 +380,9 @@ function HistoryRow({ chat, isCurrent, disabled, onOpen, onRename, onRemove }) {
   );
 }
 
-function Activity({ item, reply }) {
-  if (item.kind === 'text') return item.text && <Markdown text={item.text} />;
-  if (item.kind === 'reasoning') return <Thinking item={item} />;
+function Activity({ item, reply, onError }) {
+  if (item.kind === 'text') return item.text && <Markdown text={item.text} onError={onError} />;
+  if (item.kind === 'reasoning') return <Thinking item={item} onError={onError} />;
   if (item.kind === 'tool') return <ToolCall item={item} />;
   if (item.kind === 'form') return <FormCard item={item} reply={reply} />;
   if (item.kind === 'permission' && item.status === 'pending') {
@@ -724,7 +723,12 @@ export function App() {
                   <time className="turn-time">{formatTime(turn.created)}</time>
                   <div className="assistant-message" role="group" aria-label="Assistant reply">
                     {turn.items.map((item) => (
-                      <Activity item={item} key={item.id} reply={(input) => void run(() => api.reply(input))} />
+                      <Activity
+                        item={item}
+                        key={item.id}
+                        reply={(input) => void run(() => api.reply(input))}
+                        onError={setLocalError}
+                      />
                     ))}
                     {turn.status === 'running' &&
                       !turn.items.some((item) => item.status === 'pending') &&

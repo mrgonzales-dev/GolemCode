@@ -31,7 +31,7 @@ const ALLOWED_TAGS = [
 ];
 
 const ALLOWED_ATTR = ['href', 'src', 'alt'];
-const ALLOWED_URI_REGEXP = /^(?:(?:https?|mailto):|data:image\/(?:png|jpe?g|gif|webp);base64,|#|\/)/i;
+export const ALLOWED_URI_REGEXP = /^(?:(?:https?|mailto):|data:image\/(?:png|jpe?g|gif|webp);base64,)/i;
 
 export function markdownHtml(text) {
   return DOMPurify.sanitize(marked.parse(text, { gfm: true }), {

@@ -3,6 +3,7 @@ import { open } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Chat, MAX_FILE_BYTES, MAX_FILES } from './chat.mjs';
+import { externalUrl } from './links.mjs';
 import { OpenCode } from './opencode.mjs';
 
 const rendererPath = fileURLToPath(new URL('../dist/index.html', import.meta.url));
@@ -127,11 +128,7 @@ void app
       if (action === 'maximize') window.isMaximized() ? window.unmaximize() : window.maximize();
       if (action === 'close') window.close();
     });
-    handle('shell:open', (url) => {
-      const parsed = new URL(String(url));
-      if (!['https:', 'http:', 'mailto:'].includes(parsed.protocol)) throw new Error('Unsupported link.');
-      return shell.openExternal(parsed.href);
-    });
+    handle('shell:open', (url) => shell.openExternal(externalUrl(url)));
 
     createWindow();
     void chat.refresh();
