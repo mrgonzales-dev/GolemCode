@@ -41,7 +41,6 @@ function WorkspaceCard({
   onRenameThread,
   onRemoveThread,
   onUpdateNode,
-  onGenerateSummary,
   onSendMessage,
   voice,
   dictationShortcut,
@@ -441,21 +440,21 @@ function WorkspaceCard({
               <button
                 type="button"
                 className="workspace-card-generate"
-                disabled={summaryRegenerating || !thread.summaryHasContext}
+                disabled={nodeBusy || !nodeCanUpdate}
                 title={
-                  !thread.summaryHasContext
-                    ? 'Start a conversation before summarizing'
-                    : summaryRegenerating
-                      ? 'Summarizing…'
-                      : 'Generate summary'
+                  nodeBusy
+                    ? 'Updating node…'
+                    : !nodeCanUpdate
+                      ? 'Start a conversation before updating this node'
+                      : 'Update node (title and summary)'
                 }
                 onClick={(event) => {
                   event.stopPropagation();
-                  onGenerateSummary?.(thread.id);
+                  onUpdateNode?.(thread.id);
                 }}
               >
-                {summaryRegenerating ? <BrailleSpinner /> : <Sparkles size={12} aria-hidden="true" />}
-                {summaryRegenerating ? 'Summarizing…' : 'Generate summary'}
+                {nodeBusy ? <BrailleSpinner /> : <Sparkles size={12} aria-hidden="true" />}
+                {nodeBusy ? 'Updating node…' : 'Generate summary'}
               </button>
             </div>
           )}
@@ -506,7 +505,6 @@ export function WorkspaceView({
   onRenameThread,
   onRemoveThread,
   onUpdateNode,
-  onGenerateSummary,
 }) {
   const [composerOpen, setComposerOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -844,7 +842,6 @@ export function WorkspaceView({
                 onRenameThread={onRenameThread}
                 onRemoveThread={onRemoveThread}
                 onUpdateNode={onUpdateNode}
-                onGenerateSummary={onGenerateSummary}
                 onSendMessage={onSendMessage}
                 voice={voice}
                 dictationShortcut={dictationShortcut}

@@ -1190,7 +1190,6 @@ export function App() {
               onRenameThread={(id, title) => void renameChat(id, title)}
               onRemoveThread={(id) => void removeChat(id)}
               onUpdateNode={(id) => void updateWorkspaceNode(id)}
-              onGenerateSummary={(id) => void regenerateThreadSummary(id)}
             />
           )}
           {viewingAgent && activeAgent && (
