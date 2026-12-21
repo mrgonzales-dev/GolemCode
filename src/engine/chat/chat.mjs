@@ -119,6 +119,17 @@ export class Chat {
     return activeAgentRecord(this) ?? this.current;
   }
 
+  targetRecord(chatId) {
+    if (!chatId) return this.activeRecord();
+    const record = this.records.find((entry) => entry.id === chatId && !entry.parentId);
+    if (record) return record;
+    for (const draft of this.projectDrafts?.values() ?? []) {
+      if (draft.id === chatId) return draft;
+    }
+    if (this.current?.id === chatId && !this.current.parentId) return this.current;
+    throw new Error('Chat is unavailable.');
+  }
+
   agentById(id) {
     return (this.agents ?? []).find((agent) => agent.id === id && agent.parentId === this.current?.id);
   }
@@ -250,14 +261,14 @@ export class Chat {
     return resumeInterruptedTurn(this, chatRecord);
   }
 
-  steerable() {
-    const run = this.runOf();
+  steerable(record = this.activeRecord()) {
+    const run = this.runOf(record);
     return Boolean(
       run?.kind === 'prompt' &&
       run.accepted &&
       run.dispatched &&
       !run.stopping &&
-      this.compactionOf()?.status !== 'running',
+      this.compactionOf(record)?.status !== 'running',
     );
   }
 

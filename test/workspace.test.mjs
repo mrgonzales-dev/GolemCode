@@ -406,6 +406,122 @@ test('starting and finishing turns keeps history and workspace thread order stab
   );
 });
 
+test('workspace snapshot includes thread selection and summaryUpdated', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const rootA = chat.records.find((record) => record.id === 'root-a');
+  rootA.summary = 'Parser summary';
+  rootA.summaryUpdated = 1234;
+  const snapshot = chat.snapshot();
+  const threadA = snapshot.workspace.threads.find((thread) => thread.id === 'root-a');
+  const threadB = snapshot.workspace.threads.find((thread) => thread.id === 'root-b');
+  assert.deepEqual(threadA.selection, model);
+  assert.equal(threadA.summaryUpdated, 1234);
+  assert.equal(threadB.summaryUpdated, null);
+});
+
+test('send with chatId targets a non-current root without changing current', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const result = await chat.send({ text: 'Follow up on docs', model, chatId: 'root-b' });
+  assert.deepEqual(result, { sent: true });
+  assert.equal(chat.current.id, 'root-a');
+  assert.equal(chat.selectedAgentId, null);
+  assert.ok(harness.calls.selects.some(([session]) => session === 'root-b-session'));
+  assert.ok(harness.calls.prompts.some(([session]) => session === 'root-b-session'));
+
+  const snapshot = chat.snapshot();
+  const rootB = snapshot.workspace.threads.find((thread) => thread.id === 'root-b');
+  const rootA = snapshot.workspace.threads.find((thread) => thread.id === 'root-a');
+  assert.equal(rootB.busy, true);
+  assert.equal(rootB.status, 'running');
+  assert.equal(rootB.task, 'Follow up on docs');
+  assert.equal(rootA.busy, false);
+  assert.equal(rootA.status, 'idle');
+});
+
+test('send with chatId queues on the busy target, not the active thread', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  await chat.send({ text: 'root a', model });
+  await chat.send({ text: 'b one', model, chatId: 'root-b' });
+  const queued = await chat.send({ text: 'b two', model, chatId: 'root-b', mode: 'auto' });
+  assert.equal(queued.queued, true);
+  assert.equal(typeof queued.id, 'string');
+  assert.equal(chat.records.find((record) => record.id === 'root-b').queue.length, 1);
+  assert.equal(chat.records.find((record) => record.id === 'root-a').queue.length, 0);
+});
+
+test('send rejects unknown and agent chatIds', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  await assert.rejects(() => chat.send({ text: 'x', model, chatId: 'missing' }), /Chat is unavailable\./);
+  await assert.rejects(() => chat.send({ text: 'x', model, chatId: 'agent-a' }), /Chat is unavailable\./);
+});
+
+test('send with chatId promotes a draft node', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const emptyRoot = join(dir, 'fresh');
+  await mkdir(emptyRoot);
+  const empty = chat.createProject({ workspaceRoot: emptyRoot }).project;
+  chat.newChat(empty.id);
+  await chat.refresh();
+  const draft = chat.snapshot().workspace.threads[0];
+  assert.equal(draft.isDraft, true);
+
+  await chat.send({ text: 'Draft task', model, chatId: draft.id });
+  const snapshot = chat.snapshot();
+  assert.equal(
+    snapshot.workspace.threads.some((thread) => thread.id === draft.id && thread.isDraft === false),
+    true,
+  );
+  assert.equal(
+    snapshot.drafts.every((entry) => entry.id !== draft.id),
+    true,
+  );
+});
+
 test('workspace card order follows stable sidebar order when a thread finishes', () => {
   const projects = [{ id: 'p1', title: 'Alpha', created: 1, updated: 1 }];
   const history = [

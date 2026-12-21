@@ -217,15 +217,15 @@ export async function steerMessage(chat, run, prepared, { promoted = false } = {
   }
 }
 
-export async function sendMessage(chat, { text, attachments = [], model, mode = 'auto' }) {
-  const active = chat.activeRecord();
-  const run = chat.runs.get(active.id);
-  if (run || chat.resumePendingFor(active)) {
+export async function sendMessage(chat, { text, attachments = [], model, mode = 'auto', chatId }) {
+  const target = chat.targetRecord(chatId);
+  const run = chat.runs.get(target.id);
+  if (run || chat.resumePendingFor(target)) {
     const prepared = chat.resolveMessage({ text, attachments, model });
-    if (run && mode === 'steer' && chat.steerable()) return steerMessage(chat, run, prepared);
-    const item = enqueuePrepared(chat, prepared, active);
+    if (run && mode === 'steer' && chat.steerable(target)) return steerMessage(chat, run, prepared);
+    const item = enqueuePrepared(chat, prepared, target);
     return { queued: true, id: item.id };
   }
   const prepared = chat.resolveMessage({ text, attachments, model });
-  return chat.startTurn(prepared, active);
+  return chat.startTurn(prepared, target);
 }

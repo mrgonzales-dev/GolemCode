@@ -69,6 +69,8 @@ export function workspaceThread(chat, record, isDraft = false) {
     queueHeld: Boolean(record.queueHeld),
     task: clip(latest?.text || '', PREVIEW_TASK_CLIP),
     summary: typeof record.summary === 'string' ? record.summary : '',
+    summaryUpdated: record.summaryUpdated ?? null,
+    selection: record.selection ?? null,
     summaryRegenerating: Boolean(chat.summaryRegenerations?.has?.(record.id)),
     titleRegenerating: Boolean(chat.titleRegenerations?.has?.(record.id)),
     summaryHasContext: hasSessionSummaryContext(record, { agents: agentSummaries }),
