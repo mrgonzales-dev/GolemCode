@@ -114,6 +114,10 @@ void app
       return chat.refresh();
     });
     handle('chat:send', (input) => chat.send(input));
+    handle('chat:queue-remove', (id) => chat.removeQueued(id));
+    handle('chat:queue-edit', (input) => chat.editQueued(input.id, input));
+    handle('chat:queue-send-now', (id) => chat.sendQueuedNow(id));
+    handle('chat:queue-reorder', (input) => chat.reorderQueued(input.id, input.beforeId));
     handle('chat:compact', (input) => chat.compact(input));
     handle('chat:background-compaction', (enabled) => chat.setBackgroundCompaction(enabled));
     handle('chat:follow-up-behavior', (value) => chat.setFollowUpBehavior(value));

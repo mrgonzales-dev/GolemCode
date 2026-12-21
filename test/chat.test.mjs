@@ -1204,12 +1204,12 @@ test('steer completion race queues the message once', async (t) => {
     chat.snapshot().current.turns[0].items.some((entry) => entry.kind === 'steer'),
     false,
   );
-  assert.equal(chat.snapshot().current.queue.length, 1);
-  assert.equal(chat.snapshot().current.queue[0].text, 'change plan');
-  assert.equal(calls.prompts.length, 1);
-  const check = new Store(path);
-  assert.equal(check.load().records[0].queue[0].text, 'change plan');
-  check.close();
+  await settleUntil(() => calls.prompts.length === 2);
+  assert.equal(calls.prompts.length, 2);
+  assert.match(calls.prompts[1][1].text, /change plan/);
+  assert.equal(chat.snapshot().current.queue.length, 0);
+  assert.equal(chat.snapshot().current.turns.length, 2);
+  await chat.stop();
   chat.close();
 });
 
@@ -1278,4 +1278,359 @@ test('stop cancels pending steers and calls cancelInbox', async (t) => {
   assert.equal(turn.status, 'stopped');
   assert.equal(turn.items.find((entry) => entry.kind === 'steer').status, 'cancelled');
   chat.close();
+});
+
+async function settleUntil(predicate) {
+  for (let i = 0; i < 100 && !predicate(); i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test('sending while a turn runs queues with attachments and drains after finish', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls, emit } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  const result = await chat.send({
+    text: 'queued follow-up',
+    attachments: [{ name: 'note.txt', bytes: new TextEncoder().encode('context') }],
+    model: stubModel,
+    mode: 'queue',
+  });
+  assert.equal(result.queued, true);
+  assert.equal(calls.prompts.length, 1);
+  const queue = chat.snapshot().current.queue;
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].text, 'queued follow-up');
+  assert.equal(queue[0].attachments[0].name, 'note.txt');
+  assert.deepEqual(queue[0].selection, stubModel);
+  emit('session.execution.succeeded', {});
+  await settleUntil(() => calls.prompts.length === 2);
+  assert.equal(calls.prompts.length, 2);
+  assert.equal(calls.prompts[1][0], 'native');
+  assert.match(calls.prompts[1][1].text, /queued follow-up/);
+  assert.match(calls.prompts[1][1].text, /note\.txt/);
+  assert.equal(chat.snapshot().current.queue.length, 0);
+  assert.equal(chat.snapshot().current.turns.length, 2);
+  await chat.stop();
+});
+
+test('queue persists across reload and drains after refresh when not held', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'c',
+    records: [{ id: 'c', directory: dir, title: 'C', updated: 1, session: 'native', selection: stubModel, turns: [] }],
+  });
+  const store = new Store(path);
+  store.saveQueue({
+    id: 'c',
+    queue: [
+      {
+        id: 'q1',
+        text: 'later',
+        attachments: [],
+        selection: stubModel,
+        created: 1,
+      },
+    ],
+  });
+  store.close();
+  const { adapter, calls } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  assert.equal(chat.snapshot().current.queue.length, 1);
+  await chat.refresh();
+  await settleUntil(() => calls.prompts.length === 1);
+  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.prompts[0][0], 'native');
+  assert.match(calls.prompts[0][1].text, /later/);
+  assert.equal(chat.snapshot().current.queue.length, 0);
+  await chat.stop();
+});
+
+test('held queue survives reload and waits for sendQueuedNow', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'c',
+    records: [
+      {
+        id: 'c',
+        directory: dir,
+        title: 'C',
+        updated: 1,
+        session: 'native',
+        selection: stubModel,
+        turns: [],
+        queueHeld: true,
+      },
+    ],
+  });
+  const store = new Store(path);
+  store.saveQueue({
+    id: 'c',
+    queue: [{ id: 'q1', text: 'held follow-up', attachments: [], selection: stubModel, created: 1 }],
+  });
+  store.close();
+  const { adapter, calls } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(calls.prompts.length, 0);
+  assert.equal(chat.snapshot().current.queueHeld, true);
+  await chat.sendQueuedNow('q1');
+  assert.equal(calls.prompts.length, 1);
+  assert.match(calls.prompts[0][1].text, /held follow-up/);
+  assert.equal(chat.snapshot().current.queueHeld, false);
+  await chat.stop();
+});
+
+test('queue edit, remove, and reorder validate and persist', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  const one = await chat.send({ text: 'one', model: stubModel, mode: 'queue' });
+  const two = await chat.send({ text: 'two', model: stubModel, mode: 'queue' });
+  const three = await chat.send({ text: 'three', model: stubModel, mode: 'queue' });
+  chat.editQueued(one.id, { text: ' edited one ', attachments: [] });
+  assert.equal(chat.snapshot().current.queue[0].text, 'edited one');
+  assert.throws(() => chat.editQueued(one.id, { text: '   ', attachments: [] }), /Enter a message/);
+  assert.throws(
+    () =>
+      chat.editQueued(one.id, {
+        text: 'pic',
+        attachments: [{ name: 'pic.png', bytes: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) }],
+      }),
+    /does not accept images/,
+  );
+  chat.reorderQueued(three.id, one.id);
+  assert.deepEqual(
+    chat.snapshot().current.queue.map((entry) => entry.id),
+    [three.id, one.id, two.id],
+  );
+  chat.reorderQueued(three.id, null);
+  assert.deepEqual(
+    chat.snapshot().current.queue.map((entry) => entry.id),
+    [one.id, two.id, three.id],
+  );
+  chat.removeQueued(two.id);
+  assert.deepEqual(
+    chat.snapshot().current.queue.map((entry) => entry.id),
+    [one.id, three.id],
+  );
+  assert.throws(() => chat.removeQueued('missing'), /unavailable/);
+  assert.throws(() => chat.editQueued('missing', { text: 'x', attachments: [] }), /unavailable/);
+  assert.throws(() => chat.reorderQueued('missing', null), /unavailable/);
+  assert.equal(calls.prompts.length, 1);
+  const check = new Store(path);
+  assert.deepEqual(
+    check.load().records[0].queue.map((entry) => entry.id),
+    [one.id, three.id],
+  );
+  check.close();
+});
+
+test('sendQueuedNow promotes a queued message to steer on an active turn', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  const queued = await chat.send({ text: 'now steer', model: stubModel, mode: 'queue' });
+  const result = await chat.sendQueuedNow(queued.id);
+  assert.equal(result.steered, true);
+  assert.equal(calls.steers.length, 1);
+  assert.equal(calls.steers[0][2].text, 'now steer');
+  assert.equal(chat.snapshot().current.queue.length, 0);
+  const steer = chat.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer');
+  assert.equal(steer.promoted, true);
+  assert.equal(steer.status, 'pending');
+  await chat.stop();
+});
+
+test('stop holds the queue until resumed', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const first = steerHarness();
+  let chat = new Chat(first.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  const queued = await chat.send({ text: 'after stop', model: stubModel, mode: 'queue' });
+  await chat.stop();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(first.calls.prompts.length, 1);
+  assert.equal(chat.snapshot().current.queueHeld, true);
+  const check = new Store(path);
+  const saved = check.load().records[0];
+  assert.equal(saved.queueHeld, true);
+  assert.equal(saved.queue[0].id, queued.id);
+  check.close();
+  chat.close();
+
+  const second = steerHarness();
+  chat = new Chat(second.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(second.calls.prompts.length, 0);
+  await chat.sendQueuedNow(queued.id);
+  assert.equal(second.calls.prompts.length, 1);
+  assert.match(second.calls.prompts[0][1].text, /after stop/);
+  assert.equal(chat.snapshot().current.queueHeld, false);
+  await chat.stop();
+});
+
+test('direct idle send clears held queue and drains after it finishes', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'c',
+    records: [
+      {
+        id: 'c',
+        directory: dir,
+        title: 'C',
+        updated: 1,
+        session: 'native',
+        selection: stubModel,
+        turns: [],
+        queueHeld: true,
+      },
+    ],
+  });
+  const store = new Store(path);
+  store.saveQueue({
+    id: 'c',
+    queue: [{ id: 'q1', text: 'queued after direct', attachments: [], selection: stubModel, created: 1 }],
+  });
+  store.close();
+  const { adapter, calls, emit } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(calls.prompts.length, 0);
+  await chat.send({ text: 'direct message', model: stubModel });
+  assert.equal(calls.prompts.length, 1);
+  assert.match(calls.prompts[0][1].text, /direct message/);
+  assert.equal(chat.snapshot().current.queueHeld, false);
+  emit('session.execution.succeeded', {});
+  await settleUntil(() => calls.prompts.length === 2);
+  assert.equal(calls.prompts.length, 2);
+  assert.match(calls.prompts[1][1].text, /queued after direct/);
+  await chat.stop();
+});
+
+test('queue drain failure restores head and holds queue', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'c',
+    records: [{ id: 'c', directory: dir, title: 'C', updated: 1, session: 'native', selection: stubModel, turns: [] }],
+  });
+  const store = new Store(path);
+  store.saveQueue({
+    id: 'c',
+    queue: [
+      {
+        id: 'q1',
+        text: 'broken model',
+        attachments: [],
+        selection: { providerID: 'test', id: 'gone' },
+        created: 1,
+      },
+    ],
+  });
+  store.close();
+  const { adapter, calls } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await settleUntil(() => chat.snapshot().current.queueHeld === true);
+  assert.equal(calls.prompts.length, 0);
+  assert.equal(chat.snapshot().current.queueHeld, true);
+  assert.equal(chat.snapshot().current.queue[0].id, 'q1');
+  assert.match(chat.snapshot().error, /available model/);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(calls.prompts.length, 0);
+  const check = new Store(path);
+  assert.equal(check.load().records[0].queueHeld, true);
+  assert.equal(check.load().records[0].queue[0].id, 'q1');
+  check.close();
+});
+
+test('compaction terminal drains queued messages and blocks sendQueuedNow while running', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'existing',
+    records: [
+      {
+        id: 'existing',
+        directory: dir,
+        title: 'Existing',
+        updated: 1,
+        session: 'native',
+        selection: stubModel,
+        turns: [],
+      },
+    ],
+  });
+  const base = steerHarness();
+  const { calls } = base;
+  let listener;
+  let compactInput;
+  base.adapter.connectEvents = async (fn) => {
+    listener = fn;
+    return { close() {} };
+  };
+  base.adapter.compact = async (session, inputID) => {
+    compactInput = inputID;
+  };
+  const chat = new Chat(base.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  const compaction = chat.compact(stubModel);
+  await settleUntil(() => Boolean(compactInput) && chat.snapshot().compaction?.status === 'running');
+  const queued = await chat.send({ text: 'after compact', model: stubModel, mode: 'queue' });
+  await assert.rejects(chat.sendQueuedNow(queued.id), /Wait for/);
+  listener({
+    type: 'session.compaction.started',
+    data: { sessionID: 'native', inputID: compactInput, reason: 'manual' },
+  });
+  listener({ type: 'session.compaction.ended', data: { sessionID: 'native', reason: 'manual' } });
+  await compaction;
+  await settleUntil(() => calls.prompts.length === 1);
+  assert.equal(calls.prompts.length, 1);
+  assert.match(calls.prompts[0][1].text, /after compact/);
+  assert.equal(chat.snapshot().current.queue.length, 0);
+  await chat.stop();
 });

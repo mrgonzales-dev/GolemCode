@@ -319,6 +319,7 @@ export class Chat {
       this.error = error.message;
     }
     this.emit();
+    if (this.connection === 'ready') this.scheduleDrain(this.current);
   }
 
   setBackgroundCompaction(enabled) {
@@ -458,6 +459,118 @@ export class Chat {
     return item;
   }
 
+  prepareQueued(item) {
+    return this.resolveMessage({ text: item.text, attachments: item.attachments, model: item.selection });
+  }
+
+  removeQueued(id) {
+    const chat = this.current;
+    const index = chat.queue.findIndex((item) => item.id === id);
+    if (index === -1) throw new Error('Queued message is unavailable.');
+    chat.queue.splice(index, 1);
+    this.persistQueue(chat);
+    this.emit();
+  }
+
+  editQueued(id, { text, attachments = [] } = {}) {
+    const chat = this.current;
+    const item = chat.queue.find((entry) => entry.id === id);
+    if (!item) throw new Error('Queued message is unavailable.');
+    const prepared = this.resolveMessage({ text, attachments, model: item.selection });
+    item.text = prepared.prompt;
+    item.attachments = prepared.attachments;
+    this.persistQueue(chat);
+    this.emit();
+    return item;
+  }
+
+  reorderQueued(id, beforeId) {
+    const chat = this.current;
+    const from = chat.queue.findIndex((item) => item.id === id);
+    if (from === -1) throw new Error('Queued message is unavailable.');
+    if (beforeId === id) return;
+    if (beforeId != null && !chat.queue.some((item) => item.id === beforeId))
+      throw new Error('Queued message is unavailable.');
+    const [item] = chat.queue.splice(from, 1);
+    if (beforeId == null) chat.queue.push(item);
+    else {
+      const target = chat.queue.findIndex((entry) => entry.id === beforeId);
+      chat.queue.splice(target, 0, item);
+    }
+    this.persistQueue(chat);
+    this.emit();
+  }
+
+  scheduleDrain(chat = this.current) {
+    if (chat !== this.current || chat.queueHeld || !chat.queue?.length) return;
+    queueMicrotask(() => {
+      if (chat === this.current && !chat.queueHeld && chat.queue?.length) void this.drainQueue();
+    });
+  }
+
+  async drainQueue() {
+    if (this.draining || this.run || this.readOnlyRecords) return;
+    const chat = this.current;
+    if (!chat.queue?.length || chat.queueHeld) return;
+    this.draining = true;
+    try {
+      const item = chat.queue[0];
+      chat.queue.shift();
+      this.persistQueue(chat);
+      this.emit();
+      try {
+        const prepared = this.prepareQueued(item);
+        await this.startTurn(prepared, chat);
+      } catch (error) {
+        chat.queue.unshift(item);
+        chat.queueHeld = true;
+        this.persistQueue(chat);
+        this.persistChat(chat);
+        this.error = error.message;
+        this.emit();
+      }
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  async sendQueuedNow(id) {
+    const chat = this.current;
+    const index = chat.queue.findIndex((item) => item.id === id);
+    if (index === -1) throw new Error('Queued message is unavailable.');
+    const item = chat.queue[index];
+    const prepared = this.prepareQueued(item);
+    if (this.run) {
+      if (!this.steerable()) throw new Error('Wait for the current operation to finish before sending this message.');
+      chat.queue.splice(index, 1);
+      this.persistQueue(chat);
+      this.emit();
+      try {
+        return await this.steerMessage(this.run, prepared, { promoted: true });
+      } catch (error) {
+        chat.queue.splice(index, 0, item);
+        this.persistQueue(chat);
+        this.emit();
+        throw error;
+      }
+    }
+    chat.queue.splice(index, 1);
+    chat.queueHeld = false;
+    this.persistQueue(chat);
+    this.persistChat(chat);
+    this.emit();
+    try {
+      return await this.startTurn(prepared, chat);
+    } catch (error) {
+      chat.queue.splice(index, 0, item);
+      chat.queueHeld = true;
+      this.persistQueue(chat);
+      this.persistChat(chat);
+      this.emit();
+      throw error;
+    }
+  }
+
   async steerMessage(run, prepared, { promoted = false } = {}) {
     const inboxID = 'msg_golem_steer_' + randomUUID();
     const item = {
@@ -487,6 +600,7 @@ export class Chat {
       if (this.run !== run || error.status === 404 || error.status === 409) {
         const queued = this.enqueuePrepared(prepared, run.chat);
         this.emit();
+        this.scheduleDrain(run.chat);
         return { queued: true, id: queued.id };
       }
       this.emit();
@@ -501,8 +615,15 @@ export class Chat {
       const item = this.enqueuePrepared(prepared, this.current);
       return { queued: true, id: item.id };
     }
-    const { entry, selection, prompt, files, names, context } = this.resolveMessage({ text, attachments, model });
-    const chat = this.current;
+    const prepared = this.resolveMessage({ text, attachments, model });
+    return this.startTurn(prepared, this.current);
+  }
+
+  async startTurn({ entry, selection, prompt, files, names, context }, chat = this.current) {
+    if (chat.queueHeld) {
+      chat.queueHeld = false;
+      this.persistChat(chat);
+    }
     const turn = {
       id: randomUUID(),
       text: prompt,
@@ -569,6 +690,7 @@ export class Chat {
       else if (run.lost) void this.recover(run);
       else if (run.cancelled) void this.stop().catch(() => {});
       this.emit();
+      return { sent: true };
     } catch (error) {
       run.events?.close();
       if (this.run === run) this.run = undefined;
@@ -681,6 +803,7 @@ export class Chat {
       }
     }
     this.emit();
+    this.scheduleDrain(run.chat);
   }
 
   finish(run, status, error) {
@@ -713,6 +836,7 @@ export class Chat {
     this.persistChat(run.chat);
     this.persistTurn(run.chat, run.turn);
     this.emit();
+    this.scheduleDrain(run.chat);
     run.steers.clear();
     if (pendingSteers.length && typeof this.adapter.cancelInbox === 'function') {
       for (const inboxID of pendingSteers) {
@@ -929,6 +1053,10 @@ export class Chat {
     const run = this.run;
     if (!run) return;
     run.cancelled = true;
+    if (this.current?.queue?.length) {
+      this.current.queueHeld = true;
+      this.persistChat(this.current);
+    }
     if (run.kind === 'compaction' && !run.dispatched) {
       this.finishCompaction(run, 'stopped');
       return;
