@@ -772,7 +772,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="main">
+      <main className="main" style={{ '--composer-space': `${composerSpace}px` }}>
         <div
           ref={scroll}
           className="scroll"

@@ -515,11 +515,13 @@ svg {
   gap: 6px;
 }
 .minimap {
+  --minimap-width: 25px;
+  --minimap-gap: 24px;
   position: absolute;
   z-index: 1;
-  top: 57%;
+  top: calc((100% - var(--composer-space, 0px)) / 2);
   transform: translateY(-50%);
-  left: calc(max(3rem, 50% - (var(--column) / 2)) - 29px);
+  left: max(0px, calc(max(3rem, 50% - (var(--column) / 2)) - var(--minimap-width) - var(--minimap-gap)));
 }
 .minimap-rail {
   display: grid;
@@ -530,7 +532,7 @@ svg {
 .minimap button {
   display: grid;
   place-items: center;
-  width: 25px;
+  width: var(--minimap-width);
   height: 14px;
   padding: 0;
   border: 0;
@@ -555,7 +557,7 @@ svg {
 .minimap-preview {
   pointer-events: none;
   position: absolute;
-  left: calc(100% + 6px);
+  right: calc(100% + 8px);
   top: 50%;
   transform: translateY(-50%);
   width: min(255px, calc(100vw - 48px));
@@ -580,6 +582,12 @@ svg {
 }
 .minimap-preview span {
   margin-top: 4px;
+}
+@media (max-width: 1383px) {
+  .minimap-preview {
+    right: auto;
+    left: calc(100% + 8px);
+  }
 }
 
 .footer {
