@@ -164,14 +164,25 @@ function EffortRow({ label, isDefault, selected, tabStop, onPick, title }) {
   );
 }
 
-export function ModelPicker({ models, selected, variant, permission, permissions, onPick, onPermission, disabled }) {
-  const [open, setOpen] = useState(false);
+export function ModelPicker({
+  models,
+  selected,
+  variant,
+  permission,
+  permissions,
+  onPick,
+  onPermission,
+  disabled,
+  open: requestedOpen,
+  onOpenChange: setOpen,
+}) {
+  const open = requestedOpen && !disabled;
+  const [wasOpen, setWasOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [rail, setRail] = useState(null);
   const [indicatorTop, setIndicatorTop] = useState(null);
   const [bodyHeight, setBodyHeight] = useState(346);
-  if (disabled && open) setOpen(false);
   const anchor = useRef(null);
   const trigger = useRef(null);
   const search = useRef(null);
@@ -201,6 +212,12 @@ export function ModelPicker({ models, selected, variant, permission, permissions
   }, [models, groups, labelByGroup, query, isSearching, railSelection]);
 
   const selectedIndex = visible.findIndex((model) => selected && modelKey(model) === modelKey(selected));
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    setQuery('');
+    setRail(null);
+    setActive(open ? Math.max(0, selectedIndex) : 0);
+  }
   const highlight = Math.min(Math.max(active, 0), Math.max(visible.length - 1, 0));
   const effortRows = useMemo(() => {
     if (!selected?.variants.length) return [];
@@ -223,11 +240,14 @@ export function ModelPicker({ models, selected, variant, permission, permissions
     };
     document.addEventListener('pointerdown', dismiss);
     return () => document.removeEventListener('pointerdown', dismiss);
-  }, [open]);
+  }, [open, setOpen]);
 
   useEffect(() => {
-    if (disabled) focusEffortPending.current = false;
-  }, [disabled]);
+    if (disabled) {
+      focusEffortPending.current = false;
+      if (requestedOpen) setOpen(false);
+    }
+  }, [disabled, requestedOpen, setOpen]);
 
   useEffect(() => {
     list.current?.querySelector('[data-highlight="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -407,9 +427,6 @@ export function ModelPicker({ models, selected, variant, permission, permissions
             });
             return;
           }
-          setQuery('');
-          setActive(selectedIndex >= 0 ? selectedIndex : 0);
-          setRail(null);
           setOpen(true);
         }}
       >

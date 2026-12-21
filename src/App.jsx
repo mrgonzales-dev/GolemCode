@@ -12,6 +12,7 @@ import {
   FolderOpen,
   Globe,
   LoaderCircle,
+  Minimize2,
   Minus,
   Paperclip,
   Pencil,
@@ -24,7 +25,9 @@ import {
   X,
 } from 'lucide-react';
 import { ModelPicker, modelKey } from './ModelPicker.jsx';
+import { SlashCommandMenu } from './SlashCommandMenu.jsx';
 import { TimelineMinimap } from './TimelineMinimap.jsx';
+import { matchSlashCommands, parseSlashCommand } from './slashCommands.js';
 
 const api = window.golem;
 const formatDirectory = (directory) => directory?.split(/[\\/]/).filter(Boolean).at(-1) || 'Workspace';
@@ -305,6 +308,20 @@ function toolInputText(item) {
   return toolValue(input);
 }
 
+function CompactionDivider({ item }) {
+  const label = item.source === 'automatic' ? 'Context compacted automatically' : 'Context compacted';
+  return (
+    <div className="compaction-divider" role="separator" aria-label={label}>
+      <span className="compaction-rule" aria-hidden="true" />
+      <span className="compaction-label">
+        <Minimize2 size={12} aria-hidden="true" />
+        {label}
+      </span>
+      <span className="compaction-rule" aria-hidden="true" />
+    </div>
+  );
+}
+
 function ToolBlock({ label, value, error }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -467,6 +484,7 @@ function Activity({ item, reply, onError }) {
   if (item.kind === 'text') return item.text && <Markdown text={item.text} onError={onError} />;
   if (item.kind === 'reasoning') return <Thinking item={item} onError={onError} />;
   if (item.kind === 'tool') return <ToolCall item={item} />;
+  if (item.kind === 'compaction') return <CompactionDivider item={item} />;
   if (item.kind === 'form') return <FormCard item={item} reply={reply} />;
   if (item.kind === 'permission' && item.status === 'pending') {
     return (
@@ -513,6 +531,11 @@ export function App() {
   const scroll = useRef(null);
   const footer = useRef(null);
   const [composerSpace, setComposerSpace] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState(null);
+  const [commandActive, setCommandActive] = useState(0);
+  const [commandDismissed, setCommandDismissed] = useState(false);
+  const composer = useRef(null);
   const atBottom = useRef(true);
   const drafts = useRef(new Map());
   const dragDepth = useRef(0);
@@ -533,6 +556,19 @@ export function App() {
       ? selection.variant
       : '';
   const error = localError || state.error || state.storageError;
+  const compaction = state.compaction?.status === 'completed' ? null : state.compaction;
+  const compactionMessage =
+    compaction?.message ??
+    {
+      running: 'Compacting context…',
+      stopped: 'Compaction stopped.',
+      failed: 'OpenCode could not compact this session.',
+    }[compaction?.status];
+  const commandPalette = commandQuery !== null;
+  const commandMatches = matchSlashCommands(commandPalette ? commandQuery : text);
+  const showCommands = !pickerOpen && (commandPalette || (!busy && !commandDismissed && commandMatches.length > 0));
+  const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
+  const inlineCommand = parseSlashCommand(text);
 
   useEffect(() => {
     let changed = false;
@@ -568,6 +604,9 @@ export function App() {
     setAttachments(draft?.attachments ?? []);
     setLocalError('');
     setHistory(false);
+    setCommandQuery(null);
+    setCommandDismissed(false);
+    setCommandActive(0);
     atBottom.current = true;
     setCurrentTurn(-1);
     editor.current?.focus();
@@ -651,6 +690,14 @@ export function App() {
   }
 
   async function send() {
+    if (inlineCommand) {
+      await executeCommand(inlineCommand, false);
+      return;
+    }
+    if (text.trim() === '/') {
+      setCommandDismissed(false);
+      return;
+    }
     if (!selected || busy || (!text.trim() && !attachments.length)) return;
     setSending(true);
     setHistory(false);
@@ -671,6 +718,72 @@ export function App() {
     setStopping(false);
   }
 
+  function commandUnavailable(id) {
+    if (id === 'stop') return !busy ? 'No operation is running.' : stopping ? 'Stopping…' : '';
+    if (busy) return 'Stop the current operation first.';
+    if (id === 'compact' && !current?.session) return 'Send a message before compacting.';
+    if ((id === 'model' || id === 'compact') && !selected) return 'Choose an available model.';
+    return '';
+  }
+
+  function dismissCommands(restoreFocus = false) {
+    setCommandQuery(null);
+    setCommandDismissed(true);
+    if (restoreFocus) editor.current?.focus();
+  }
+
+  async function executeCommand(id, palette) {
+    const unavailable =
+      palette || !attachments.length ? commandUnavailable(id) : 'Remove attachments before running this command.';
+    if (unavailable) {
+      setLocalError(unavailable);
+      return;
+    }
+    if (id === 'stop') {
+      dismissCommands(true);
+      await stop();
+      return;
+    }
+    if (id === 'model') {
+      if (!palette) draft('', []);
+      setLocalError('');
+      dismissCommands();
+      setPickerOpen(true);
+      return;
+    }
+    setSending(true);
+    await run(async () => {
+      if (id === 'clear') await api.open(null);
+      else await api.compact({ id: selected.id, providerID: selected.providerID, variant });
+      if (!palette) draft('', []);
+      dismissCommands(true);
+    });
+    setSending(false);
+  }
+
+  function commandKeys(event, palette) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return false;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      dismissCommands(true);
+      return true;
+    }
+    if (['ArrowDown', 'ArrowUp'].includes(event.key) && commandMatches.length) {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setCommandActive((commandIndex + step + commandMatches.length) % commandMatches.length);
+      return true;
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      const entry = commandMatches[commandIndex];
+      if (entry) void executeCommand(entry.id, palette);
+      return true;
+    }
+    return false;
+  }
+
   function jumpToTurn(index) {
     const area = scroll.current;
     const target = area?.querySelectorAll('[data-turn]')[index];
@@ -685,6 +798,14 @@ export function App() {
     <div
       className={'shell' + (!current?.turns.length ? ' shell-empty' : '')}
       onKeyDown={(event) => {
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === '/' && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          setPickerOpen(false);
+          setHistory(false);
+          setCommandQuery('/');
+          setCommandActive(busy ? 2 : 0);
+          return;
+        }
         if (event.key === 'Escape' && history) {
           setHistory(false);
           historyButton.current?.querySelector('button')?.focus();
@@ -740,6 +861,18 @@ export function App() {
                 </span>
                 <small>{formatDirectory(current?.directory)}</small>
               </button>
+              {state.backgroundCompaction?.supported && (
+                <button
+                  className="history-link"
+                  type="button"
+                  aria-pressed={state.backgroundCompaction.enabled}
+                  onClick={() => void run(() => api.backgroundCompaction(!state.backgroundCompaction.enabled))}
+                  title="Applies the next time GolemCode starts OpenCode"
+                >
+                  <span>Background compaction</span>
+                  <small>{state.backgroundCompaction.enabled ? 'Allowed' : 'Off'}</small>
+                </button>
+              )}
               <strong>Chat history</strong>
               {!state.history.length && <p>No conversations yet.</p>}
               {state.history.map((chat) => (
@@ -805,14 +938,16 @@ export function App() {
                   </div>
                   <time className="turn-time">{formatTime(turn.created)}</time>
                   <div className="assistant-message" role="group" aria-label="Assistant reply">
-                    {turn.items.map((item) => (
-                      <Activity
-                        item={item}
-                        key={item.id}
-                        reply={(input) => void run(() => api.reply(input))}
-                        onError={setLocalError}
-                      />
-                    ))}
+                    {turn.items
+                      .filter((item) => !(item.kind === 'compaction' && item.source === 'manual'))
+                      .map((item) => (
+                        <Activity
+                          item={item}
+                          key={item.id}
+                          reply={(input) => void run(() => api.reply(input))}
+                          onError={setLocalError}
+                        />
+                      ))}
                     {turn.status === 'running' &&
                       !turn.items.some((item) => item.status === 'pending') &&
                       !(turn.items.at(-1)?.kind === 'reasoning' && turn.items.at(-1).status === 'running') && (
@@ -836,6 +971,11 @@ export function App() {
                     )}
                   </div>
                   {turn.model && <div className="turn-model">{turn.model}</div>}
+                  {turn.items
+                    .filter((item) => item.kind === 'compaction' && item.source === 'manual')
+                    .map((item) => (
+                      <CompactionDivider key={item.id} item={item} />
+                    ))}
                 </article>
               ))}
               <div aria-hidden="true" style={{ height: composerSpace }} />
@@ -887,7 +1027,20 @@ export function App() {
               </button>
             </div>
           )}
+          {!error && compaction && compactionMessage && (
+            <div className="compaction-widget" role="status">
+              {compaction.status === 'running' ? (
+                <LoaderCircle className="spin" size={13} />
+              ) : compaction.status === 'failed' ? (
+                <CircleAlert size={13} />
+              ) : (
+                <Square size={10} fill="currentColor" />
+              )}
+              <span className={compaction.status === 'running' ? 'shimmer-text' : undefined}>{compactionMessage}</span>
+            </div>
+          )}
           <form
+            ref={composer}
             className={'composer' + (dragging ? ' dragging' : '')}
             onSubmit={(event) => {
               event.preventDefault();
@@ -941,10 +1094,18 @@ export function App() {
               maxLength={64000}
               spellCheck={false}
               aria-label="Message"
+              aria-controls={showCommands && !commandPalette ? 'slash-command-options' : undefined}
+              aria-activedescendant={
+                showCommands && !commandPalette ? 'slash-command-' + commandMatches[commandIndex].id : undefined
+              }
               value={text}
               readOnly={busy}
-              placeholder={dragging ? 'Drop files to attach' : 'Ask anything'}
-              onChange={(event) => draft(event.target.value, attachments)}
+              placeholder={dragging ? 'Drop files to attach' : 'Ask anything · / for commands'}
+              onChange={(event) => {
+                setCommandActive(0);
+                setCommandDismissed(false);
+                draft(event.target.value, attachments);
+              }}
               onPaste={(event) => {
                 const files = [...event.clipboardData.files];
                 if (!files.length) return;
@@ -952,6 +1113,7 @@ export function App() {
                 importFiles(files);
               }}
               onKeyDown={(event) => {
+                if (showCommands && !commandPalette && commandKeys(event, false)) return;
                 if (
                   event.key === 'Enter' &&
                   !event.shiftKey &&
@@ -978,6 +1140,8 @@ export function App() {
                 variant={variant}
                 permission={current?.permission}
                 permissions={state.permissions}
+                open={pickerOpen}
+                onOpenChange={setPickerOpen}
                 disabled={busy || !state.models.length}
                 onPick={(model, effort) =>
                   void run(() => api.pick({ providerID: model.providerID, id: model.id, variant: effort }))
@@ -999,13 +1163,32 @@ export function App() {
                   className="send-button"
                   aria-label="Send message"
                   title="Send message"
-                  disabled={!selected || (!text.trim() && !attachments.length)}
+                  disabled={(!selected && !inlineCommand) || (!text.trim() && !attachments.length)}
                 >
                   <ArrowUp size={19} strokeWidth={2.3} />
                 </button>
               )}
             </div>
           </form>
+          {showCommands && (
+            <SlashCommandMenu
+              anchor={composer}
+              palette={commandPalette}
+              value={commandQuery ?? ''}
+              commands={commandMatches.map((command) => ({
+                ...command,
+                unavailable: commandUnavailable(command.id),
+              }))}
+              active={commandIndex}
+              onChange={(value) => {
+                setCommandQuery(value);
+                setCommandActive(0);
+              }}
+              onKeyDown={(event) => commandKeys(event, true)}
+              onDismiss={() => dismissCommands()}
+              onSelect={(id) => void executeCommand(id, commandPalette)}
+            />
+          )}
         </div>
       </footer>
     </div>

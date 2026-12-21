@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('golem', {
   snapshot: () => call('chat:snapshot'),
   refresh: () => call('chat:refresh'),
   send: (input) => call('chat:send', input),
+  compact: (selection) => call('chat:compact', selection),
+  backgroundCompaction: (enabled) => call('chat:background-compaction', enabled),
   stop: () => call('chat:stop'),
   reply: (input) => call('chat:reply', input),
   pick: (selection) => call('chat:pick', selection),

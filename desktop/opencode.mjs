@@ -1,9 +1,28 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+export function supportsBackgroundCompaction(version) {
+  const parts = /^(?:opencode\s+)?v?2\.(\d+)\.(\d+)/i.exec(version);
+  return Boolean(parts && (Number(parts[1]) > 3 || (Number(parts[1]) === 3 && Number(parts[2]) >= 1)));
+}
+
+export function withoutBackgroundCompaction(inlineConfig) {
+  const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  try {
+    const config = JSON.parse(inlineConfig || '{}');
+    if (!object(config) || (config.compaction !== undefined && !object(config.compaction))) return undefined;
+    return JSON.stringify({ ...config, compaction: { ...config.compaction, background: false } });
+  } catch {
+    return undefined;
+  }
+}
 
 export async function readEvents(body, onEvent, onChunk = () => {}) {
   let line = '';
@@ -56,22 +75,37 @@ export class OpenCode {
   constructor(binary = process.env.GOLEMCODE_OPENCODE_BIN) {
     const local = join(homedir(), '.opencode', 'bin', process.platform === 'win32' ? 'opencode.exe' : 'opencode');
     this.binary = binary || (existsSync(local) ? local : 'opencode');
+    this.backgroundCompactionEnabled = true;
+  }
+
+  configureBackgroundCompaction(enabled) {
+    this.backgroundCompactionEnabled = enabled;
   }
 
   start() {
     if (this.starting) return this.starting;
-    this.starting = this.launch().catch((error) => {
-      this.close();
+    const attempt = new AbortController();
+    this.startAttempt = attempt;
+    this.starting = this.launch(attempt.signal).catch((error) => {
+      if (this.startAttempt === attempt) this.close();
       throw error;
     });
     return this.starting;
   }
 
-  async launch() {
+  async launch(signal) {
     const password = randomBytes(32).toString('base64url');
     this.authorization = 'Basic ' + Buffer.from('opencode:' + password).toString('base64');
     const env = { ...process.env, OPENCODE_PASSWORD: password, FORCE_COLOR: '0' };
     delete env.OPENCODE_SERVER_PASSWORD;
+    if (!this.backgroundCompactionEnabled) {
+      const probe = await execFileAsync(this.binary, ['--version'], { timeout: 3000, signal }).catch(() => null);
+      signal.throwIfAborted();
+      if (supportsBackgroundCompaction(probe?.stdout.trim())) {
+        const config = withoutBackgroundCompaction(env.OPENCODE_CONFIG_CONTENT);
+        if (config !== undefined) env.OPENCODE_CONFIG_CONTENT = config;
+      }
+    }
     const child = spawn(this.binary, ['serve', '--hostname=127.0.0.1', '--port=0'], {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -277,6 +311,10 @@ export class OpenCode {
     return this.request(this.sessionPath(id, '/prompt'), { method: 'POST', body, timeout: 30_000 });
   }
 
+  compact(id, inputID) {
+    return this.request(this.sessionPath(id, '/compact'), { method: 'POST', body: { id: inputID } });
+  }
+
   stop(id) {
     return this.request(this.sessionPath(id, '/interrupt'), { method: 'POST' });
   }
@@ -303,6 +341,8 @@ export class OpenCode {
   }
 
   close() {
+    this.startAttempt?.abort();
+    this.startAttempt = undefined;
     this.child?.kill();
     this.child = undefined;
     this.url = undefined;

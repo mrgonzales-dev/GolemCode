@@ -27,6 +27,17 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 
 Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat.
 
+Type `/` to open the command menu. `Ctrl+/` or `Cmd+/` opens it while a reply is running.
+
+| Command    | Action                                                                          |
+| ---------- | ------------------------------------------------------------------------------- |
+| `/model`   | Open the provider, model, and effort picker.                                    |
+| `/clear`   | Start a fresh chat in the same workspace and keep the previous chat in History. |
+| `/stop`    | Interrupt the current reply or context compaction.                              |
+| `/compact` | Compact the current OpenCode session and keep the visible transcript.           |
+
+OpenCode 2.3.1 and later can prepare automatic compaction summaries in the background. GolemCode follows OpenCode’s configuration by default. Choose **Background compaction** under **GOLEM CODE** to turn this off the next time GolemCode starts OpenCode. The switch controls background preparation. OpenCode’s own `compaction.auto` setting controls automatic compaction.
+
 ## Storage
 
 Chat history is stored in SQLite at `<userData>/chats.db` (`~/.config/GolemCode/chats.db` on Linux). An existing `chats.json` is imported automatically once and renamed `chats.json.imported`; SQLite WAL files (`chats.db-wal`, `chats.db-shm`) may appear alongside the database.

@@ -646,7 +646,70 @@ svg {
   color: var(--primary);
   text-decoration: underline;
 }
+.compaction-widget {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  max-width: calc(100% - 36px);
+  margin: 0 0 -1px 18px;
+  padding: 7px 13px 8px;
+  border: 1px solid color-mix(in srgb, var(--primary) 9%, transparent);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 1px color-mix(in srgb, var(--primary) 4%, transparent);
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.3;
+}
+.compaction-widget > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.composer-region:has(.composer:hover) .compaction-widget,
+.composer-region:has(.composer:focus-within) .compaction-widget {
+  border-color: var(--accent);
+}
+.compaction-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 4px;
+  color: var(--soft);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  user-select: none;
+}
+.compaction-rule {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border) 38%, var(--accent));
+}
+.compaction-rule:last-child {
+  background: linear-gradient(270deg, transparent, var(--border) 38%, var(--accent));
+}
+.compaction-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 70%;
+  padding: 2px 0;
+}
+.compaction-label svg {
+  color: var(--soft);
+}
 .composer {
+  position: relative;
+  z-index: 1;
   border: 1px solid color-mix(in srgb, var(--primary) 9%, transparent);
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -660,6 +723,7 @@ svg {
     0 14px 44px #000000b8,
     inset 0 1px color-mix(in srgb, var(--primary) 4%, transparent);
 }
+.composer:hover,
 .composer:focus-within {
   border-color: var(--accent);
 }
@@ -1345,4 +1409,60 @@ kbd {
 .copy-code:hover {
   color: var(--primary);
   border-color: var(--soft);
+}
+
+.slash-popover {
+  position: fixed;
+  z-index: 9;
+  max-height: min(44vh, 256px);
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--primary) 14%, transparent);
+  border-radius: 12px;
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: 0 14px 38px #0009;
+}
+
+.slash-popover > input {
+  width: 100%;
+  border: 0;
+  padding: 8px;
+  color: var(--primary);
+  background: transparent;
+}
+
+.slash-options button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 9px;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+}
+
+.slash-options button strong {
+  color: var(--primary);
+  font-weight: 550;
+}
+
+.slash-options button span,
+.slash-options p {
+  color: var(--secondary);
+}
+
+.slash-options button:hover,
+.slash-options button[aria-selected='true'] {
+  background: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.slash-options p {
+  margin: 6px 8px;
+  font-size: 12px;
 }

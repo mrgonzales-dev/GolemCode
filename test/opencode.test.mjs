@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
-import { OpenCode } from '../desktop/opencode.mjs';
+import { OpenCode, supportsBackgroundCompaction, withoutBackgroundCompaction } from '../desktop/opencode.mjs';
 
 async function serve(handler) {
   const requests = [];
@@ -170,4 +170,26 @@ test('session returns the session record', async () => {
   assert.equal(requests[0].url, '/api/session/ses_1');
   assert.equal(info.parentID, 'parent');
   await close();
+});
+
+test('compact queues the native operation with the provided message ID', async (t) => {
+  const { adapter, requests, close } = await serve((_req, res) => json(res, 200, { data: { id: 'msg_test' } }));
+  t.after(close);
+  assert.equal((await adapter.compact('ses_1', 'msg_test')).data.id, 'msg_test');
+  assert.equal(requests[0].method, 'POST');
+  assert.equal(requests[0].url, '/api/session/ses_1/compact');
+  assert.deepEqual(JSON.parse(requests[0].body), { id: 'msg_test' });
+});
+
+test('background compaction is configurable on OpenCode 2.3.1 and later', () => {
+  assert.equal(supportsBackgroundCompaction('v2.3.0'), false);
+  assert.equal(supportsBackgroundCompaction('2.3.1'), true);
+  assert.equal(supportsBackgroundCompaction('2.6.4'), true);
+  assert.equal(supportsBackgroundCompaction('opencode v2.6.4'), true);
+  const config = { model: 'some/model', compaction: { auto: false, keep: { tokens: 1200 } } };
+  assert.deepEqual(JSON.parse(withoutBackgroundCompaction(JSON.stringify(config))), {
+    ...config,
+    compaction: { ...config.compaction, background: false },
+  });
+  assert.equal(withoutBackgroundCompaction('{ env:unresolved }'), undefined);
 });

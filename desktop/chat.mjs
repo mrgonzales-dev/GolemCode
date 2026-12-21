@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, renameSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
+import { supportsBackgroundCompaction, withoutBackgroundCompaction } from './opencode.mjs';
 import { Store } from './store.mjs';
 
 export const MAX_FILES = 6;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT_BYTES = 128 * 1024;
+const COMPACTION_TIMEOUT = 120_000;
+const MISSING_SESSION = 'OpenCode could not find this session. Start a new chat to continue.';
 const imageSignatures = {
   'image/png': (bytes) => bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
   'image/jpeg': (bytes) => bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255,
@@ -115,6 +118,7 @@ export class Chat {
     this.records = [];
     this.models = [];
     this.connection = 'connecting';
+    this.backgroundCompactionEnabled = true;
   }
 
   async init() {
@@ -134,6 +138,8 @@ export class Chat {
         throw error;
       }
       const data = this.store.load();
+      this.backgroundCompactionEnabled = this.store.getMeta('background_compaction') !== 'off';
+      this.adapter.configureBackgroundCompaction?.(this.backgroundCompactionEnabled);
       this.records = data.records;
       this.defaultDirectory = data.defaultDirectory ?? this.defaultDirectory;
       this.current = this.records.find((chat) => chat.id === data.currentId) ?? blank(this.defaultDirectory);
@@ -171,6 +177,11 @@ export class Chat {
       storageError: this.storageError,
       storageRecoverable: Boolean(this.readOnlyRecords),
       busy: Boolean(this.run),
+      compaction: this.compaction,
+      backgroundCompaction: {
+        enabled: this.backgroundCompactionEnabled,
+        supported: supportsBackgroundCompaction(this.version),
+      },
       history: this.records.map(({ id, title, updated, directory }) => ({ id, title, updated, directory })),
     };
   }
@@ -252,14 +263,17 @@ export class Chat {
     this.storageMoved = false;
     this.records = [];
     this.current = blank(this.defaultDirectory);
+    this.compaction = undefined;
     this.readOnlyRecords = false;
     this.storageError = undefined;
     this.storageFailure = undefined;
     this.persist((store) => store.setDefaultDirectory(this.defaultDirectory));
+    this.persist((store) => store.writeMeta('background_compaction', this.backgroundCompactionEnabled ? 'on' : 'off'));
     this.emit();
   }
 
   close() {
+    if (this.run?.kind === 'compaction') this.finishCompaction(this.run, 'stopped');
     this.store?.close();
     this.store = undefined;
   }
@@ -284,6 +298,20 @@ export class Chat {
     this.emit();
   }
 
+  setBackgroundCompaction(enabled) {
+    if (typeof enabled !== 'boolean' || !supportsBackgroundCompaction(this.version)) {
+      throw new Error('Background compaction requires OpenCode 2.3.1 or later.');
+    }
+    if (!enabled && withoutBackgroundCompaction(process.env.OPENCODE_CONFIG_CONTENT) === undefined) {
+      throw new Error('Set compaction.background to false in your OpenCode configuration.');
+    }
+    if (!this.store || this.readOnlyRecords) throw new Error('Could not save the background compaction setting.');
+    this.store.writeMeta('background_compaction', enabled ? 'on' : 'off');
+    this.backgroundCompactionEnabled = enabled;
+    this.adapter.configureBackgroundCompaction?.(enabled);
+    this.emit();
+  }
+
   open(id, directory) {
     if (this.run) throw new Error('Stop the running turn before changing chats.');
     let chat;
@@ -297,6 +325,7 @@ export class Chat {
     }
     if (!chat) throw new Error('Chat is unavailable.');
     const changed = chat.directory !== this.current.directory;
+    this.compaction = undefined;
     this.current = chat;
     this.persist((store) => store.setCurrent(chat.id));
     if (changed || this.connection === 'offline') {
@@ -313,6 +342,7 @@ export class Chat {
     this.records.splice(index, 1);
     this.persist((store) => store.deleteChat(id));
     if (wasCurrent) {
+      this.compaction = undefined;
       if (this.records.length) this.open(this.records[0].id);
       else {
         this.current = blank(this.defaultDirectory);
@@ -334,17 +364,19 @@ export class Chat {
     this.emit();
   }
 
+  resolveModel(input) {
+    const entry = this.models.find((model) => sameModel(model, input));
+    if (!entry) throw new Error('Choose an available model.');
+    if (input.variant && !entry.variants.includes(input.variant)) throw new Error('This effort is unavailable.');
+    return {
+      entry,
+      selection: { providerID: entry.providerID, id: entry.id, ...(input.variant ? { variant: input.variant } : {}) },
+    };
+  }
+
   pick(selection) {
     if (this.run) throw new Error('Stop the running turn before changing models.');
-    const model = this.models.find((entry) => sameModel(entry, selection));
-    if (!model) throw new Error('Choose an available model.');
-    if (selection.variant && !model.variants.includes(selection.variant))
-      throw new Error('This effort is unavailable.');
-    this.current.selection = {
-      providerID: model.providerID,
-      id: model.id,
-      ...(selection.variant ? { variant: selection.variant } : {}),
-    };
+    this.current.selection = this.resolveModel(selection).selection;
     this.persistChat();
     this.emit();
   }
@@ -367,14 +399,7 @@ export class Chat {
 
   async send({ text, attachments = [], model }) {
     if (this.run) throw new Error('A turn is already running.');
-    const entry = this.models.find((candidate) => sameModel(candidate, model));
-    if (!entry) throw new Error('Choose an available model.');
-    if (model.variant && !entry.variants.includes(model.variant)) throw new Error('This effort is unavailable.');
-    const selection = {
-      providerID: entry.providerID,
-      id: entry.id,
-      ...(model.variant ? { variant: model.variant } : {}),
-    };
+    const { entry, selection } = this.resolveModel(model);
     const prompt = String(text ?? '').trim();
     if (prompt.length > 64_000) throw new Error('Keep the message under 64,000 characters.');
     const { files, names, context } = prepareAttachments(attachments, entry.images);
@@ -400,6 +425,7 @@ export class Chat {
       dispatched: false,
       accepted: false,
     };
+    this.compaction = undefined;
     this.run = run;
     this.emit();
 
@@ -460,6 +486,103 @@ export class Chat {
     this.finish(run, 'failed', 'The OpenCode event stream disconnected. Review the partial reply and try again.');
   }
 
+  async compact(model) {
+    if (this.run) throw new Error('Stop the current operation first.');
+    if (!this.current.session) throw new Error('Send a message before compacting.');
+    const { selection } = this.resolveModel(model);
+    const run = { kind: 'compaction', chat: this.current, inputID: 'msg_' + randomUUID() };
+    const session = run.chat.session;
+    this.run = run;
+    this.error = undefined;
+    this.compaction = { status: 'running', source: 'manual' };
+    this.emit();
+
+    try {
+      run.events = await this.adapter.connectEvents(
+        (event) => this.onCompactionEvent(run, event),
+        () => this.finishCompaction(run, 'failed', 'Could not confirm compaction after OpenCode disconnected.'),
+      );
+      if (this.run !== run) {
+        run.events.close();
+        return;
+      }
+      if (await this.adapter.active(session))
+        throw new Error('OpenCode is still running this chat. Try again shortly.');
+      if (this.run !== run) return;
+      await this.adapter.select(session, selection);
+      if (this.run !== run) return;
+      run.dispatched = true;
+      await this.adapter.compact(session, run.inputID);
+      if (this.run !== run) return;
+      run.accepted = true;
+      if (run.result) this.finishCompaction(run, ...run.result);
+      else if (run.cancelled) await this.stop();
+      else {
+        run.timer = setTimeout(() => {
+          this.finishCompaction(
+            run,
+            'failed',
+            'OpenCode did not confirm compaction. Try again when the session is idle.',
+          );
+        }, COMPACTION_TIMEOUT);
+        run.timer.unref();
+      }
+    } catch (error) {
+      if (this.run !== run) return;
+      this.finishCompaction(run, 'failed');
+      if (error.status === 404) throw new Error(MISSING_SESSION);
+      throw error;
+    }
+  }
+
+  onCompactionEvent(run, { type, data, created }) {
+    if (this.run !== run || !run.dispatched || run.result || data?.sessionID !== run.chat.session) return;
+    if (type === 'session.compaction.started' && data.inputID === run.inputID) {
+      run.started = true;
+      run.startedAt = created ?? Date.now();
+    }
+    let result;
+    if (type === 'session.compaction.ended' && data.reason === 'manual' && run.started) {
+      result = ['completed'];
+    } else if (
+      (type === 'session.compaction.failed' &&
+        data.reason === 'manual' &&
+        (data.inputID === run.inputID || run.started)) ||
+      type === 'session.execution.failed'
+    ) {
+      result = ['failed', String(data.error?.message || 'OpenCode could not compact this session.').slice(0, 1500)];
+    } else if (type === 'session.execution.interrupted') {
+      result = ['stopped'];
+    }
+    if (!result) return;
+    if (run.accepted) this.finishCompaction(run, ...result);
+    else run.result = result;
+  }
+
+  finishCompaction(run, status, message) {
+    if (this.run !== run) return;
+    clearTimeout(run.timer);
+    run.events?.close();
+    this.run = undefined;
+    this.compaction = { status, message, source: 'manual' };
+    if (status === 'completed') {
+      const lastTurn = run.chat.turns.at(-1);
+      if (lastTurn) {
+        const item = {
+          id: 'compaction:' + run.inputID,
+          kind: 'compaction',
+          status: 'completed',
+          source: 'manual',
+          created: run.startedAt ?? Date.now(),
+          finished: Date.now(),
+        };
+        lastTurn.items.push(item);
+        this.persistItem(lastTurn, item);
+      }
+    }
+    this.emit();
+  }
+
   finish(run, status, error) {
     if (this.run !== run) return;
     if (!run.accepted) {
@@ -478,6 +601,7 @@ export class Chat {
       if (item.kind === 'reasoning' && item.finished === undefined) item.finished = run.turn.finished;
     }
     this.run = undefined;
+    if (this.compaction?.status === 'running') this.compaction = undefined;
     this.persistChat(run.chat);
     this.persistTurn(run.chat, run.turn);
     this.emit();
@@ -578,7 +702,22 @@ export class Chat {
       return;
     }
     const items = run.turn.items;
-    if (root && ['session.text.delta', 'session.text.ended'].includes(type)) {
+    if (root && data.reason === 'auto' && type === 'session.compaction.started') {
+      this.compaction = { status: 'running', source: 'automatic' };
+    } else if (root && data.reason === 'auto' && type === 'session.compaction.ended') {
+      this.compaction = { status: 'completed', source: 'automatic' };
+      const item = {
+        id: 'compaction:' + (event.id ?? randomUUID()),
+        kind: 'compaction',
+        status: 'completed',
+        source: 'automatic',
+        created: event.created ?? Date.now(),
+      };
+      items.push(item);
+      if (run.accepted) this.persistItem(run.turn, item);
+    } else if (root && data.reason === 'auto' && type === 'session.compaction.failed') {
+      this.compaction = undefined;
+    } else if (root && ['session.text.delta', 'session.text.ended'].includes(type)) {
       const id = data.assistantMessageID + ':' + data.ordinal;
       let item = items.find((item) => item.id === id);
       if (!item) {
@@ -665,6 +804,10 @@ export class Chat {
     const run = this.run;
     if (!run) return;
     run.cancelled = true;
+    if (run.kind === 'compaction' && !run.dispatched) {
+      this.finishCompaction(run, 'stopped');
+      return;
+    }
     if (!run.dispatched || !run.accepted) return;
     if (run.stopping) return;
     run.stopping = true;
@@ -673,12 +816,13 @@ export class Chat {
     } catch {
       /* Finish locally even if the server cannot be interrupted. */
     }
-    this.finish(run, 'stopped');
+    if (run.kind === 'compaction') this.finishCompaction(run, 'stopped');
+    else this.finish(run, 'stopped');
   }
 
   async reply({ id, decision, answer }) {
     const run = this.run;
-    const item = run?.turn.items.find((item) => item.id === id && item.status === 'pending');
+    const item = run?.turn?.items.find((item) => item.id === id && item.status === 'pending');
     if (!item || !['form', 'permission'].includes(item.kind) || item.replying) return;
     if (item.kind === 'permission' && !['once', 'always', 'reject'].includes(decision))
       throw new Error('Select an approval decision.');

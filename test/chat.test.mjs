@@ -870,3 +870,211 @@ test('legacy JSON recovery preserves the persisted default workspace', async (t)
   check.close();
   chat.close();
 });
+
+test('manual compaction on the same session settles early events without writing a turn', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const model = { ...stubModel, variants: [] };
+  const calls = [];
+  let listener;
+  let lost;
+  const adapter = {
+    ...adapterStub,
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents(fn, onLost) {
+      listener = fn;
+      lost = onLost;
+      return {
+        close() {
+          calls.push('close');
+        },
+      };
+    },
+    async select(...args) {
+      calls.push(['select', ...args]);
+    },
+    async compact(sessionID, inputID) {
+      calls.push(['compact', sessionID]);
+      listener({ type: 'session.compaction.started', data: { sessionID, inputID, reason: 'manual' } });
+      listener({ type: 'session.compaction.ended', data: { sessionID: 'foreign', reason: 'manual' } });
+      assert.equal(chat.snapshot().compaction.status, 'running');
+      listener({ type: 'session.compaction.ended', data: { sessionID, reason: 'manual', text: 'Native summary' } });
+      assert.equal(chat.snapshot().busy, true);
+    },
+    async stop(sessionID) {
+      calls.push(['stop', sessionID]);
+    },
+    async prompt() {
+      assert.fail('Compaction must never send a prompt');
+    },
+    async create() {
+      assert.fail('Compaction must not create a new session');
+    },
+  };
+  const path = join(dir, 'chats.db');
+  const record = {
+    id: 'existing',
+    title: 'Existing',
+    updated: Date.now(),
+    directory: dir,
+    session: 'native',
+    turns: [],
+  };
+  seed(path, { current: record.id, records: [record] });
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.compact(model);
+  assert.deepEqual(calls, [['select', 'native', stubModel], ['compact', 'native'], 'close']);
+  assert.equal(chat.snapshot().busy, false);
+  assert.equal(chat.snapshot().compaction.status, 'completed');
+  assert.deepEqual(chat.snapshot().current.turns, []);
+  assert.equal(chat.snapshot().current.session, 'native');
+  assert.doesNotMatch(JSON.stringify(chat.snapshot()), /Native summary/);
+
+  adapter.compact = async () => {};
+  await chat.compact(model);
+  await chat.stop();
+  assert.deepEqual(calls.slice(-2), [['stop', 'native'], 'close']);
+  assert.equal(chat.snapshot().compaction.status, 'stopped');
+
+  await chat.compact(model);
+  lost();
+  assert.equal(chat.snapshot().compaction.status, 'failed');
+  assert.equal(chat.snapshot().busy, false);
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await chat.compact(model);
+  t.mock.timers.tick(120_000);
+  assert.equal(chat.snapshot().busy, false);
+  assert.match(chat.snapshot().compaction.message, /did not confirm/);
+  t.mock.timers.reset();
+
+  adapter.compact = async () => {
+    throw Object.assign(new Error('Missing'), { status: 404 });
+  };
+  await assert.rejects(chat.compact(model), /could not find this session/);
+  assert.equal(chat.snapshot().current.session, 'native');
+  chat.close();
+});
+
+test('auto compaction activity stays outside the transcript and clear preserves the old chat', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const model = { ...stubModel, variants: [] };
+  let listener;
+  let sessions = 0;
+  const adapter = {
+    ...adapterStub,
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async create() {
+      return 'session-' + ++sessions;
+    },
+    async connectEvents(fn) {
+      listener = fn;
+      return { close() {} };
+    },
+  };
+  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'first', model });
+  const original = chat.snapshot().current;
+  listener({ type: 'session.compaction.started', data: { sessionID: original.session, reason: 'auto' } });
+  assert.equal(chat.snapshot().compaction.status, 'running');
+  listener({
+    type: 'session.compaction.ended',
+    data: { sessionID: original.session, reason: 'auto', text: 'Summary' },
+  });
+  assert.equal(chat.snapshot().compaction.status, 'completed');
+  assert.equal(original.turns[0].items.length, 1);
+  assert.equal(original.turns[0].items[0].kind, 'compaction');
+  assert.equal(original.turns[0].items[0].source, 'automatic');
+  assert.equal(original.turns[0].items[0].status, 'completed');
+  assert.doesNotMatch(JSON.stringify(original.turns[0].items), /Summary/);
+  listener({ type: 'session.execution.succeeded', data: { sessionID: original.session } });
+  chat.open(null);
+  assert.equal(chat.snapshot().compaction, undefined);
+  assert.ok(chat.snapshot().history.some((record) => record.id === original.id));
+  await chat.send({ text: 'fresh', model });
+  assert.notEqual(chat.snapshot().current.session, original.session);
+  await chat.stop();
+  chat.open(original.id);
+  assert.equal(chat.snapshot().current.session, 'session-1');
+  assert.equal(chat.snapshot().current.turns[0].text, 'first');
+  assert.equal(chat.snapshot().current.turns[0].items[0].kind, 'compaction');
+  chat.close();
+});
+
+test('completed manual compaction adds a persisted transcript marker', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const model = { ...stubModel, variants: [] };
+  let listener;
+  const adapter = {
+    ...adapterStub,
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents(fn) {
+      listener = fn;
+      return { close() {} };
+    },
+    async compact(sessionID, inputID) {
+      listener({ type: 'session.compaction.started', data: { sessionID, inputID, reason: 'manual' } });
+      listener({ type: 'session.compaction.ended', data: { sessionID, reason: 'manual', text: 'Summary' } });
+    },
+  };
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'existing',
+    records: [
+      {
+        id: 'existing',
+        title: 'Existing',
+        updated: Date.now(),
+        directory: dir,
+        session: 'native',
+        turns: [
+          {
+            id: 't1',
+            text: 'hello',
+            attachments: [],
+            status: 'completed',
+            model: 'Fixture model',
+            created: 1,
+            items: [{ id: 'a:0', kind: 'text', text: 'earlier reply' }],
+          },
+        ],
+      },
+    ],
+  });
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.compact(model);
+  const turn = chat.snapshot().current.turns[0];
+  assert.equal(turn.items.length, 2);
+  assert.equal(turn.items[0].text, 'earlier reply');
+  assert.equal(turn.items[1].kind, 'compaction');
+  assert.equal(turn.items[1].source, 'manual');
+  assert.equal(turn.items[1].status, 'completed');
+  assert.doesNotMatch(JSON.stringify(turn.items), /Summary/);
+  chat.close();
+
+  const restored = new Chat(adapterStub, path, dir);
+  t.after(() => restored.close());
+  await restored.init();
+  const restoredTurn = restored.snapshot().current.turns[0];
+  assert.equal(restoredTurn.items.length, 2);
+  assert.equal(restoredTurn.items[1].kind, 'compaction');
+  assert.equal(restoredTurn.items[1].source, 'manual');
+  assert.equal(restoredTurn.items[1].status, 'completed');
+});

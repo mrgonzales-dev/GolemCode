@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Chat, MAX_FILE_BYTES, MAX_FILES } from './chat.mjs';
 import { externalUrl } from './links.mjs';
 import { OpenCode } from './opencode.mjs';
+import { nextZoomLevel, zoomAction } from './zoom.mjs';
 
 const rendererPath = fileURLToPath(new URL('../dist/index.html', import.meta.url));
 const preload = fileURLToPath(new URL('./preload.cjs', import.meta.url));
@@ -86,6 +87,12 @@ function createWindow() {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.webContents.on('before-input-event', (event, input) => {
+    const action = zoomAction(input);
+    if (!action) return;
+    event.preventDefault();
+    window.webContents.setZoomLevel(nextZoomLevel(window.webContents.getZoomLevel(), action));
+  });
   window.once('ready-to-show', () => window.show());
   window.on('closed', () => {
     window = undefined;
@@ -107,6 +114,8 @@ void app
       return chat.refresh();
     });
     handle('chat:send', (input) => chat.send(input));
+    handle('chat:compact', (input) => chat.compact(input));
+    handle('chat:background-compaction', (enabled) => chat.setBackgroundCompaction(enabled));
     handle('chat:stop', () => chat.stop());
     handle('chat:reply', (input) => chat.reply(input));
     handle('chat:pick', (selection) => chat.pick(selection));
@@ -152,7 +161,7 @@ app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
   quitting = true;
-  if (chat?.run?.accepted) {
+  if (chat?.run?.accepted && chat.run.kind !== 'compaction') {
     chat.finish(chat.run, 'stopped', 'GolemCode closed before this turn finished.');
   }
   chat?.close();
