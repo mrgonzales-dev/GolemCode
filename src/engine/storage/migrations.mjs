@@ -108,6 +108,10 @@ function migrateV7(db) {
   db.exec("ALTER TABLE chats ADD COLUMN title_source TEXT NOT NULL DEFAULT 'manual'");
 }
 
+function migrateV8(db) {
+  db.exec('ALTER TABLE chats ADD COLUMN origin TEXT');
+}
+
 export const MIGRATIONS = [
   `
   CREATE TABLE meta (
@@ -166,4 +170,5 @@ export const MIGRATIONS = [
   migrateV5,
   migrateV6,
   migrateV7,
+  migrateV8,
 ];

@@ -28,7 +28,7 @@ function addProject(store, workspaceRoot = '/w', title = 'Workspace', overrides 
   return project;
 }
 
-test('store creates schema v7, is private, and round-trips project and chat metadata', async (t) => {
+test('store creates schema v8, is private, and round-trips project and chat metadata', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
   const one = addProject(store, '/work/one', 'One', { updated: 10 });
@@ -62,7 +62,7 @@ test('store creates schema v7, is private, and round-trips project and chat meta
   const mode = (await stat(path)).mode & 0o777;
   assert.equal(mode, 0o600);
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 7);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 8);
   raw.close();
 
   store = new Store(path);
@@ -100,6 +100,42 @@ test('store creates schema v7, is private, and round-trips project and chat meta
 
   store = new Store(path);
   assert.equal(store.load().records.find((record) => record.id === 'a').titleSource, 'generated');
+  store.close();
+});
+
+test('schema v8 round-trips agent origin and omits it when unset', async (t) => {
+  const { path } = await tempDb(t);
+  let store = new Store(path);
+  const project = addProject(store, '/w');
+  store.saveChat({ id: 'root', projectId: project.id, directory: '/w', title: 'Root', updated: 1 });
+  store.saveChat({
+    id: 'agent-mcp',
+    parentId: 'root',
+    projectId: project.id,
+    directory: '/w',
+    title: 'Delegated',
+    updated: 2,
+    origin: 'mcp',
+  });
+  store.saveChat({
+    id: 'agent-user',
+    parentId: 'root',
+    projectId: project.id,
+    directory: '/w',
+    title: 'Manual',
+    updated: 3,
+  });
+  store.close();
+
+  const raw = new DatabaseSync(path);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 8);
+  raw.close();
+
+  store = new Store(path);
+  const loaded = store.load();
+  assert.equal(loaded.records[0].origin, undefined);
+  assert.equal(loaded.agents.find((agent) => agent.id === 'agent-mcp').origin, 'mcp');
+  assert.equal(loaded.agents.find((agent) => agent.id === 'agent-user').origin, undefined);
   store.close();
 });
 
@@ -456,7 +492,7 @@ test('project store supports upsert, soft delete, and active-root uniqueness', a
   reopened.close();
 });
 
-test('opening a v1 database upgrades to v7 without losing transcript', async (t) => {
+test('opening a v1 database upgrades to v8 without losing transcript', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -494,7 +530,7 @@ test('opening a v1 database upgrades to v7 without losing transcript', async (t)
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 7);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 8);
   check.close();
   const loaded = store.load();
   const record = loaded.records[0];
@@ -719,7 +755,7 @@ test('schema v4 saves agents as child chats and cascades parent delete', async (
   raw.close();
 });
 
-test('v3 database upgrades to v7 with parent, summary, image, and title source columns', async (t) => {
+test('v3 database upgrades to v8 with parent, summary, image, title source, and origin columns', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -764,7 +800,7 @@ test('v3 database upgrades to v7 with parent, summary, image, and title source c
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 7);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 8);
   const columns = check
     .prepare('PRAGMA table_info(chats)')
     .all()
@@ -774,6 +810,7 @@ test('v3 database upgrades to v7 with parent, summary, image, and title source c
   assert.ok(columns.includes('summary'));
   assert.ok(columns.includes('summary_updated'));
   assert.ok(columns.includes('title_source'));
+  assert.ok(columns.includes('origin'));
   check.close();
   const loaded = store.load();
   assert.equal(loaded.records.length, 1);
