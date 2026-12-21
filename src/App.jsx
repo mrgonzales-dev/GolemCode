@@ -27,9 +27,11 @@ import {
   X,
 } from 'lucide-react';
 import { ModelPicker, modelKey } from './ModelPicker.jsx';
+import { QueuedMessages } from './QueuedMessages.jsx';
 import { SlashCommandMenu } from './SlashCommandMenu.jsx';
 import { TimelineMinimap } from './TimelineMinimap.jsx';
 import { resolveComposerDispatch } from './composerDispatch.js';
+import { steerMarker } from './queueDisplay.js';
 import { matchSlashCommands, parseSlashCommand } from './slashCommands.js';
 
 const api = window.golem;
@@ -312,6 +314,31 @@ function toolInputText(item) {
   return toolValue(input);
 }
 
+function SteerMessage({ item }) {
+  const { label, title } = steerMarker(item);
+  return (
+    <div className={'steer-item' + (item.status === 'cancelled' ? ' cancelled' : '')} data-steer-status={item.status}>
+      <div className="steer-marker" title={title}>
+        <CornerUpRight size={12} aria-hidden="true" />
+        <span>{label}</span>
+      </div>
+      <div className="steer-bubble">
+        {item.text && <div>{item.text}</div>}
+        {item.attachments?.length > 0 && (
+          <div className="message-files">
+            {item.attachments.map((file, index) => (
+              <span key={index}>
+                <FileText size={13} aria-hidden="true" />
+                {file}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function CompactionDivider({ item }) {
   const label = item.source === 'automatic' ? 'Context compacted automatically' : 'Context compacted';
   return (
@@ -488,6 +515,7 @@ function Activity({ item, reply, onError }) {
   if (item.kind === 'text') return item.text && <Markdown text={item.text} onError={onError} />;
   if (item.kind === 'reasoning') return <Thinking item={item} onError={onError} />;
   if (item.kind === 'tool') return <ToolCall item={item} />;
+  if (item.kind === 'steer') return <SteerMessage item={item} />;
   if (item.kind === 'compaction') return <CompactionDivider item={item} />;
   if (item.kind === 'form') return <FormCard item={item} reply={reply} />;
   if (item.kind === 'permission' && item.status === 'pending') {
@@ -531,6 +559,8 @@ export function App() {
   const [currentTurn, setCurrentTurn] = useState(-1);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [editingQueuedId, setEditingQueuedId] = useState(null);
+  const queuedEditDraft = useRef(null);
   const editor = useRef(null);
   const scroll = useRef(null);
   const footer = useRef(null);
@@ -570,7 +600,8 @@ export function App() {
     }[compaction?.status];
   const commandPalette = commandQuery !== null;
   const commandMatches = matchSlashCommands(commandPalette ? commandQuery : text);
-  const showCommands = !pickerOpen && (commandPalette || (!commandDismissed && commandMatches.length > 0));
+  const showCommands =
+    !pickerOpen && editingQueuedId === null && (commandPalette || (!commandDismissed && commandMatches.length > 0));
   const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
   const inlineCommand = parseSlashCommand(text);
   const running = Boolean(state.busy);
@@ -620,6 +651,15 @@ export function App() {
 
   useEffect(() => {
     if (!current || current.id === lastChat.current) return;
+    const previousChatId = lastChat.current;
+    if (editingQueuedId && queuedEditDraft.current && previousChatId) {
+      drafts.current.set(previousChatId, {
+        text: queuedEditDraft.current.text,
+        attachments: queuedEditDraft.current.attachments,
+      });
+    }
+    queuedEditDraft.current = null;
+    setEditingQueuedId(null);
     lastChat.current = current.id;
     const draft = drafts.current.get(current.id);
     setText(draft?.text ?? '');
@@ -669,12 +709,48 @@ export function App() {
     }
   }
 
-  function draft(value, files) {
+  function draft(value, files, remember = true) {
     setText(value);
     setAttachments(files);
-    if (current) {
+    if (remember && current) {
       if (drafts.current.size > 50) drafts.current.delete(drafts.current.keys().next().value);
       drafts.current.set(current.id, { text: value, attachments: files });
+    }
+  }
+
+  function startQueuedEdit(item) {
+    if (sending || editingQueuedId !== null) return;
+    queuedEditDraft.current = { text, attachments };
+    setEditingQueuedId(item.id);
+    const files = (item.attachments ?? []).map((file) => ({ ...file, id: crypto.randomUUID() }));
+    draft(item.text ?? '', files, false);
+    requestAnimationFrame(() => editor.current?.focus());
+  }
+
+  function cancelQueuedEdit() {
+    if (editingQueuedId === null) return;
+    const previous = queuedEditDraft.current;
+    queuedEditDraft.current = null;
+    setEditingQueuedId(null);
+    draft(previous?.text ?? '', previous?.attachments ?? []);
+    requestAnimationFrame(() => editor.current?.focus());
+  }
+
+  async function saveQueuedEdit() {
+    if (!editingQueuedId || sending) return;
+    const previous = queuedEditDraft.current;
+    setSending(true);
+    setLocalError('');
+    try {
+      await api.editQueued(editingQueuedId, { text, attachments });
+      queuedEditDraft.current = null;
+      setEditingQueuedId(null);
+      draft(previous?.text ?? '', previous?.attachments ?? []);
+      requestAnimationFrame(() => editor.current?.focus());
+    } catch (error) {
+      setLocalError(error.message);
+    } finally {
+      setSending(false);
     }
   }
 
@@ -687,12 +763,17 @@ export function App() {
     }
     pickingFiles.current = true;
     const id = current?.id;
+    const remember = editingQueuedId === null;
+    const latest = remember ? (drafts.current.get(id) ?? { text, attachments }) : { text, attachments };
     await run(async () => {
       const added = await load(limit);
       if (!added.length || stateRef.current?.current?.id !== id) return;
-      const latest = drafts.current.get(id) ?? { text, attachments };
       if (latest.attachments.length + added.length > 6) throw new Error('Attach up to six files.');
-      draft(latest.text, [...latest.attachments, ...added.map((file) => ({ ...file, id: crypto.randomUUID() }))]);
+      draft(
+        latest.text,
+        [...latest.attachments, ...added.map((file) => ({ ...file, id: crypto.randomUUID() }))],
+        remember,
+      );
     });
     pickingFiles.current = false;
   }
@@ -712,6 +793,10 @@ export function App() {
   }
 
   async function send(alternate = false) {
+    if (editingQueuedId) {
+      await saveQueuedEdit();
+      return;
+    }
     if (inlineCommand) {
       await executeCommand(inlineCommand, false);
       return;
@@ -1079,6 +1164,27 @@ export function App() {
               </button>
             </div>
           )}
+          <QueuedMessages
+            queue={current?.queue ?? []}
+            queueHeld={Boolean(current?.queueHeld)}
+            busy={busy}
+            canSteer={Boolean(state.canSteer)}
+            editingId={editingQueuedId}
+            onSendNow={(id) => void run(() => api.sendQueuedNow(id))}
+            onEdit={startQueuedEdit}
+            onRemove={(id) => void run(() => api.removeQueued(id))}
+            onReorder={(id, beforeId) => void run(() => api.reorderQueued(id, beforeId))}
+            onCancelEdit={cancelQueuedEdit}
+          />
+          {editingQueuedId && (
+            <div className="queue-edit-status">
+              <Pencil size={12} aria-hidden="true" />
+              <span>Editing queued message</span>
+              <button type="button" className="notice-action" onClick={cancelQueuedEdit}>
+                Cancel
+              </button>
+            </div>
+          )}
           {!error && compaction && compactionMessage && (
             <div className="compaction-widget" role="status">
               {compaction.status === 'running' ? (
@@ -1131,6 +1237,7 @@ export function App() {
                         draft(
                           text,
                           attachments.filter((entry) => entry !== file),
+                          editingQueuedId === null,
                         )
                       }
                     >
@@ -1155,7 +1262,7 @@ export function App() {
               onChange={(event) => {
                 setCommandActive(0);
                 setCommandDismissed(false);
-                draft(event.target.value, attachments);
+                draft(event.target.value, attachments, editingQueuedId === null);
               }}
               onPaste={(event) => {
                 const files = [...event.clipboardData.files];
@@ -1164,6 +1271,12 @@ export function App() {
                 importFiles(files);
               }}
               onKeyDown={(event) => {
+                if (event.key === 'Escape' && editingQueuedId) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelQueuedEdit();
+                  return;
+                }
                 if (showCommands && !commandPalette && commandKeys(event, false)) return;
                 if (
                   event.key === 'Enter' &&
@@ -1193,13 +1306,35 @@ export function App() {
                 permissions={state.permissions}
                 open={pickerOpen}
                 onOpenChange={setPickerOpen}
-                disabled={busy || !state.models.length}
+                disabled={busy || !state.models.length || editingQueuedId !== null}
                 onPick={(model, effort) =>
                   void run(() => api.pick({ providerID: model.providerID, id: model.id, variant: effort }))
                 }
                 onPermission={(level) => void run(() => api.permission(level))}
               />
-              {busy ? (
+              {editingQueuedId ? (
+                <>
+                  <button
+                    type="submit"
+                    className="send-button"
+                    aria-label="Update queued message"
+                    title="Update queued message"
+                    disabled={sending || !hasContent}
+                  >
+                    <Check size={17} strokeWidth={2.4} />
+                  </button>
+                  {busy && (
+                    <IconButton
+                      label="Stop generation"
+                      className="stop-button"
+                      disabled={stopping}
+                      onClick={() => void stop()}
+                    >
+                      <Square size={13} fill="currentColor" />
+                    </IconButton>
+                  )}
+                </>
+              ) : busy ? (
                 <>
                   {hasContent && (
                     <button
