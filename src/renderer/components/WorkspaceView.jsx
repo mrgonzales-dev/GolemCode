@@ -525,7 +525,6 @@ export function WorkspaceView({
     else if (cardVoiceTargetRef.current?.id === id) cardVoiceTargetRef.current = null;
   }, []);
   const threadIds = threads.map((thread) => thread.id).join('|');
-  const activeCount = threads.filter((thread) => ACTIVE_STATUSES.has(thread.status)).length;
   const activeModel = pickedModel ?? defaultModel ?? models.find((model) => model.isDefault) ?? models[0] ?? null;
   const activeVariant = pickedModel ? pickedVariant : defaultVariant || '';
   const voicePhase = voice?.phase ?? 'idle';
@@ -698,10 +697,6 @@ export function WorkspaceView({
       <div className="workspace-project-node">
         <span className="workspace-project-eyebrow">Workspace</span>
         <h1 className="workspace-project-title">{projectTitle}</h1>
-        <span className="workspace-project-meta">
-          {threads.length} {threads.length === 1 ? 'thread' : 'threads'}
-          {activeCount > 0 ? ` · ${activeCount} active` : ''}
-        </span>
         <button
           type="button"
           className="workspace-new-button"
