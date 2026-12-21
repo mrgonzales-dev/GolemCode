@@ -486,7 +486,13 @@ export class Chat {
     if (!run) return;
     run.cancelled = true;
     if (!run.dispatched || !run.accepted) return;
-    await this.adapter.stop(run.chat.session);
+    if (run.stopping) return;
+    run.stopping = true;
+    try {
+      await this.adapter.stop(run.chat.session);
+    } catch {
+      /* Finish locally even if the server cannot be interrupted. */
+    }
     this.finish(run, 'stopped');
   }
 

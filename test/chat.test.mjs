@@ -513,3 +513,91 @@ test('init preserves a corrupt database and marks storage read-only', async (t) 
   assert.equal(await readFile(path, 'utf8'), 'not a database');
   chat.close();
 });
+
+test('stop finishes locally when the server cannot be interrupted', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const model = { providerID: 'test', id: 'demo' };
+  let stopCalls = 0;
+  const adapter = {
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents() {
+      return { close() {} };
+    },
+    async create() {
+      return 'native';
+    },
+    async select() {},
+    async setPermissions() {},
+    async active() {
+      return false;
+    },
+    async prompt() {},
+    async reply() {},
+    async stop() {
+      stopCalls += 1;
+      throw new Error('OpenCode returned HTTP 500.');
+    },
+  };
+  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'hi', model, attachments: [] });
+  await chat.stop();
+  assert.equal(stopCalls, 1);
+  assert.equal(chat.snapshot().busy, false);
+  assert.equal(chat.snapshot().current.turns[0].status, 'stopped');
+  chat.close();
+});
+
+test('stopping while prompt dispatch is pending stops once accepted', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const model = { providerID: 'test', id: 'demo' };
+  let releasePrompt;
+  let promptStarted = false;
+  let stopCalls = 0;
+  const gate = new Promise((resolve) => {
+    releasePrompt = resolve;
+  });
+  const adapter = {
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents() {
+      return { close() {} };
+    },
+    async create() {
+      return 'native';
+    },
+    async select() {},
+    async setPermissions() {},
+    async active() {
+      return false;
+    },
+    async prompt() {
+      promptStarted = true;
+      await gate;
+    },
+    async reply() {},
+    async stop() {
+      stopCalls += 1;
+    },
+  };
+  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  const sending = chat.send({ text: 'hi', model, attachments: [] });
+  while (!promptStarted) await Promise.resolve();
+  await chat.stop();
+  await chat.stop();
+  releasePrompt();
+  await sending;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopCalls, 1);
+  assert.equal(chat.snapshot().busy, false);
+  assert.equal(chat.snapshot().current.turns[0].status, 'stopped');
+  chat.close();
+});
