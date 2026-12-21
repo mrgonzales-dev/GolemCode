@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" role="img" aria-label="GolemCode workspace overview screenshot placeholder">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="25%" r="75%">
+      <stop offset="0%" stop-color="#1a1a1a"/>
+      <stop offset="58%" stop-color="#070707"/>
+      <stop offset="100%" stop-color="#000000"/>
+    </radialGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#171717"/>
+      <stop offset="100%" stop-color="#0d0d0d"/>
+    </linearGradient>
+    <linearGradient id="composer" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1a1a1a"/>
+      <stop offset="100%" stop-color="#0c0c0c"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="26" flood-color="#000000" flood-opacity="0.6"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="1000" fill="#000000"/>
+  <rect x="70" y="38" width="1460" height="880" rx="30" fill="url(#glow)" stroke="#2c2c2c" stroke-width="2"/>
+
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="800" y="78" text-anchor="middle" fill="#898989" font-size="17" letter-spacing="2.4">GOLEMCODE</text>
+
+    <text x="112" y="142" fill="#F3F3F3" font-size="26" font-weight="650">Workspace overview</text>
+    <text x="112" y="170" fill="#898989" font-size="15">golemcode · 3 threads · 2 agents working</text>
+    <circle cx="1458" cy="141" r="17" fill="#111111" stroke="#2b2b2b"/>
+    <path d="M1450 141h16M1458 133v16" stroke="#898989" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- Connectors -->
+    <path d="M800 318v44M300 362h1000M300 362v38M800 362v38M1300 362v38" fill="none" stroke="#343434" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="300" cy="362" r="4" fill="#535353"/>
+    <circle cx="800" cy="362" r="4" fill="#535353"/>
+    <circle cx="1300" cy="362" r="4" fill="#535353"/>
+
+    <!-- Project node -->
+    <rect x="540" y="188" width="520" height="130" rx="26" fill="url(#card)" stroke="#363636" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect x="570" y="220" width="52" height="52" rx="15" fill="#181818" stroke="#303030"/>
+    <path d="M585 236h11l5 5h16v21h-32z" fill="none" stroke="#F3F3F3" stroke-width="2.4" stroke-linejoin="round"/>
+    <text x="644" y="243" fill="#F3F3F3" font-size="24" font-weight="650">golemcode</text>
+    <circle cx="654" cy="270" r="5" fill="#3fbf72"/>
+    <text x="670" y="275" fill="#BEBEBE" font-size="15">4 threads · 2 working · 1 done</text>
+    <rect x="944" y="218" width="86" height="34" rx="17" fill="#171717" stroke="#333333"/>
+    <path d="M962 232a6 6 0 1 1 0 6M968 230l5-2v13l-5-2" fill="none" stroke="#BEBEBE" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="982" y="240" fill="#BEBEBE" font-size="12">Update</text>
+
+    <!-- Thread card 1 -->
+    <g filter="url(#shadow)">
+      <rect x="104" y="400" width="392" height="270" rx="24" fill="url(#card)" stroke="#343434" stroke-width="1.5"/>
+    </g>
+    <circle cx="138" cy="438" r="9" fill="none" stroke="#3fbf72" stroke-width="2.8" stroke-dasharray="5 3"/>
+    <text x="160" y="444" fill="#F3F3F3" font-size="20" font-weight="600">Build a calmer README</text>
+    <text x="134" y="472" fill="#898989" font-size="13">Working · 0:42</text>
+    <rect x="132" y="494" width="330" height="9" rx="4.5" fill="#292929"/>
+    <rect x="132" y="514" width="286" height="9" rx="4.5" fill="#222222"/>
+    <rect x="132" y="534" width="308" height="9" rx="4.5" fill="#1e1e1e"/>
+    <path d="M132 578h336" stroke="#262626"/>
+    <text x="132" y="612" fill="#BEBEBE" font-size="14">README.md</text>
+    <text x="332" y="612" fill="#3fbf72" font-size="14" font-weight="600">+128</text>
+    <text x="400" y="612" fill="#d26c6c" font-size="14" font-weight="600">−12</text>
+    <rect x="436" y="590" width="32" height="32" rx="11" fill="#181818" stroke="#303030"/>
+    <path d="M445 601h14v10h-8l-4 4v-4h-2z" fill="none" stroke="#BEBEBE" stroke-width="1.7" stroke-linejoin="round"/>
+
+    <!-- Thread card 2 -->
+    <g filter="url(#shadow)">
+      <rect x="604" y="400" width="392" height="270" rx="24" fill="url(#card)" stroke="#343434" stroke-width="1.5"/>
+    </g>
+    <circle cx="638" cy="438" r="5" fill="#3fbf72"/>
+    <text x="660" y="444" fill="#F3F3F3" font-size="20" font-weight="600">Workspace connectors</text>
+    <text x="634" y="472" fill="#898989" font-size="13">Idle · 4m ago</text>
+    <rect x="632" y="494" width="330" height="9" rx="4.5" fill="#292929"/>
+    <rect x="632" y="514" width="298" height="9" rx="4.5" fill="#222222"/>
+    <rect x="632" y="534" width="246" height="9" rx="4.5" fill="#1e1e1e"/>
+    <path d="M632 578h336" stroke="#262626"/>
+    <text x="632" y="612" fill="#BEBEBE" font-size="14">2 files changed</text>
+    <text x="812" y="612" fill="#3fbf72" font-size="14" font-weight="600">+42</text>
+    <text x="870" y="612" fill="#d26c6c" font-size="14" font-weight="600">−17</text>
+    <rect x="936" y="590" width="32" height="32" rx="11" fill="#181818" stroke="#303030"/>
+    <path d="M945 601h14v10h-8l-4 4v-4h-2z" fill="none" stroke="#BEBEBE" stroke-width="1.7" stroke-linejoin="round"/>
+
+    <!-- Thread card 3 -->
+    <g filter="url(#shadow)">
+      <rect x="1104" y="400" width="392" height="270" rx="24" fill="url(#card)" stroke="#303030" stroke-width="1.5"/>
+    </g>
+    <circle cx="1138" cy="438" r="5" fill="#3fbf72"/>
+    <text x="1160" y="444" fill="#F3F3F3" font-size="20" font-weight="600">Voice pill polish</text>
+    <text x="1134" y="472" fill="#898989" font-size="13">Done · 9m ago</text>
+    <rect x="1132" y="494" width="330" height="9" rx="4.5" fill="#292929"/>
+    <rect x="1132" y="514" width="270" height="9" rx="4.5" fill="#222222"/>
+    <rect x="1132" y="534" width="302" height="9" rx="4.5" fill="#1e1e1e"/>
+    <path d="M1132 578h336" stroke="#262626"/>
+    <text x="1132" y="612" fill="#6f6f6f" font-size="14">No file changes</text>
+    <rect x="1436" y="590" width="32" height="32" rx="11" fill="#181818" stroke="#303030"/>
+    <path d="M1445 601h14v10h-8l-4 4v-4h-2z" fill="none" stroke="#BEBEBE" stroke-width="1.7" stroke-linejoin="round"/>
+
+    <!-- New thread composer -->
+    <rect x="486" y="748" width="628" height="116" rx="30" fill="url(#composer)" stroke="#3a3a3a" stroke-width="1.5" filter="url(#shadow)"/>
+    <text x="520" y="790" fill="#BEBEBE" font-size="19">New thread in golemcode…</text>
+    <rect x="520" y="750" width="2" height="42" fill="#F3F3F3"/>
+    <rect x="514" y="822" width="110" height="28" rx="14" fill="#171717" stroke="#303030"/>
+    <circle cx="531" cy="836" r="4" fill="#3fbf72"/>
+    <text x="542" y="841" fill="#BEBEBE" font-size="12">Full access</text>
+    <circle cx="1030" cy="838" r="16" fill="#171717" stroke="#303030"/>
+    <rect x="1025" y="829" width="10" height="16" rx="5" fill="none" stroke="#BEBEBE" stroke-width="1.8"/>
+    <circle cx="1076" cy="838" r="19" fill="#F3F3F3"/>
+    <path d="M1076 846v-16M1069 837l7-7 7 7" fill="none" stroke="#000000" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <text x="800" y="966" text-anchor="middle" fill="#6f6f6f" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" letter-spacing="2.2">SCREENSHOT PLACEHOLDER  ·  REPLACE assets/readme/workspace.svg</text>
+</svg>

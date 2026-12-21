@@ -1,0 +1,178 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" role="img" aria-label="GolemCode main chat screenshot placeholder">
+  <defs>
+    <radialGradient id="glow" cx="68%" cy="32%" r="70%">
+      <stop offset="0%" stop-color="#1c1c1c"/>
+      <stop offset="55%" stop-color="#080808"/>
+      <stop offset="100%" stop-color="#000000"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1d1d1d" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#0b0b0b" stop-opacity="0.94"/>
+    </linearGradient>
+    <linearGradient id="composer" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#171717"/>
+      <stop offset="100%" stop-color="#0b0b0b"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="28" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="1000" fill="#000000"/>
+
+  <!-- App window -->
+  <rect x="80" y="40" width="1440" height="880" rx="30" fill="url(#glow)" stroke="#2e2e2e" stroke-width="2"/>
+
+  <!-- Title bar -->
+  <circle cx="116" cy="74" r="6" fill="#3a3a3a"/>
+  <circle cx="138" cy="74" r="6" fill="#3a3a3a"/>
+  <circle cx="160" cy="74" r="6" fill="#3a3a3a"/>
+  <text x="800" y="80" text-anchor="middle" fill="#898989" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" letter-spacing="2.5">GOLEMCODE</text>
+  <rect x="1398" y="61" width="46" height="26" rx="13" fill="#121212" stroke="#2b2b2b"/>
+  <circle cx="1413" cy="74" r="4" fill="#898989"/>
+  <path d="M1420 74h12" stroke="#535353" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Sidebar -->
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="116" y="150" fill="#F3F3F3" font-size="22" font-weight="650">Projects</text>
+    <circle cx="326" cy="142" r="15" fill="#111111" stroke="#2b2b2b"/>
+    <path d="M326 135v14M319 142h14" stroke="#898989" stroke-width="2" stroke-linecap="round"/>
+
+    <rect x="108" y="170" width="224" height="42" rx="13" fill="#101010" stroke="#242424"/>
+    <circle cx="132" cy="191" r="5" fill="none" stroke="#898989" stroke-width="2"/>
+    <path d="M136 195l5 5" stroke="#898989" stroke-width="2" stroke-linecap="round"/>
+    <text x="152" y="196" fill="#898989" font-size="15">Search chats</text>
+
+    <!-- Project row -->
+    <rect x="102" y="236" width="236" height="44" rx="13" fill="#0e0e0e"/>
+    <path d="M120 251h8l4 4h12v14h-24z" fill="none" stroke="#BEBEBE" stroke-width="2" stroke-linejoin="round"/>
+    <text x="156" y="264" fill="#F3F3F3" font-size="17" font-weight="600">golemcode</text>
+    <path d="M314 256l5 5 5-5" fill="none" stroke="#898989" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Chat rows -->
+    <rect x="118" y="292" width="218" height="62" rx="14" fill="#151515" stroke="#2c2c2c"/>
+    <circle cx="138" cy="315" r="4.5" fill="#3fbf72"/>
+    <text x="156" y="319" fill="#F3F3F3" font-size="16" font-weight="550">Calmer README</text>
+    <text x="156" y="340" fill="#898989" font-size="13">now · 12s</text>
+
+    <circle cx="138" cy="385" r="4.5" fill="#3fbf72"/>
+    <text x="156" y="389" fill="#BEBEBE" font-size="16">Workspace connectors</text>
+    <text x="156" y="409" fill="#6f6f6f" font-size="13">4m · 1 file changed</text>
+
+    <circle cx="138" cy="451" r="7" fill="none" stroke="#3fbf72" stroke-width="2.5" stroke-dasharray="4 3"/>
+    <text x="156" y="455" fill="#BEBEBE" font-size="16">Refactor agents panel</text>
+    <text x="156" y="475" fill="#6f6f6f" font-size="13">Working · 2m</text>
+
+    <text x="120" y="540" fill="#6f6f6f" font-size="13" letter-spacing="1.5">DRAFTS</text>
+    <text x="120" y="570" fill="#898989" font-size="15">Voice polish notes</text>
+
+    <!-- Sidebar footer -->
+    <circle cx="128" cy="866" r="7" fill="none" stroke="#898989" stroke-width="2"/>
+    <text x="150" y="871" fill="#BEBEBE" font-size="15">Usage</text>
+    <circle cx="128" cy="898" r="7" fill="none" stroke="#898989" stroke-width="2"/>
+    <text x="150" y="903" fill="#BEBEBE" font-size="15">Settings</text>
+  </g>
+
+  <!-- Main chat -->
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="420" y="158" fill="#F3F3F3" font-size="27" font-weight="650">Build a calmer README</text>
+    <text x="420" y="186" fill="#898989" font-size="15">golemcode · Full access</text>
+
+    <!-- User message -->
+    <rect x="786" y="214" width="378" height="58" rx="22" fill="#1b1b1b" stroke="#292929"/>
+    <text x="814" y="249" fill="#F3F3F3" font-size="17">Make GolemCode feel unmistakably quiet.</text>
+
+    <!-- Assistant reply -->
+    <circle cx="432" cy="322" r="12" fill="#171717" stroke="#3a3a3a"/>
+    <path d="M426 322c3-7 9-7 12 0M432 315v14" stroke="#BEBEBE" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="454" y="328" fill="#BEBEBE" font-size="16" font-weight="600">Golem</text>
+    <rect x="420" y="350" width="596" height="11" rx="5.5" fill="#2a2a2a"/>
+    <rect x="420" y="374" width="542" height="11" rx="5.5" fill="#242424"/>
+    <rect x="420" y="398" width="498" height="11" rx="5.5" fill="#202020"/>
+
+    <!-- Tool result cards -->
+    <rect x="420" y="438" width="610" height="76" rx="18" fill="#101010" stroke="#262626"/>
+    <rect x="438" y="454" width="44" height="44" rx="12" fill="#181818" stroke="#2c2c2c"/>
+    <path d="M452 476h16M460 468v16" stroke="#BEBEBE" stroke-width="2" stroke-linecap="round"/>
+    <text x="498" y="472" fill="#F3F3F3" font-size="16" font-weight="550">Edited README.md</text>
+    <text x="498" y="496" fill="#898989" font-size="14">Unified diff · click to open</text>
+    <text x="920" y="482" fill="#3fbf72" font-size="16" font-weight="600">+128</text>
+    <text x="974" y="482" fill="#d26c6c" font-size="16" font-weight="600">−12</text>
+
+    <rect x="420" y="528" width="488" height="68" rx="18" fill="#101010" stroke="#262626"/>
+    <path d="M444 551l7 7 12-14" fill="none" stroke="#3fbf72" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="478" y="562" fill="#BEBEBE" font-size="16">npm test</text>
+    <text x="828" y="562" fill="#3fbf72" font-size="15" font-weight="600">passed</text>
+
+    <rect x="420" y="620" width="558" height="11" rx="5.5" fill="#242424"/>
+    <rect x="420" y="644" width="472" height="11" rx="5.5" fill="#1e1e1e"/>
+
+    <!-- Thinking row -->
+    <path d="M424 694l5 5 5-5" fill="none" stroke="#898989" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="442" y="702" fill="#898989" font-size="15">Thought for 12s</text>
+    <rect x="552" y="690" width="72" height="8" rx="4" fill="#1f1f1f"/>
+
+    <!-- Composer -->
+    <rect x="462" y="752" width="718" height="130" rx="30" fill="url(#composer)" stroke="#3a3a3a" stroke-width="1.5" filter="url(#shadow)"/>
+    <text x="498" y="798" fill="#BEBEBE" font-size="20">What should Golem do?</text>
+    <rect x="498" y="758" width="2" height="48" fill="#F3F3F3"/>
+
+    <rect x="494" y="838" width="112" height="32" rx="16" fill="#161616" stroke="#303030"/>
+    <circle cx="512" cy="854" r="4" fill="#3fbf72"/>
+    <text x="523" y="859" fill="#BEBEBE" font-size="13">Full access</text>
+
+    <rect x="618" y="838" width="146" height="32" rx="16" fill="#161616" stroke="#303030"/>
+    <text x="636" y="859" fill="#BEBEBE" font-size="13">OpenCode Go</text>
+    <path d="M742 851l4 4 4-4" fill="none" stroke="#898989" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <circle cx="1084" cy="854" r="17" fill="#161616" stroke="#303030"/>
+    <rect x="1078" y="845" width="12" height="17" rx="6" fill="none" stroke="#BEBEBE" stroke-width="2"/>
+    <path d="M1084 862v5" stroke="#BEBEBE" stroke-width="2" stroke-linecap="round"/>
+
+    <circle cx="1136" cy="854" r="20" fill="#F3F3F3"/>
+    <path d="M1136 863v-18M1128 853l8-8 8 8" fill="none" stroke="#000000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Floating thread panel -->
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <rect x="1216" y="150" width="274" height="650" rx="26" fill="url(#glass)" stroke="#363636" filter="url(#shadow)"/>
+    <text x="1244" y="192" fill="#F3F3F3" font-size="19" font-weight="650">Thread</text>
+    <circle cx="1426" cy="185" r="14" fill="#171717" stroke="#303030"/>
+    <path d="M1420 185h12M1426 179v12" stroke="#898989" stroke-width="2" stroke-linecap="round"/>
+
+    <text x="1244" y="238" fill="#898989" font-size="12" letter-spacing="1.8">SUMMARY</text>
+    <rect x="1244" y="254" width="212" height="9" rx="4.5" fill="#2b2b2b"/>
+    <rect x="1244" y="274" width="190" height="9" rx="4.5" fill="#242424"/>
+    <rect x="1244" y="294" width="204" height="9" rx="4.5" fill="#212121"/>
+
+    <path d="M1244 334h216" stroke="#292929"/>
+    <text x="1244" y="372" fill="#898989" font-size="12" letter-spacing="1.8">AGENTS</text>
+    <circle cx="1456" cy="367" r="10" fill="#171717" stroke="#303030"/>
+    <path d="M1452 367h8M1456 363v8" stroke="#898989" stroke-width="1.6" stroke-linecap="round"/>
+
+    <!-- Agent 1 -->
+    <rect x="1234" y="392" width="238" height="88" rx="17" fill="#141414" stroke="#2d2d2d"/>
+    <circle cx="1258" cy="424" r="8" fill="none" stroke="#3fbf72" stroke-width="2.6" stroke-dasharray="5 3"/>
+    <text x="1278" y="429" fill="#F3F3F3" font-size="15" font-weight="550">Refactor agents panel</text>
+    <text x="1278" y="451" fill="#898989" font-size="13">Working · 2m</text>
+    <rect x="1346" y="457" width="104" height="20" rx="10" fill="#1b2a20" stroke="#2f5a3e"/>
+    <text x="1398" y="471" text-anchor="middle" fill="#79d49b" font-size="11" font-weight="600">TAKE OVER</text>
+
+    <!-- Agent 2 -->
+    <rect x="1234" y="494" width="238" height="84" rx="17" fill="#111111" stroke="#252525"/>
+    <circle cx="1258" cy="524" r="4.5" fill="#3fbf72"/>
+    <text x="1278" y="529" fill="#BEBEBE" font-size="15">Sidebar search polish</text>
+    <text x="1278" y="551" fill="#898989" font-size="13">Idle · 4 files</text>
+
+    <!-- Agent 3 -->
+    <rect x="1234" y="592" width="238" height="84" rx="17" fill="#111111" stroke="#252525"/>
+    <circle cx="1258" cy="622" r="4.5" fill="#3fbf72"/>
+    <text x="1278" y="627" fill="#BEBEBE" font-size="15">Voice pill v2</text>
+    <text x="1278" y="649" fill="#898989" font-size="13">Done · hand off</text>
+    <path d="M1418 618l12-12M1424 606h6v6" fill="none" stroke="#898989" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <text x="1244" y="744" fill="#6f6f6f" font-size="12" letter-spacing="1.2">All work stays in this project</text>
+  </g>
+
+  <text x="800" y="966" text-anchor="middle" fill="#6f6f6f" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" letter-spacing="2.2">SCREENSHOT PLACEHOLDER  ·  REPLACE assets/readme/hero.svg</text>
+</svg>

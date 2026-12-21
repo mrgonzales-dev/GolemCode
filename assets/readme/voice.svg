@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" role="img" aria-label="GolemCode local voice input screenshot placeholder">
+  <defs>
+    <radialGradient id="glow" cx="66%" cy="35%" r="72%">
+      <stop offset="0%" stop-color="#1d1d1d"/>
+      <stop offset="55%" stop-color="#080808"/>
+      <stop offset="100%" stop-color="#000000"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1c1c1c" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="#0c0c0c" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="pill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#242424"/>
+      <stop offset="100%" stop-color="#101010"/>
+    </linearGradient>
+    <linearGradient id="composer" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#181818"/>
+      <stop offset="100%" stop-color="#0c0c0c"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="26" flood-color="#000000" flood-opacity="0.62"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="1000" fill="#000000"/>
+  <rect x="70" y="38" width="1460" height="880" rx="30" fill="url(#glow)" stroke="#2c2c2c" stroke-width="2"/>
+
+  <circle cx="108" cy="72" r="6" fill="#3a3a3a"/>
+  <circle cx="130" cy="72" r="6" fill="#3a3a3a"/>
+  <circle cx="152" cy="72" r="6" fill="#3a3a3a"/>
+  <text x="800" y="78" text-anchor="middle" fill="#898989" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" letter-spacing="2.4">GOLEMCODE</text>
+
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <!-- Main chat behind voice -->
+    <text x="150" y="170" fill="#F3F3F3" font-size="27" font-weight="650">Voice input</text>
+    <text x="150" y="198" fill="#898989" font-size="15">Local dictation · Private by default</text>
+
+    <rect x="640" y="236" width="330" height="56" rx="21" fill="#1b1b1b" stroke="#292929"/>
+    <text x="666" y="270" fill="#F3F3F3" font-size="16">Let's ship this quietly.</text>
+
+    <circle cx="162" cy="342" r="12" fill="#171717" stroke="#3a3a3a"/>
+    <path d="M156 342c3-7 9-7 12 0M162 335v14" stroke="#BEBEBE" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="184" y="348" fill="#BEBEBE" font-size="16" font-weight="600">Golem</text>
+    <rect x="150" y="370" width="540" height="11" rx="5.5" fill="#2a2a2a"/>
+    <rect x="150" y="394" width="480" height="11" rx="5.5" fill="#232323"/>
+    <rect x="150" y="418" width="512" height="11" rx="5.5" fill="#1e1e1e"/>
+
+    <rect x="150" y="458" width="560" height="76" rx="18" fill="#101010" stroke="#262626"/>
+    <rect x="168" y="474" width="44" height="44" rx="12" fill="#181818" stroke="#2c2c2c"/>
+    <path d="M182 496h16M190 488v16" stroke="#BEBEBE" stroke-width="2" stroke-linecap="round"/>
+    <text x="228" y="492" fill="#F3F3F3" font-size="16" font-weight="550">Saved composer voice state</text>
+    <text x="228" y="514" fill="#898989" font-size="13">No audio or transcript leaves this computer</text>
+
+    <rect x="150" y="560" width="500" height="11" rx="5.5" fill="#222222"/>
+    <rect x="150" y="584" width="420" height="11" rx="5.5" fill="#1b1b1b"/>
+
+    <!-- Floating voice pill -->
+    <g filter="url(#shadow)">
+      <rect x="250" y="652" width="620" height="82" rx="41" fill="url(#pill)" stroke="#484848" stroke-width="1.5"/>
+    </g>
+    <!-- Waveform -->
+    <g fill="#F3F3F3">
+      <rect x="292" y="684" width="5" height="18" rx="2.5" opacity="0.55"/>
+      <rect x="306" y="675" width="5" height="36" rx="2.5" opacity="0.75"/>
+      <rect x="320" y="666" width="5" height="54" rx="2.5"/>
+      <rect x="334" y="678" width="5" height="30" rx="2.5" opacity="0.8"/>
+      <rect x="348" y="670" width="5" height="46" rx="2.5"/>
+      <rect x="362" y="660" width="5" height="66" rx="2.5"/>
+      <rect x="376" y="674" width="5" height="38" rx="2.5" opacity="0.85"/>
+      <rect x="390" y="664" width="5" height="58" rx="2.5"/>
+      <rect x="404" y="652" width="5" height="82" rx="2.5"/>
+      <rect x="418" y="666" width="5" height="54" rx="2.5"/>
+      <rect x="432" y="676" width="5" height="34" rx="2.5" opacity="0.8"/>
+      <rect x="446" y="663" width="5" height="60" rx="2.5"/>
+      <rect x="460" y="672" width="5" height="42" rx="2.5" opacity="0.85"/>
+      <rect x="474" y="680" width="5" height="26" rx="2.5" opacity="0.7"/>
+      <rect x="488" y="670" width="5" height="46" rx="2.5" opacity="0.9"/>
+      <rect x="502" y="678" width="5" height="30" rx="2.5" opacity="0.65"/>
+    </g>
+    <text x="540" y="688" fill="#F3F3F3" font-size="17" font-weight="600">Listening…</text>
+    <text x="540" y="710" fill="#898989" font-size="13">Esc to cancel</text>
+    <text x="816" y="699" text-anchor="end" fill="#BEBEBE" font-size="14" font-variant-numeric="tabular-nums">0:04</text>
+
+    <!-- Composer -->
+    <rect x="176" y="774" width="768" height="112" rx="30" fill="url(#composer)" stroke="#3a3a3a" stroke-width="1.5" filter="url(#shadow)"/>
+    <text x="212" y="818" fill="#F3F3F3" font-size="19">Let's ship this quietly.</text>
+    <rect x="432" y="798" width="2" height="24" fill="#F3F3F3"/>
+
+    <rect x="208" y="848" width="114" height="30" rx="15" fill="#171717" stroke="#303030"/>
+    <circle cx="226" cy="863" r="4" fill="#3fbf72"/>
+    <text x="237" y="868" fill="#BEBEBE" font-size="12">Full access</text>
+
+    <!-- Mic active -->
+    <circle cx="860" cy="862" r="18" fill="#1d2a22" stroke="#3fbf72" stroke-width="1.5"/>
+    <rect x="854" y="851" width="12" height="18" rx="6" fill="none" stroke="#79d49b" stroke-width="2"/>
+    <path d="M860 869v4" stroke="#79d49b" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="910" cy="862" r="20" fill="#F3F3F3"/>
+    <path d="M910 871v-18M902 861l8-8 8 8" fill="none" stroke="#000000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Settings card -->
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <rect x="1038" y="128" width="446" height="760" rx="30" fill="url(#glass)" stroke="#3b3b3b" stroke-width="1.5" filter="url(#shadow)"/>
+    <text x="1072" y="176" fill="#F3F3F3" font-size="21" font-weight="650">Settings</text>
+    <circle cx="1446" cy="168" r="14" fill="#171717" stroke="#303030"/>
+    <path d="M1441 163l10 10M1451 163l-10 10" stroke="#898989" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- Settings nav -->
+    <rect x="1058" y="204" width="114" height="36" rx="11" fill="#111111"/>
+    <text x="1078" y="227" fill="#898989" font-size="14">General</text>
+    <rect x="1058" y="248" width="114" height="36" rx="11" fill="#1a1a1a" stroke="#303030"/>
+    <text x="1078" y="271" fill="#F3F3F3" font-size="14" font-weight="600">Voice</text>
+    <text x="1078" y="315" fill="#898989" font-size="14">About</text>
+
+    <!-- Voice settings content -->
+    <text x="1198" y="222" fill="#F3F3F3" font-size="19" font-weight="650">Voice</text>
+    <text x="1198" y="246" fill="#898989" font-size="13">On-device dictation</text>
+
+    <rect x="1194" y="270" width="258" height="58" rx="16" fill="#141414" stroke="#2b2b2b"/>
+    <text x="1214" y="294" fill="#F3F3F3" font-size="14" font-weight="550">Enable dictation</text>
+    <text x="1214" y="313" fill="#898989" font-size="12">No cloud service or API key</text>
+    <rect x="1394" y="288" width="42" height="24" rx="12" fill="#2f6a48"/>
+    <circle cx="1424" cy="300" r="8" fill="#F3F3F3"/>
+
+    <text x="1198" y="364" fill="#898989" font-size="12" letter-spacing="1.5">SPEECH MODEL</text>
+
+    <rect x="1194" y="380" width="258" height="104" rx="18" fill="#181818" stroke="#3b3b3b" stroke-width="1.5"/>
+    <circle cx="1218" cy="404" r="5" fill="#3fbf72"/>
+    <text x="1232" y="409" fill="#F3F3F3" font-size="14" font-weight="600">Parakeet Unified English</text>
+    <text x="1214" y="432" fill="#BEBEBE" font-size="13">0.6B · Fast · English</text>
+    <rect x="1214" y="448" width="102" height="24" rx="12" fill="#1a251f" stroke="#2f5a3e"/>
+    <text x="1265" y="464" text-anchor="middle" fill="#79d49b" font-size="11" font-weight="650">DOWNLOADED</text>
+
+    <rect x="1194" y="498" width="258" height="68" rx="18" fill="#111111" stroke="#282828"/>
+    <circle cx="1218" cy="522" r="5" fill="none" stroke="#898989" stroke-width="1.8"/>
+    <text x="1232" y="527" fill="#BEBEBE" font-size="14">Canary 180M Flash</text>
+    <text x="1214" y="549" fill="#898989" font-size="12">Fast · Multilingual</text>
+
+    <rect x="1194" y="580" width="258" height="68" rx="18" fill="#111111" stroke="#282828"/>
+    <circle cx="1218" cy="604" r="5" fill="none" stroke="#898989" stroke-width="1.8"/>
+    <text x="1232" y="609" fill="#BEBEBE" font-size="14">Nemotron Streaming 3.5</text>
+    <text x="1214" y="631" fill="#898989" font-size="12">Streaming · English</text>
+
+    <rect x="1194" y="678" width="258" height="74" rx="18" fill="#101010" stroke="#262626"/>
+    <rect x="1214" y="694" width="260" height="8" rx="4" fill="#1f1f1f"/>
+    <text x="1214" y="724" fill="#898989" font-size="12">Models stay under your user data folder.</text>
+    <text x="1214" y="742" fill="#898989" font-size="12">Recordings are capped at 5 minutes.</text>
+
+    <rect x="1194" y="786" width="174" height="34" rx="17" fill="#161616" stroke="#303030"/>
+    <text x="1281" y="808" text-anchor="middle" fill="#BEBEBE" font-size="12">Ctrl / Cmd + Shift + D</text>
+  </g>
+
+  <text x="800" y="966" text-anchor="middle" fill="#6f6f6f" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" letter-spacing="2.2">SCREENSHOT PLACEHOLDER  ·  REPLACE assets/readme/voice.svg</text>
+</svg>
