@@ -71,8 +71,10 @@ export function workspaceThread(chat, record, isDraft = false) {
     summary: typeof record.summary === 'string' ? record.summary : '',
     summaryUpdated: record.summaryUpdated ?? null,
     selection: record.selection ?? null,
-    summaryRegenerating: Boolean(chat.summaryRegenerations?.has?.(record.id)),
-    titleRegenerating: Boolean(chat.titleRegenerations?.has?.(record.id)),
+    summaryRegenerating: Boolean(
+      chat.summaryRegenerations?.has?.(record.id) || chat.nodeUpdates?.has?.(record.id),
+    ),
+    titleRegenerating: Boolean(chat.titleRegenerations?.has?.(record.id) || chat.nodeUpdates?.has?.(record.id)),
     summaryHasContext: hasSessionSummaryContext(record, { agents: agentSummaries }),
     titleHasContext: hasCompletedSummaryContext(record),
     changes: chat.workspaceChanges?.(record) ?? { files: 0, additions: 0, deletions: 0 },

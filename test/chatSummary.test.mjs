@@ -422,3 +422,104 @@ test('stale summary completion after removing the thread is skipped and cannot w
   );
   stored.close();
 });
+
+test('updateNode makes one combined call and updates title and summary atomically', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, {
+    selection,
+    turns: [completedTurn()],
+    title: 'Old title',
+    summary: 'Old summary',
+    summaryUpdated: 99,
+  });
+  const harness = makeHarness({
+    generateText: async () =>
+      JSON.stringify({ title: 'Login retry fix', summary: 'Fixing the login retry queue.' }),
+  });
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const result = await chat.updateNode('root');
+  assert.equal(result.status, 'updated');
+  assert.equal(result.title, 'Login retry fix');
+  assert.equal(result.summary, 'Fixing the login retry queue.');
+  assert.equal(harness.calls.generated.length, 1);
+  assert.match(harness.calls.generated[0].prompt, /"title"/);
+  assert.match(harness.calls.generated[0].prompt, /"summary"/);
+
+  const record = chat.records.find((entry) => entry.id === 'root');
+  assert.equal(record.title, 'Login retry fix');
+  assert.equal(record.titleSource, 'generated');
+  assert.equal(record.summary, 'Fixing the login retry queue.');
+  assert.equal(typeof record.summaryUpdated, 'number');
+  assert.notEqual(record.summaryUpdated, 99);
+  assert.equal(chat.snapshot().summaryRegenerating, false);
+  assert.equal(chat.snapshot().titleRegenerating, false);
+});
+
+test('updateNode malformed response leaves old title and summary untouched', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, {
+    selection,
+    turns: [completedTurn()],
+    title: 'Old title',
+    summary: 'Old summary',
+    summaryUpdated: 99,
+  });
+  const harness = makeHarness({ generateText: async () => '{"title":"Only a title"}' });
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const result = await chat.updateNode('root');
+  assert.equal(result.status, 'failed');
+  assert.match(result.message, /Could not update/);
+  const record = chat.records.find((entry) => entry.id === 'root');
+  assert.equal(record.title, 'Old title');
+  assert.equal(record.summary, 'Old summary');
+  assert.equal(record.summaryUpdated, 99);
+  assert.equal(harness.calls.generated.length, 1);
+  assert.equal(chat.snapshot().summaryRegenerating, false);
+  assert.equal(chat.snapshot().titleRegenerating, false);
+});
+
+test('updateNode guards overlap and exposes combined loading flags', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, { selection, turns: [completedTurn()] });
+  let resolveText;
+  const harness = makeHarness({
+    generateText: () =>
+      new Promise((resolve) => {
+        resolveText = resolve;
+      }),
+  });
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const pending = chat.updateNode('root');
+  await settleUntil(() => chat.snapshot().summaryRegenerating === true);
+  assert.equal(chat.snapshot().summaryRegenerating, true);
+  assert.equal(chat.snapshot().titleRegenerating, true);
+  const thread = chat.snapshot().workspace.threads.find((entry) => entry.id === 'root');
+  assert.equal(thread.summaryRegenerating, true);
+  assert.equal(thread.titleRegenerating, true);
+  assert.equal((await chat.updateNode('root')).status, 'busy');
+  assert.equal((await chat.regenerateSummary('root')).status, 'busy');
+  assert.equal((await chat.regenerateTitle('root')).status, 'busy');
+  assert.equal(harness.calls.generated.length, 1);
+
+  resolveText(JSON.stringify({ title: 'Fresh title', summary: 'Fresh summary.' }));
+  const result = await pending;
+  assert.equal(result.status, 'updated');
+  assert.equal(chat.snapshot().summaryRegenerating, false);
+  assert.equal(chat.snapshot().titleRegenerating, false);
+  assert.equal(harness.calls.generated.length, 1);
+});

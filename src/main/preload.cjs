@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('golem', {
   rename: (id, title) => call('chat:rename', { id, title }),
   regenerateSummary: (id) => call('chat:regenerate-summary', id),
   regenerateTitle: (id) => call('chat:regenerate-title', id),
+  updateNode: (id) => call('chat:update-node', id),
   recoverStorage: () => call('chat:recover-storage'),
   pickFiles: (limit) => call('chat:pick-files', limit),
   media: (id) => call('chat:media', id),

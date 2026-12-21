@@ -58,6 +58,7 @@ import {
   sanitizeSessionSummary,
 } from './summary.mjs';
 import { searchChats as searchRecords } from './search.mjs';
+import { buildNodeUpdatePrompt, parseNodeUpdate } from './nodeUpdate.js';
 import { workspaceSnapshot } from './workspace.mjs';
 import { buildTitlePrompt, hasEnoughTitleContext, sanitizeGeneratedTitle } from './titles.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
@@ -99,6 +100,7 @@ export class Chat {
     this.closing = false;
     this.pendingResumes = new Set();
     this.summaryRegenerations = new Map();
+    this.nodeUpdates = new Map();
     this.summaryAutoAttempts = new Set();
     this.summaryIdleTimers = new Map();
     this.changeStatsCache = new WeakMap();
@@ -242,6 +244,7 @@ export class Chat {
       this.selectedAgentId = null;
       this.pendingResumes = new Set();
       this.summaryRegenerations = new Map();
+      this.nodeUpdates = new Map();
       this.summaryAutoAttempts = new Set();
       this.summaryIdleTimers = new Map();
       this.changeStatsCache = new WeakMap();
@@ -287,8 +290,9 @@ export class Chat {
       activeAgent,
       selectedAgentId: activeAgent?.id ?? null,
       agents: agentsForRoot(this, this.current.id).map((agent) => agentSummary(this, agent)),
-      summaryRegenerating: this.summaryRegenerations.has(this.current.id),
-      titleRegenerating: this.titleRegenerations.has(this.current.id),
+      summaryRegenerating:
+        this.summaryRegenerations.has(this.current.id) || this.nodeUpdates.has(this.current.id),
+      titleRegenerating: this.titleRegenerations.has(this.current.id) || this.nodeUpdates.has(this.current.id),
       titleHasContext: hasCompletedSummaryContext(this.current),
       projects: this.projects,
       drafts: projectDraftsForSnapshot(this),
@@ -488,6 +492,7 @@ export class Chat {
     this.pendingAgentInjections.clear();
     this.clearIdleSummaries();
     this.summaryRegenerations.clear();
+    this.nodeUpdates.clear();
     this.summaryAutoAttempts.clear();
     this.titleRegenerations.clear();
     this.titleAutoAttempted.clear();
@@ -521,6 +526,7 @@ export class Chat {
     this.pendingAgentInjections.clear();
     this.clearIdleSummaries();
     this.summaryRegenerations.clear();
+    this.nodeUpdates.clear();
     this.summaryAutoAttempts.clear();
     this.changeStatsCache = new WeakMap();
     this.store?.close();
@@ -635,7 +641,7 @@ export class Chat {
     if (automatic && record.titleSource !== 'initial') {
       return { outcome: { status: 'skipped', title: record.title }, done: null };
     }
-    if (this.titleRegenerations.has(chatId)) {
+    if (this.titleRegenerations.has(chatId) || this.nodeUpdates?.has(chatId)) {
       return { outcome: { status: 'busy', title: record.title }, done: null };
     }
     if (!hasEnoughTitleContext(record)) {
@@ -1001,6 +1007,110 @@ export class Chat {
     return compact(this, model);
   }
 
+  async updateNode(chatId) {
+    const record = this.summaryRootRecord(chatId);
+    const currentTitle = record?.title ?? '';
+    const currentSummary = typeof record?.summary === 'string' ? record.summary : '';
+    if (this.closing) return { status: 'skipped', title: currentTitle, summary: currentSummary };
+    if (!record) return { status: 'failed', title: '', summary: '', message: 'Chat is unavailable.' };
+    if (
+      this.nodeUpdates?.has(record.id) ||
+      this.summaryRegenerations?.has(record.id) ||
+      this.titleRegenerations?.has(record.id)
+    ) {
+      return { status: 'busy', title: currentTitle, summary: currentSummary };
+    }
+    const agents = this.summaryAgents(record);
+    if (!hasSessionSummaryContext(record, { agents })) {
+      return {
+        status: 'failed',
+        title: currentTitle,
+        summary: currentSummary,
+        message: 'This thread needs some conversation before it can be updated.',
+      };
+    }
+    if (!hasEnoughTitleContext(record)) {
+      return {
+        status: 'failed',
+        title: currentTitle,
+        summary: currentSummary,
+        message: 'This chat needs a completed assistant reply before it can update the node.',
+      };
+    }
+    let selection;
+    try {
+      if (!record.selection) throw new Error('missing selection');
+      ({ selection } = this.resolveModel(record.selection));
+    } catch {
+      return {
+        status: 'failed',
+        title: currentTitle,
+        summary: currentSummary,
+        message: 'The model used by this chat is no longer available.',
+      };
+    }
+    if (typeof this.adapter.generateText !== 'function') {
+      return {
+        status: 'failed',
+        title: currentTitle,
+        summary: currentSummary,
+        message: 'This provider cannot update nodes.',
+      };
+    }
+    this.cancelIdleSummary(record.id);
+    const requestId = randomUUID();
+    const status = this.runs.has(record.id) || this.resumePendingFor(record) ? 'running' : undefined;
+    const prompt = buildNodeUpdatePrompt(record, { agents, status });
+    this.nodeUpdates.set(record.id, { requestId });
+    this.emit();
+    try {
+      const raw = await this.adapter.generateText({
+        directory: record.directory,
+        model: selection,
+        prompt,
+      });
+      const live = this.summaryRootRecord(record.id);
+      if (this.closing || !live || this.nodeUpdates.get(record.id)?.requestId !== requestId) {
+        return { status: 'skipped', title: live?.title ?? '', summary: live?.summary ?? '' };
+      }
+      const parsed = parseNodeUpdate(raw);
+      if (!parsed) {
+        return {
+          status: 'failed',
+          title: live.title ?? '',
+          summary: live.summary ?? '',
+          message: 'Could not update the node from the model response.',
+        };
+      }
+      const changed = parsed.title !== live.title || parsed.summary !== (live.summary ?? '');
+      live.title = parsed.title;
+      live.titleSource = 'generated';
+      live.summary = parsed.summary;
+      live.summaryUpdated = Date.now();
+      this.persistChat(live);
+      this.emit();
+      return {
+        status: changed ? 'updated' : 'unchanged',
+        title: live.title,
+        summary: live.summary,
+        requestId,
+      };
+    } catch (error) {
+      const live = this.summaryRootRecord(record.id);
+      return {
+        status: 'failed',
+        title: live?.title ?? currentTitle,
+        summary: live?.summary ?? currentSummary,
+        message: String(error?.message || 'Could not update the node.').slice(0, 300),
+      };
+    } finally {
+      if (this.nodeUpdates.get(record.id)?.requestId === requestId) {
+        this.nodeUpdates.delete(record.id);
+        if (!this.closing) this.emit();
+      }
+    }
+  }
+
   summaryRootRecord(chatId) {
     const persisted = this.records.find((record) => record.id === chatId);
     if (persisted) return persisted;
@@ -1086,8 +1196,14 @@ export class Chat {
       };
     }
     const existing = this.summaryRegenerations.get(record.id);
-    if (existing) {
-      return { outcome: { status: 'busy', summary: currentSummary, requestId: existing.requestId } };
+    if (existing || this.nodeUpdates?.has(record.id)) {
+      return {
+        outcome: {
+          status: 'busy',
+          summary: currentSummary,
+          ...(existing ? { requestId: existing.requestId } : {}),
+        },
+      };
     }
     if (!record.selection) {
       return {
