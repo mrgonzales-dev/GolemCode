@@ -6,10 +6,10 @@ export const MAX_FILES = 6;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT_BYTES = 128 * 1024;
 const imageSignatures = {
-  'image/png': bytes => bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
-  'image/jpeg': bytes => bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255,
-  'image/gif': bytes => /^GIF8[79]a/.test(bytes.subarray(0, 6).toString()),
-  'image/webp': bytes => bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP',
+  'image/png': (bytes) => bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+  'image/jpeg': (bytes) => bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255,
+  'image/gif': (bytes) => /^GIF8[79]a/.test(bytes.subarray(0, 6).toString()),
+  'image/webp': (bytes) => bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP',
 };
 
 export function prepareAttachments(attachments, supportsImages) {
@@ -23,7 +23,7 @@ export function prepareAttachments(attachments, supportsImages) {
     const bytes = Buffer.from(attachment.bytes);
     if (bytes.length > MAX_FILE_BYTES) throw new Error('Each image must be 5 MB or smaller.');
     names.push(name);
-    const mime = Object.keys(imageSignatures).find(type => imageSignatures[type](bytes));
+    const mime = Object.keys(imageSignatures).find((type) => imageSignatures[type](bytes));
     if (mime) {
       if (!supportsImages) throw new Error('This model does not accept images. Choose a vision-capable model.');
       files.push({ name, uri: 'data:' + mime + ';base64,' + bytes.toString('base64') });
@@ -33,8 +33,11 @@ export function prepareAttachments(attachments, supportsImages) {
     textBytes += bytes.length;
     if (textBytes > MAX_TEXT_BYTES) throw new Error('Attached text files must total 128 KB or less.');
     let text;
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-    catch { throw new Error(name + ' is not a UTF-8 text file or supported image.'); }
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error(name + ' is not a UTF-8 text file or supported image.');
+    }
     if (text.includes('\0')) throw new Error(name + ' is not a UTF-8 text file or supported image.');
     notes.push({ name, text });
   }
@@ -42,6 +45,20 @@ export function prepareAttachments(attachments, supportsImages) {
 }
 
 const sameModel = (a, b) => a?.providerID === b?.providerID && a?.id === b?.id;
+
+const TOOL_OUTPUT_LIMIT = 20_000;
+function toolOutput(content) {
+  if (!Array.isArray(content)) return undefined;
+  const text = content
+    .map((part) => {
+      if (part?.type === 'text') return part.text;
+      if (part?.type === 'file') return '[file: ' + (part.name || part.uri || 'attachment') + ']';
+      return undefined;
+    })
+    .filter(Boolean)
+    .join('\n');
+  return text ? text.slice(0, TOOL_OUTPUT_LIMIT) : undefined;
+}
 const finalStates = {
   'session.execution.succeeded': 'completed',
   'session.execution.failed': 'failed',
@@ -101,7 +118,7 @@ export class Chat {
     try {
       const data = JSON.parse(await readFile(this.path, 'utf8'));
       this.records = data.records;
-      this.current = this.records.find(chat => chat.id === data.current) ?? blank(this.current.directory);
+      this.current = this.records.find((chat) => chat.id === data.current) ?? blank(this.current.directory);
       for (const chat of this.records) {
         if (chat.permission) chat.permission = permissionLevel(chat.permission);
         for (const turn of chat.turns) {
@@ -125,9 +142,13 @@ export class Chat {
 
   snapshot() {
     return structuredClone({
-      current: this.current, models: this.models, version: this.version,
+      current: this.current,
+      models: this.models,
+      version: this.version,
       permissions: PERMISSION_LEVELS,
-      connection: this.connection, error: this.error, storageError: this.storageError,
+      connection: this.connection,
+      error: this.error,
+      storageError: this.storageError,
       busy: Boolean(this.run),
       history: this.records.map(({ id, title, updated, directory }) => ({ id, title, updated, directory })),
     });
@@ -140,21 +161,23 @@ export class Chat {
   save() {
     if (this.readOnlyRecords) return;
     const contents = JSON.stringify({ current: this.current.id, records: this.records });
-    this.saved = this.saved.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true });
-      const temp = this.path + '.tmp';
-      await writeFile(temp, contents, { mode: 0o600 });
-      await rename(temp, this.path);
-      this.storageError = undefined;
-    }).catch(() => {
-      this.storageError = 'Could not save chat history to disk.';
-      this.emit();
-    });
+    this.saved = this.saved
+      .then(async () => {
+        await mkdir(dirname(this.path), { recursive: true });
+        const temp = this.path + '.tmp';
+        await writeFile(temp, contents, { mode: 0o600 });
+        await rename(temp, this.path);
+        this.storageError = undefined;
+      })
+      .catch(() => {
+        this.storageError = 'Could not save chat history to disk.';
+        this.emit();
+      });
   }
 
   async refresh() {
     const directory = this.current.directory;
-    const ticket = this.catalogTicket = Symbol();
+    const ticket = (this.catalogTicket = Symbol());
     this.connection = 'connecting';
     this.error = undefined;
     this.emit();
@@ -174,7 +197,7 @@ export class Chat {
 
   open(id, directory) {
     if (this.run) throw new Error('Stop the running turn before changing chats.');
-    const chat = id ? this.records.find(record => record.id === id) : blank(directory || this.current.directory);
+    const chat = id ? this.records.find((record) => record.id === id) : blank(directory || this.current.directory);
     if (!chat) throw new Error('Chat is unavailable.');
     const changed = chat.directory !== this.current.directory;
     this.current = chat;
@@ -185,12 +208,39 @@ export class Chat {
     } else this.emit();
   }
 
+  remove(id) {
+    if (this.run && id === this.current.id) throw new Error('Stop the running turn before deleting this chat.');
+    const index = this.records.findIndex((record) => record.id === id);
+    if (index === -1) throw new Error('Chat is unavailable.');
+    const wasCurrent = this.records[index].id === this.current.id;
+    this.records.splice(index, 1);
+    this.save();
+    if (wasCurrent) this.open(this.records[0]?.id ?? null, this.current.directory);
+    else this.emit();
+  }
+
+  rename(id, title) {
+    const chat = this.records.find((record) => record.id === id);
+    if (!chat) throw new Error('Chat is unavailable.');
+    const clean = String(title ?? '')
+      .trim()
+      .replace(/\s+/g, ' ');
+    if (!clean || clean.length > 80) throw new Error('Name the chat in under 80 characters.');
+    chat.title = clean;
+    this.save();
+    this.emit();
+  }
+
   pick(selection) {
-    const model = this.models.find(entry => sameModel(entry, selection));
+    if (this.run) throw new Error('Stop the running turn before changing models.');
+    const model = this.models.find((entry) => sameModel(entry, selection));
     if (!model) throw new Error('Choose an available model.');
-    if (selection.variant && !model.variants.includes(selection.variant)) throw new Error('This effort is unavailable.');
+    if (selection.variant && !model.variants.includes(selection.variant))
+      throw new Error('This effort is unavailable.');
     this.current.selection = {
-      providerID: model.providerID, id: model.id, ...(selection.variant ? { variant: selection.variant } : {}),
+      providerID: model.providerID,
+      id: model.id,
+      ...(selection.variant ? { variant: selection.variant } : {}),
     };
     this.save();
     this.emit();
@@ -200,6 +250,7 @@ export class Chat {
     const normalized = LEGACY_PERMISSIONS[level] ?? level;
     if (!PERMISSION_RULES[normalized]) throw new Error('Unknown permission level.');
     this.current.permission = normalized;
+    this.error = undefined;
     this.save();
     if (this.current.session) {
       try {
@@ -213,37 +264,52 @@ export class Chat {
 
   async send({ text, attachments = [], model }) {
     if (this.run) throw new Error('A turn is already running.');
-    const entry = this.models.find(candidate => sameModel(candidate, model));
+    const entry = this.models.find((candidate) => sameModel(candidate, model));
     if (!entry) throw new Error('Choose an available model.');
     if (model.variant && !entry.variants.includes(model.variant)) throw new Error('This effort is unavailable.');
-    const selection = { providerID: entry.providerID, id: entry.id, ...(model.variant ? { variant: model.variant } : {}) };
+    const selection = {
+      providerID: entry.providerID,
+      id: entry.id,
+      ...(model.variant ? { variant: model.variant } : {}),
+    };
     const prompt = String(text ?? '').trim();
     if (prompt.length > 64_000) throw new Error('Keep the message under 64,000 characters.');
     const { files, names, context } = prepareAttachments(attachments, entry.images);
     if (!prompt && !names.length) throw new Error('Enter a message or attach a file.');
     const chat = this.current;
     const turn = {
-      id: randomUUID(), text: prompt, attachments: names, items: [],
-      status: 'running', model: entry.name, created: Date.now(),
+      id: randomUUID(),
+      text: prompt,
+      attachments: names,
+      items: [],
+      status: 'running',
+      model: entry.name,
+      created: Date.now(),
     };
     const run = { chat, turn, seen: new Set(), children: new Set(), dispatched: false, accepted: false };
     this.run = run;
     this.emit();
 
     try {
-      run.events = await this.adapter.connectEvents(event => this.event(run, event), error => {
-        run.lost = error;
-        if (run.accepted) void this.recover(run);
-      });
-      if (!chat.session) chat.session = await this.adapter.create(chat.directory, selection, permissionRules(chat.permission));
+      this.error = undefined;
+      run.events = await this.adapter.connectEvents(
+        (event) => this.event(run, event),
+        (error) => {
+          run.lost = error;
+          if (run.accepted) void this.recover(run);
+        },
+      );
+      if (!chat.session)
+        chat.session = await this.adapter.create(chat.directory, selection, permissionRules(chat.permission));
       else {
         try {
-          if (await this.adapter.active(chat.session)) throw new Error('OpenCode is still running this chat. Try again shortly.');
+          if (await this.adapter.active(chat.session))
+            throw new Error('OpenCode is still running this chat. Try again shortly.');
           await this.adapter.select(chat.session, selection);
           await this.adapter.setPermissions(chat.session, permissionRules(chat.permission));
         } catch (error) {
           if (error.status !== 404) throw error;
-          throw new Error('OpenCode could not find this session. Start a new chat to continue.');
+          chat.session = await this.adapter.create(chat.directory, selection, permissionRules(chat.permission));
         }
       }
       if (run.lost) throw run.lost;
@@ -256,7 +322,7 @@ export class Chat {
       chat.selection = selection;
       if (chat.turns.length === 1) chat.title = (prompt || names[0]).replace(/\s+/g, ' ').slice(0, 58);
       chat.updated = Date.now();
-      this.records = [chat, ...this.records.filter(record => record !== chat)];
+      this.records = [chat, ...this.records.filter((record) => record !== chat)];
       this.save();
       if (run.result) this.finish(run, ...run.result);
       else if (run.lost) void this.recover(run);
@@ -271,7 +337,11 @@ export class Chat {
   }
 
   async recover(run) {
-    try { await this.adapter.stop(run.chat.session); } catch { /* A lost process may already be gone. */ }
+    try {
+      await this.adapter.stop(run.chat.session);
+    } catch {
+      /* A lost process may already be gone. */
+    }
     this.finish(run, 'failed', 'The OpenCode event stream disconnected. Review the partial reply and try again.');
   }
 
@@ -287,7 +357,8 @@ export class Chat {
     run.turn.error = error;
     for (const item of run.turn.items) {
       if (item.status === 'pending' || item.status === 'running') {
-        item.status = status === 'completed' && (item.kind === 'tool' || item.kind === 'reasoning') ? 'completed' : 'stopped';
+        item.status =
+          status === 'completed' && (item.kind === 'tool' || item.kind === 'reasoning') ? 'completed' : 'stopped';
       }
       if (item.kind === 'reasoning' && item.finished === undefined) item.finished = run.turn.finished;
     }
@@ -310,15 +381,19 @@ export class Chat {
       run.seen.add(event.id);
     }
     if (root && Object.hasOwn(finalStates, type)) {
-      this.finish(run, finalStates[type], type === 'session.execution.failed'
-        ? String(data.error?.message || 'OpenCode could not complete this turn.').slice(0, 1500)
-        : undefined);
+      this.finish(
+        run,
+        finalStates[type],
+        type === 'session.execution.failed'
+          ? String(data.error?.message || 'OpenCode could not complete this turn.').slice(0, 1500)
+          : undefined,
+      );
       return;
     }
     const items = run.turn.items;
     if (root && ['session.text.delta', 'session.text.ended'].includes(type)) {
       const id = data.assistantMessageID + ':' + data.ordinal;
-      let item = items.find(item => item.id === id);
+      let item = items.find((item) => item.id === id);
       if (!item) {
         item = { id, kind: 'text', text: '' };
         items.push(item);
@@ -327,7 +402,7 @@ export class Chat {
       else if (typeof data.delta === 'string') item.text += data.delta;
     } else if (root && type.startsWith('session.reasoning.') && typeof data.assistantMessageID === 'string') {
       const id = 'reasoning:' + data.assistantMessageID + ':' + data.ordinal;
-      let item = items.find(item => item.id === id);
+      let item = items.find((item) => item.id === id);
       if (!item) {
         item = { id, kind: 'reasoning', text: '', status: 'running', created: event.created ?? Date.now() };
         items.push(item);
@@ -338,22 +413,42 @@ export class Chat {
         item.finished = event.created ?? Date.now();
       } else if (type === 'session.reasoning.delta' && typeof data.delta === 'string') item.text += data.delta;
     } else if (type.startsWith('session.tool.') && data.id) {
-      const id = 'tool:' + data.id;
-      let item = items.find(item => item.id === id);
+      const id = 'tool:' + session + ':' + data.id;
+      let item = items.find((item) => item.id === id);
       if (type === 'session.tool.input.started') {
         if (data.name === 'question') return;
         item = { id, kind: 'tool', name: data.name || 'Tool', status: 'running' };
         items.push(item);
-      } else if (item && type === 'session.tool.success') item.status = 'completed';
-      else if (item && type === 'session.tool.failed') item.status = 'failed';
-      else return;
+      }
+      if (!item) return;
+      if (type === 'session.tool.called') {
+        if (data.input !== undefined) item.input = data.input;
+      } else if (type === 'session.tool.input.ended') {
+        if (item.input === undefined) item.input = data.text;
+      } else if (type === 'session.tool.success') {
+        item.status = 'completed';
+        item.output = toolOutput(data.content);
+      } else if (type === 'session.tool.failed') {
+        item.status = 'failed';
+        item.error = typeof data.error?.message === 'string' ? data.error.message : 'Tool failed';
+        const partial = toolOutput(data.content);
+        if (partial) item.output = partial;
+      } else return;
     } else if (type === 'permission.asked') {
-      items.push({ id: data.id, kind: 'permission', session, name: data.action, resources: data.resources ?? [], status: 'pending' });
+      items.push({
+        id: data.id,
+        kind: 'permission',
+        session,
+        name: data.action,
+        resources: data.resources ?? [],
+        save: data.save ?? [],
+        status: 'pending',
+      });
     } else if (type === 'form.created') {
       const form = data.form;
       items.push({ id: form.id, kind: 'form', session, fields: form.fields, name: form.title, status: 'pending' });
     } else if (['permission.replied', 'form.replied', 'form.cancelled'].includes(type)) {
-      const item = items.find(item => item.id === (data.requestID ?? data.id));
+      const item = items.find((item) => item.id === (data.requestID ?? data.id));
       if (item) item.status = type === 'form.cancelled' || data.reply === 'reject' ? 'declined' : 'completed';
     } else return;
     // Deltas are frequent. Renderer updates are coalesced by the window transport.
@@ -371,9 +466,10 @@ export class Chat {
 
   async reply({ id, decision, answer }) {
     const run = this.run;
-    const item = run?.turn.items.find(item => item.id === id && item.status === 'pending');
+    const item = run?.turn.items.find((item) => item.id === id && item.status === 'pending');
     if (!item || !['form', 'permission'].includes(item.kind) || item.replying) return;
-    if (item.kind === 'permission' && !['once', 'reject'].includes(decision)) throw new Error('Select an approval decision.');
+    if (item.kind === 'permission' && !['once', 'always', 'reject'].includes(decision))
+      throw new Error('Select an approval decision.');
     if (item.kind === 'form' && answer !== null && (typeof answer !== 'object' || Array.isArray(answer))) {
       throw new Error('Enter an answer.');
     }

@@ -11,8 +11,20 @@ npm ci
 npm start
 ```
 
+For renderer development with hot reload, use `npm run dev` instead.
+
 GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENCODE_BIN` to use a specific executable. If the model list is empty, run `opencode`, use `/connect`, then refresh in GolemCode.
 
-Click **GOLEM CODE** to change the workspace, start a new chat, or open a previous conversation. Enter sends a message and Shift+Enter adds a line. Attach UTF-8 text files or paste, drop, or select images for a model that supports them. The conversation minimap appears when there are at least two turns.
+## Features
+
+- **Model picker** — provider rail, fuzzy search, and a docked effort column with per-model reasoning levels.
+- **Permission modes** — Supervised (asks before commands and edits), Auto-accept edits (edits apply freely, shell still asks), and Full access (approves everything and never asks the model questions). Stored per chat and applied to every turn.
+- **Thinking display** — reasoning streams inline as collapsible "Thought for Xs" rows with a live shimmer while running.
+- **Tool and permission activity** — shell commands, edits, and approval prompts render as timeline items you can approve or deny.
+- **Attachments** — attach UTF-8 text files, or paste, drop, or select images for a model that supports them.
+- **Chat history** — click **GOLEM CODE** to change the workspace, start a new chat, or reopen a previous conversation. Each chat keeps its own workspace, model, effort, and permission mode.
+- **Conversation minimap** — appears when a chat has at least two turns, with hover previews and keyboard navigation.
+
+Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat.
 
 Run `npm test` for the protocol and record tests and `npm run build` to build the renderer.

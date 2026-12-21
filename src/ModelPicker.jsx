@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Search } from 'lucide-react';
 
@@ -9,13 +9,18 @@ export function modelKey(model) {
 // OpenCode Go and OpenCode are the same provider surface for picking.
 const PROVIDER_ALIASES = { 'opencode-go': 'opencode' };
 const PROVIDER_LABELS = { opencode: 'OpenCode' };
-const providerGroup = providerID => PROVIDER_ALIASES[providerID] ?? providerID;
+const providerGroup = (providerID) => PROVIDER_ALIASES[providerID] ?? providerID;
 
 const EFFORT_LABELS = {
-  none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium',
-  high: 'High', xhigh: 'XHigh', max: 'Max',
+  none: 'None',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
 };
-const effortLabel = id => EFFORT_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+const effortLabel = (id) => EFFORT_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
 
 function groupProviders(models) {
   const groups = new Map();
@@ -31,7 +36,7 @@ function groupProviders(models) {
   return [...groups.values()];
 }
 
-const normalize = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const normalize = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 function tokenScore(field, token) {
   const index = field.indexOf(token);
@@ -73,41 +78,62 @@ function rankModels(models, query, labelFor) {
   if (!tokens.length) return models;
   return models
     .map((model, order) => ({ model, order, score: scoreModel(model, labelFor(model), tokens) }))
-    .filter(entry => entry.score !== null)
+    .filter((entry) => entry.score !== null)
     .sort((a, b) => a.score - b.score || a.order - b.order)
-    .map(entry => entry.model);
+    .map((entry) => entry.model);
 }
 
 // The OpenCode mark, from the T3 Code icon set (dark-surface variant).
 function OpenCodeIcon({ size = 20 }) {
-  return <svg width={size} height={size * 1.25} viewBox="0 0 32 40" aria-hidden="true">
-    <path d="M24 32H8V16H24V32Z" fill="#4B4646" />
-    <path d="M24 8H8V32H24V8ZM32 40H0V0H32V40Z" fill="#F1ECEC" />
-  </svg>;
+  return (
+    <svg width={size} height={size * 1.25} viewBox="0 0 32 40" aria-hidden="true">
+      <path d="M24 32H8V16H24V32Z" fill="#4B4646" />
+      <path d="M24 8H8V32H24V8ZM32 40H0V0H32V40Z" fill="#F1ECEC" />
+    </svg>
+  );
 }
 
 function providerInitials(label) {
   const words = label.split(/[\s\-_/]+/).filter(Boolean);
-  return (words.length > 1 ? words.slice(0, 2).map(word => word[0]).join('') : label.slice(0, 2)).toUpperCase();
+  return (
+    words.length > 1
+      ? words
+          .slice(0, 2)
+          .map((word) => word[0])
+          .join('')
+      : label.slice(0, 2)
+  ).toUpperCase();
 }
 
 function ProviderIcon({ group, label, size = 20 }) {
   if (group === 'opencode') return <OpenCodeIcon size={size} />;
-  return <span className="provider-badge" style={{ width: size, height: size, fontSize: Math.max(8, size * 0.45) }}>
-    {providerInitials(label)}
-  </span>;
+  return (
+    <span className="provider-badge" style={{ width: size, height: size, fontSize: Math.max(8, size * 0.45) }}>
+      {providerInitials(label)}
+    </span>
+  );
 }
 
 function moveBetweenRows(event) {
   const arrow = event.key === 'ArrowDown' || event.key === 'ArrowUp';
-  if (!arrow && (event.key.length !== 1 || event.key.trim() === '' || event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing)) return;
+  if (
+    !arrow &&
+    (event.key.length !== 1 ||
+      event.key.trim() === '' ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      event.nativeEvent.isComposing)
+  )
+    return;
   if (!event.currentTarget.contains(event.target)) return;
   const rows = [...event.currentTarget.querySelectorAll('[data-effort-row]:not(:disabled)')];
-  const index = rows.findIndex(row => row === event.currentTarget.ownerDocument.activeElement);
+  const index = rows.findIndex((row) => row === event.currentTarget.ownerDocument.activeElement);
   const next = arrow
     ? rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === 'ArrowDown' ? 1 : -1)))]
-    : [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find(row =>
-        row.dataset.effortLevel?.toLowerCase().startsWith(event.key.toLowerCase()));
+    : [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
+        row.dataset.effortLevel?.toLowerCase().startsWith(event.key.toLowerCase()),
+      );
   if (!next || next === event.currentTarget.ownerDocument.activeElement) return;
   event.preventDefault();
   event.stopPropagation();
@@ -115,14 +141,27 @@ function moveBetweenRows(event) {
   next.scrollIntoView({ block: 'nearest' });
 }
 
-function EffortRow({ id, label, isDefault, selected, tabStop, onPick, title }) {
-  return <button type="button" role="radio" aria-checked={selected} data-effort-row
-    data-effort-level={label} tabIndex={tabStop ? 0 : -1} className="effort-row" title={title}
-    onClick={onPick}>
-    <span className="effort-name">{label}</span>
-    {selected ? <Check size={14} aria-hidden="true" />
-      : isDefault ? <span className="effort-tag">Default</span> : null}
-  </button>;
+function EffortRow({ label, isDefault, selected, tabStop, onPick, title }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      data-effort-row
+      data-effort-level={label}
+      tabIndex={tabStop ? 0 : -1}
+      className="effort-row"
+      title={title}
+      onClick={onPick}
+    >
+      <span className="effort-name">{label}</span>
+      {selected ? (
+        <Check size={14} aria-hidden="true" />
+      ) : isDefault ? (
+        <span className="effort-tag">Default</span>
+      ) : null}
+    </button>
+  );
 }
 
 export function ModelPicker({ models, selected, variant, permission, permissions, onPick, onPermission, disabled }) {
@@ -132,6 +171,7 @@ export function ModelPicker({ models, selected, variant, permission, permissions
   const [rail, setRail] = useState(null);
   const [indicatorTop, setIndicatorTop] = useState(null);
   const [bodyHeight, setBodyHeight] = useState(346);
+  if (disabled && open) setOpen(false);
   const anchor = useRef(null);
   const trigger = useRef(null);
   const search = useRef(null);
@@ -141,37 +181,44 @@ export function ModelPicker({ models, selected, variant, permission, permissions
   const focusEffortPending = useRef(false);
 
   const groups = useMemo(() => groupProviders(models), [models]);
-  const labelByGroup = useMemo(() => new Map(groups.map(group => [group.key, group.label])), [groups]);
-  const groupOf = model => providerGroup(model.providerID);
-  const labelFor = model => labelByGroup.get(groupOf(model)) ?? model.providerName ?? groupOf(model);
+  const labelByGroup = useMemo(() => new Map(groups.map((group) => [group.key, group.label])), [groups]);
+  const groupOf = (model) => providerGroup(model.providerID);
+  const labelFor = (model) => labelByGroup.get(groupOf(model)) ?? model.providerName ?? groupOf(model);
   const selectedGroup = selected ? groupOf(selected) : groups[0]?.key;
-  const railSelection = rail && groups.some(group => group.key === rail) ? rail : selectedGroup;
+  const railSelection = rail && groups.some((group) => group.key === rail) ? rail : selectedGroup;
   const isSearching = query.trim().length > 0;
   const showRail = !isSearching && groups.length > 0;
 
   const visible = useMemo(() => {
     if (isSearching) {
-      return rankModels(models, query, model => labelByGroup.get(groupOf(model)) ?? model.providerName ?? groupOf(model));
+      return rankModels(
+        models,
+        query,
+        (model) => labelByGroup.get(groupOf(model)) ?? model.providerName ?? groupOf(model),
+      );
     }
-    return groups.find(group => group.key === railSelection)?.models ?? [];
+    return groups.find((group) => group.key === railSelection)?.models ?? [];
   }, [models, groups, labelByGroup, query, isSearching, railSelection]);
 
-  const selectedIndex = visible.findIndex(model => selected && modelKey(model) === modelKey(selected));
+  const selectedIndex = visible.findIndex((model) => selected && modelKey(model) === modelKey(selected));
   const highlight = Math.min(Math.max(active, 0), Math.max(visible.length - 1, 0));
   const effortRows = useMemo(() => {
     if (!selected?.variants.length) return [];
     return [
       { id: '', label: 'Default', isDefault: true },
-      ...selected.variants.map(id => ({ id, label: effortLabel(id) })),
+      ...selected.variants.map((id) => ({ id, label: effortLabel(id) })),
     ];
   }, [selected]);
-  const effortSelected = effortRows.findIndex(row => row.id === (variant ?? ''));
+  const effortSelected = effortRows.findIndex((row) => row.id === (variant ?? ''));
   const permissionRows = permissions?.length ? permissions : [];
-  const permissionSelected = Math.max(0, permissionRows.findIndex(level => level.id === permission));
+  const permissionSelected = Math.max(
+    0,
+    permissionRows.findIndex((level) => level.id === permission),
+  );
 
   useEffect(() => {
     if (!open) return;
-    const dismiss = event => {
+    const dismiss = (event) => {
       if (!anchor.current?.contains(event.target) && !popover.current?.contains(event.target)) setOpen(false);
     };
     document.addEventListener('pointerdown', dismiss);
@@ -179,10 +226,7 @@ export function ModelPicker({ models, selected, variant, permission, permissions
   }, [open]);
 
   useEffect(() => {
-    if (disabled) {
-      focusEffortPending.current = false;
-      setOpen(false);
-    }
+    if (disabled) focusEffortPending.current = false;
   }, [disabled]);
 
   useEffect(() => {
@@ -191,9 +235,13 @@ export function ModelPicker({ models, selected, variant, permission, permissions
 
   useLayoutEffect(() => {
     if (!open) return;
-    const el = [...(railItems.current?.querySelectorAll('[data-rail-provider]') ?? [])]
-      .find(node => node.dataset.railProvider === railSelection);
-    if (!el) { setIndicatorTop(null); return; }
+    const el = [...(railItems.current?.querySelectorAll('[data-rail-provider]') ?? [])].find(
+      (node) => node.dataset.railProvider === railSelection,
+    );
+    if (!el) {
+      setIndicatorTop(null);
+      return;
+    }
     setIndicatorTop(el.offsetTop + el.offsetHeight / 2 - 10);
   }, [open, railSelection, groups]);
 
@@ -214,7 +262,8 @@ export function ModelPicker({ models, selected, variant, permission, permissions
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
-      const el = popover.current, host = anchor.current;
+      const el = popover.current,
+        host = anchor.current;
       if (!el || !host) return;
       const rect = host.getBoundingClientRect();
       el.style.bottom = window.innerHeight - rect.bottom + 42 + 'px';
@@ -240,8 +289,9 @@ export function ModelPicker({ models, selected, variant, permission, permissions
 
   function focusEffort() {
     const column = popover.current?.querySelector('[data-model-picker-effort]');
-    const row = column?.querySelector('[data-effort-row][aria-checked="true"]:not(:disabled)')
-      ?? column?.querySelector('[data-effort-row]:not(:disabled)');
+    const row =
+      column?.querySelector('[data-effort-row][aria-checked="true"]:not(:disabled)') ??
+      column?.querySelector('[data-effort-row]:not(:disabled)');
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: 'nearest' });
     return Boolean(row);
@@ -262,8 +312,9 @@ export function ModelPicker({ models, selected, variant, permission, permissions
   }
 
   function focusRailButton() {
-    const button = railItems.current?.querySelector('[aria-pressed="true"]:not(:disabled)')
-      ?? railItems.current?.querySelector('button:not(:disabled)');
+    const button =
+      railItems.current?.querySelector('[aria-pressed="true"]:not(:disabled)') ??
+      railItems.current?.querySelector('button:not(:disabled)');
     button?.focus();
     return Boolean(button);
   }
@@ -288,8 +339,14 @@ export function ModelPicker({ models, selected, variant, permission, permissions
       event.preventDefault();
       event.stopPropagation();
       close();
-    } else if (event.key === 'ArrowRight' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
-      && event.currentTarget.selectionStart === query.length) {
+    } else if (
+      event.key === 'ArrowRight' &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      event.currentTarget.selectionStart === query.length
+    ) {
       event.preventDefault();
       event.stopPropagation();
       const highlighted = visible[highlight];
@@ -298,8 +355,16 @@ export function ModelPicker({ models, selected, variant, permission, permissions
       } else {
         focusEffort();
       }
-    } else if (event.key === 'ArrowLeft' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
-      && query.length === 0 && !isSearching && showRail) {
+    } else if (
+      event.key === 'ArrowLeft' &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      query.length === 0 &&
+      !isSearching &&
+      showRail
+    ) {
       event.preventDefault();
       event.stopPropagation();
       focusRailButton();
@@ -315,14 +380,24 @@ export function ModelPicker({ models, selected, variant, permission, permissions
   const effortSuffix = selected?.variants.length ? (variant ? effortLabel(variant) : 'Default') : null;
 
   return (
-    <div className="model-picker" ref={anchor} onKeyDown={event => {
-      if (event.key === 'Escape' && open) {
-        event.stopPropagation();
-        close();
-      }
-    }}>
-      <button ref={trigger} className="picker-trigger" type="button" disabled={disabled || !models.length}
-        aria-expanded={open} aria-haspopup="dialog" aria-label="Choose model"
+    <div
+      className="model-picker"
+      ref={anchor}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <button
+        ref={trigger}
+        className="picker-trigger"
+        type="button"
+        disabled={disabled || !models.length}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label="Choose model"
         onClick={() => {
           if (open) {
             // Docked pickers jump to the effort column instead of closing.
@@ -336,113 +411,174 @@ export function ModelPicker({ models, selected, variant, permission, permissions
           setActive(selectedIndex >= 0 ? selectedIndex : 0);
           setRail(null);
           setOpen(true);
-        }}>
+        }}
+      >
         {selected && <ProviderIcon group={groupOf(selected)} label={labelFor(selected)} size={16} />}
         <span className="picker-name">{selected?.name ?? 'Model'}</span>
         {effortSuffix && <span className="picker-variant">{effortSuffix}</span>}
       </button>
-      {open && createPortal(
-      <div className="model-popover" ref={popover} role="dialog" aria-label="Choose model"
-        onKeyDown={event => {
-          if (event.key === 'Escape') {
-            event.stopPropagation();
-            close();
-          }
-        }}>
-        <div className="picker-body" style={{ height: bodyHeight }}>
-          <div className="picker-content">
-            {showRail && <div className="picker-rail" aria-label="Providers">
-              <div className="rail-scroll">
-                <div className="rail-items" ref={railItems}>
-                  {indicatorTop !== null && <div className="rail-indicator" style={{ top: indicatorTop }} />}
-                  {groups.map(group => <button key={group.key} type="button" className="rail-item"
-                    data-rail-provider={group.key} aria-pressed={railSelection === group.key}
-                    aria-label={group.label} title={group.label}
-                    tabIndex={railSelection === group.key ? 0 : -1}
-                    onClick={() => {
-                      setRail(group.key);
-                      setActive(0);
-                      search.current?.focus();
-                    }}
-                    onKeyDown={event => {
-                      if (event.key === 'ArrowRight') {
-                        event.preventDefault();
-                        search.current?.focus();
-                      }
-                    }}>
-                    <ProviderIcon group={group.key} label={group.label} size={20} />
-                  </button>)}
-                </div>
-              </div>
-            </div>}
-            <div className="picker-main">
-              <label className="model-search">
-                <div className="model-search-box">
-                  <Search size={16} aria-hidden="true" />
-                  <input ref={search} autoFocus value={query} placeholder="Search models…" aria-label="Search models" role="combobox"
-                    aria-autocomplete="list" aria-controls="model-options" aria-expanded="true"
-                    aria-activedescendant={visible[highlight] ? 'model-option-' + highlight : undefined}
-                    onChange={event => { setQuery(event.target.value); setActive(0); }}
-                    onKeyDown={onSearchKeyDown}
-                  />
-                </div>
-              </label>
-              <div className="model-list" id="model-options" role="listbox" ref={list}>
-                {visible.map((model, index) => {
-                  const isSelected = selected ? modelKey(model) === modelKey(selected) : false;
-                  return <div className="model-row" key={modelKey(model) + index} role="option"
-                    aria-selected={isSelected} id={'model-option-' + index} data-highlight={highlight === index}
-                    onMouseMove={() => setActive(index)} onClick={() => pickModel(model)}>
-                    <ProviderIcon group={groupOf(model)} label={labelFor(model)} size={16} />
-                    <span className="model-name">{model.name}</span>
-                    {isSelected && <Check size={14} aria-hidden="true" />}
-                  </div>;
-                })}
-                {!visible.length && <p className="model-empty">No models found</p>}
-              </div>
-            </div>
-          </div>
-          <div className="picker-effort" data-model-picker-effort
-            onKeyDownCapture={moveBetweenRows}
-            onKeyDown={event => {
-              if (event.key === 'ArrowLeft' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-                event.preventDefault();
+      {open &&
+        createPortal(
+          <div
+            className="model-popover"
+            ref={popover}
+            role="dialog"
+            aria-label="Choose model"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
                 event.stopPropagation();
-                search.current?.focus();
+                close();
               }
-            }}>
-            <div className="effort-head-wrap">
-              <div className="effort-head">
-                <span className="effort-title">Effort</span>
-                <span className="effort-model">{selected?.name}</span>
-              </div>
-            </div>
-            <div className="effort-list" role="radiogroup" aria-label="Effort">
-              {effortRows.length
-                ? effortRows.map((row, index) => <EffortRow key={row.id || 'default'} id={row.id}
-                    label={row.label} isDefault={row.isDefault} selected={index === effortSelected}
-                    tabStop={index === (effortSelected >= 0 ? effortSelected : 0)}
-                    onPick={() => { if (!disabled && selected) onPick(selected, row.id); }} />)
-                : <p className="effort-empty">No effort levels</p>}
-            </div>
-            {permissionRows.length > 0 && <div className="picker-permissions">
-              <div className="effort-head-wrap">
-                <div className="effort-head">
-                  <span className="effort-title">Permissions</span>
+            }}
+          >
+            <div className="picker-body" style={{ height: bodyHeight }}>
+              <div className="picker-content">
+                {showRail && (
+                  <div className="picker-rail" aria-label="Providers">
+                    <div className="rail-scroll">
+                      <div className="rail-items" ref={railItems}>
+                        {indicatorTop !== null && <div className="rail-indicator" style={{ top: indicatorTop }} />}
+                        {groups.map((group) => (
+                          <button
+                            key={group.key}
+                            type="button"
+                            className="rail-item"
+                            data-rail-provider={group.key}
+                            aria-pressed={railSelection === group.key}
+                            aria-label={group.label}
+                            title={group.label}
+                            tabIndex={railSelection === group.key ? 0 : -1}
+                            onClick={() => {
+                              setRail(group.key);
+                              setActive(0);
+                              search.current?.focus();
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === 'ArrowRight') {
+                                event.preventDefault();
+                                search.current?.focus();
+                              }
+                            }}
+                          >
+                            <ProviderIcon group={group.key} label={group.label} size={20} />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                <div className="picker-main">
+                  <label className="model-search">
+                    <div className="model-search-box">
+                      <Search size={16} aria-hidden="true" />
+                      <input
+                        ref={search}
+                        autoFocus
+                        value={query}
+                        placeholder="Search models…"
+                        aria-label="Search models"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-controls="model-options"
+                        aria-expanded="true"
+                        aria-activedescendant={visible[highlight] ? 'model-option-' + highlight : undefined}
+                        onChange={(event) => {
+                          setQuery(event.target.value);
+                          setActive(0);
+                        }}
+                        onKeyDown={onSearchKeyDown}
+                      />
+                    </div>
+                  </label>
+                  <div className="model-list" id="model-options" role="listbox" ref={list}>
+                    {visible.map((model, index) => {
+                      const isSelected = selected ? modelKey(model) === modelKey(selected) : false;
+                      return (
+                        <div
+                          className="model-row"
+                          key={modelKey(model) + index}
+                          role="option"
+                          aria-selected={isSelected}
+                          id={'model-option-' + index}
+                          data-highlight={highlight === index}
+                          onMouseMove={() => setActive(index)}
+                          onClick={() => pickModel(model)}
+                        >
+                          <ProviderIcon group={groupOf(model)} label={labelFor(model)} size={16} />
+                          <span className="model-name">{model.name}</span>
+                          {isSelected && <Check size={14} aria-hidden="true" />}
+                        </div>
+                      );
+                    })}
+                    {!visible.length && <p className="model-empty">No models found</p>}
+                  </div>
                 </div>
               </div>
-              <div className="permission-list" role="radiogroup" aria-label="Permissions">
-                {permissionRows.map((level, index) => <EffortRow key={level.id} id={level.id}
-                  label={level.label} title={level.hint} isDefault={level.isDefault}
-                  selected={index === permissionSelected}
-                  tabStop={index === (permissionSelected >= 0 ? permissionSelected : 0)}
-                  onPick={() => { if (!disabled) onPermission?.(level.id); }} />)}
+              <div
+                className="picker-effort"
+                data-model-picker-effort
+                onKeyDownCapture={moveBetweenRows}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowLeft' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    search.current?.focus();
+                  }
+                }}
+              >
+                <div className="effort-head-wrap">
+                  <div className="effort-head">
+                    <span className="effort-title">Effort</span>
+                    <span className="effort-model">{selected?.name}</span>
+                  </div>
+                </div>
+                <div className="effort-list" role="radiogroup" aria-label="Effort">
+                  {effortRows.length ? (
+                    effortRows.map((row, index) => (
+                      <EffortRow
+                        key={row.id || 'default'}
+                        label={row.label}
+                        isDefault={row.isDefault}
+                        selected={index === effortSelected}
+                        tabStop={index === (effortSelected >= 0 ? effortSelected : 0)}
+                        onPick={() => {
+                          if (!disabled && selected) onPick(selected, row.id);
+                        }}
+                      />
+                    ))
+                  ) : (
+                    <p className="effort-empty">No effort levels</p>
+                  )}
+                </div>
+                {permissionRows.length > 0 && (
+                  <div className="picker-permissions">
+                    <div className="effort-head-wrap">
+                      <div className="effort-head">
+                        <span className="effort-title">Permissions</span>
+                      </div>
+                    </div>
+                    <div className="permission-list" role="radiogroup" aria-label="Permissions">
+                      {permissionRows.map((level, index) => (
+                        <EffortRow
+                          key={level.id}
+                          label={level.label}
+                          title={level.hint}
+                          isDefault={level.isDefault}
+                          selected={index === permissionSelected}
+                          tabStop={index === (permissionSelected >= 0 ? permissionSelected : 0)}
+                          onPick={() => {
+                            if (!disabled) onPermission?.(level.id);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>}
-          </div>
-        </div>
-      </div>,
-      document.body)}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

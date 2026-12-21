@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,19 +8,30 @@ import { readEvents, modelCatalog } from '../desktop/opencode.mjs';
 
 test('SSE handles CRLF, comments and a Unicode character split across network reads', async () => {
   const bytes = Buffer.from(': comment\r\ndata: {"type":"connected",\r\ndata: "text":"café"}\r\n\r\n');
-  const stream = ReadableStream.from([...bytes].map(byte => Uint8Array.of(byte)));
+  const stream = ReadableStream.from([...bytes].map((byte) => Uint8Array.of(byte)));
   const events = [];
-  await readEvents(stream, event => events.push(event));
+  await readEvents(stream, (event) => events.push(event));
   assert.deepEqual(events, [{ type: 'connected', text: 'café' }]);
 });
 
 test('catalog keeps provider identity and strips settings', () => {
-  const data = ['one', 'two', 'ollama'].map(providerID => ({
-    id: 'same', name: 'Same', providerID, enabled: true, settings: { apiKey: 'secret' },
-    variants: [{ id: 'high', settings: {} }], capabilities: { input: ['text', 'image'] }
+  const data = ['one', 'two', 'ollama'].map((providerID) => ({
+    id: 'same',
+    name: 'Same',
+    providerID,
+    enabled: true,
+    settings: { apiKey: 'secret' },
+    variants: [{ id: 'high', settings: {} }],
+    capabilities: { input: ['text', 'image'] },
   }));
   const result = modelCatalog(data, [{ id: 'two', name: 'Two' }], data[1]);
-  assert.deepEqual(result.map(model => [model.providerID, model.isDefault]), [['two', true], ['one', false]]);
+  assert.deepEqual(
+    result.map((model) => [model.providerID, model.isDefault]),
+    [
+      ['two', true],
+      ['one', false],
+    ],
+  );
   assert.equal(result[0].providerName, 'Two');
   assert.deepEqual(result[0].variants, ['high']);
   assert.equal(JSON.stringify(result).includes('secret'), false);
@@ -29,13 +40,13 @@ test('catalog keeps provider identity and strips settings', () => {
 test('attachments support files alone and enforce image capability and UTF-8', () => {
   const text = { name: 'notes.txt', bytes: new TextEncoder().encode('hello') };
   assert.match(prepareAttachments([text], false).context, /hello/);
-  const image = { name: 'image.png', bytes: Buffer.from([137,80,78,71,13,10,26,10]) };
+  const image = { name: 'image.png', bytes: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) };
   assert.throws(() => prepareAttachments([image], false), /does not accept images/);
   assert.match(prepareAttachments([image], true).files[0].uri, /^data:image\/png;base64,/);
   assert.throws(() => prepareAttachments([{ name: 'binary', bytes: Uint8Array.of(255) }], false), /UTF-8/);
 });
 
-test('turns route events, preserve receipts, and restore sessions from records', async t => {
+test('turns route events, preserve receipts, and restore sessions from records', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'records.json');
@@ -43,19 +54,34 @@ test('turns route events, preserve receipts, and restore sessions from records',
   const requests = [];
   let listener;
   let shouldReject = false;
+  let permissionError = null;
   const adapter = {
-    async catalog() { return { version: '2.6.4', models: [model] }; },
-    async connectEvents(fn) { listener = fn; return { close() {} }; },
-    async create() { return 'native'; },
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents(fn) {
+      listener = fn;
+      return { close() {} };
+    },
+    async create() {
+      return 'native';
+    },
     async select() {},
-    async setPermissions(...args) { requests.push(['permissions', ...args]); },
-    async active() { return false; },
+    async setPermissions(...args) {
+      requests.push(['permissions', ...args]);
+      if (permissionError) throw permissionError;
+    },
+    async active() {
+      return false;
+    },
     async prompt(session, payload) {
       if (shouldReject) throw new Error('Provider rejected the prompt');
       requests.push([session, payload]);
     },
-    async reply(...args) { requests.push(args); },
-    async stop() {}
+    async reply(...args) {
+      requests.push(args);
+    },
+    async stop() {},
   };
   const chat = new Chat(adapter, path, dir);
   const event = (type, data, id = crypto.randomUUID(), created) =>
@@ -67,6 +93,7 @@ test('turns route events, preserve receipts, and restore sessions from records',
   assert.equal(chat.snapshot().current.turns.length, 0);
   shouldReject = false;
   await chat.send({ text: 'hello', model, attachments: [] });
+  assert.throws(() => chat.pick({ providerID: 'test', id: 'demo' }), /running turn/);
   event('session.execution.started', {});
   event('session.text.delta', { sessionID: 'other', delta: 'wrong' });
   event('session.reasoning.delta', { delta: 'private reasoning' });
@@ -83,9 +110,33 @@ test('turns route events, preserve receipts, and restore sessions from records',
   assert.equal(thought.status, 'completed');
   assert.equal(thought.created, 1000);
   assert.equal(thought.finished, 2500);
+  event('session.tool.input.started', { id: 'call_1', name: 'bash' });
+  event('session.tool.called', { id: 'call_1', input: { command: 'echo hi' } });
+  event('session.tool.success', { id: 'call_1', content: [{ type: 'text', text: 'hi\n' }] });
+  event('session.created', { sessionID: 'child-1', parentID: 'native' });
+  event('session.tool.input.started', { sessionID: 'child-1', id: 'call_1', name: 'read' });
+  event('session.tool.called', { sessionID: 'child-1', id: 'call_1', input: { path: 'a.js' } });
+  event('session.tool.success', { sessionID: 'child-1', id: 'call_1', content: [{ type: 'text', text: 'file body' }] });
+  event('session.tool.input.started', { id: 'call_2', name: 'edit' });
+  event('session.tool.failed', { id: 'call_2', error: { type: 'Tool.Error', message: 'permission denied' } });
+  const tools = chat.snapshot().current.turns[0].items.filter((item) => item.kind === 'tool');
+  assert.equal(tools.length, 3);
+  assert.equal(tools[0].id, 'tool:native:call_1');
+  assert.deepEqual(tools[0].input, { command: 'echo hi' });
+  assert.equal(tools[0].output, 'hi\n');
+  assert.equal(tools[0].status, 'completed');
+  assert.equal(tools[1].id, 'tool:child-1:call_1');
+  assert.equal(tools[1].output, 'file body');
+  assert.equal(tools[2].status, 'failed');
+  assert.equal(tools[2].error, 'permission denied');
   event('permission.asked', { id: 'p', action: 'shell', resources: ['echo hello'] });
   await chat.reply({ id: 'p', decision: 'once' });
   assert.deepEqual(requests.at(-1), ['native', 'permission', 'p', 'once']);
+  event('permission.asked', { id: 'p2', action: 'shell', resources: ['rm -rf build'], save: ['rm -rf *'] });
+  await chat.reply({ id: 'p2', decision: 'always' });
+  assert.deepEqual(requests.at(-1), ['native', 'permission', 'p2', 'always']);
+  event('permission.asked', { id: 'p3', action: 'edit', resources: ['src/a.js'] });
+  await assert.rejects(chat.reply({ id: 'p3', decision: 'bogus' }), /approval decision/);
   event('form.created', { form: { id: 'f', sessionID: 'native', fields: [{ key: 'q', type: 'string' }] } });
   await chat.reply({ id: 'f', answer: { q: 'yes' } });
   assert.deepEqual(requests.at(-1), ['native', 'form', 'f', { q: 'yes' }]);
@@ -102,12 +153,171 @@ test('turns route events, preserve receipts, and restore sessions from records',
   await restored.refresh();
   await restored.setPermission('full-access');
   assert.equal(restored.snapshot().current.permission, 'full-access');
+  permissionError = Object.assign(new Error('OpenCode returned HTTP 500.'), { status: 500 });
+  await restored.setPermission('auto-accept-edits');
+  assert.equal(restored.snapshot().error, 'OpenCode returned HTTP 500.');
+  permissionError = null;
+  await restored.setPermission('full-access');
+  assert.equal(restored.snapshot().error, undefined);
   assert.deepEqual(permissionRules('full-access').at(-1), { action: 'question', resource: '*', effect: 'deny' });
   assert.equal(permissionRules('bogus'), permissionRules('supervised'));
   assert.equal(permissionRules('auto'), permissionRules('full-access'));
+  restored.error = 'stale error';
   await restored.send({ text: 'again', model });
+  assert.equal(restored.snapshot().error, undefined);
   assert.equal(requests.at(-1)[0], 'native');
   assert.deepEqual(requests.at(-2), ['permissions', 'native', permissionRules('full-access')]);
   await restored.stop();
   assert.equal(restored.snapshot().current.turns.at(-1).status, 'stopped');
+  await restored.saved;
+});
+
+test('send recovers transparently when the stored session is gone', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'records.json');
+  const model = { providerID: 'test', id: 'demo' };
+  const requests = [];
+  const creates = [];
+  let listener;
+  let failSelect = true;
+  let failCreate = false;
+  let created = 0;
+  const adapter = {
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents(fn) {
+      listener = fn;
+      return { close() {} };
+    },
+    async create(directory, selection, permissions) {
+      creates.push([directory, selection, permissions]);
+      if (failCreate) throw new Error('create failed');
+      created += 1;
+      return 'fresh-' + created;
+    },
+    async select(id) {
+      requests.push(['select', id]);
+      if (failSelect) {
+        failSelect = false;
+        throw Object.assign(new Error('OpenCode returned HTTP 404.'), { status: 404 });
+      }
+    },
+    async setPermissions(...args) {
+      requests.push(['permissions', ...args]);
+    },
+    async active() {
+      return false;
+    },
+    async prompt(id, payload) {
+      requests.push(['prompt', id, payload]);
+    },
+    async reply() {},
+    async stop() {},
+  };
+  const chat = new Chat(adapter, path, dir);
+  await writeFile(
+    path,
+    JSON.stringify({
+      records: [
+        {
+          id: 'chat-1',
+          directory: dir,
+          title: 'Old',
+          updated: Date.now(),
+          session: 'old-session',
+          selection: model,
+          turns: [],
+        },
+      ],
+      current: 'chat-1',
+    }),
+  );
+  await chat.init();
+  await chat.refresh();
+  const event = (type, data, id = crypto.randomUUID()) =>
+    listener({ type, id, data: { sessionID: 'fresh-1', ...data } });
+
+  await chat.send({ text: 'hi', model, attachments: [] });
+  assert.equal(chat.snapshot().current.session, 'fresh-1');
+  assert.deepEqual(requests[0], ['select', 'old-session']);
+  assert.deepEqual(creates[0][1], model);
+  assert.deepEqual(requests.at(-1)[0], 'prompt');
+  assert.equal(requests.at(-1)[1], 'fresh-1');
+  event('session.execution.started', {});
+  event('session.text.ended', { assistantMessageID: 'a', ordinal: 0, text: 'recovered' });
+  event('session.execution.succeeded', {});
+  await chat.saved;
+  assert.equal(chat.snapshot().current.turns.at(-1).status, 'completed');
+  assert.equal(chat.snapshot().error, undefined);
+
+  failSelect = true;
+  failCreate = true;
+  await assert.rejects(chat.send({ text: 'again', model, attachments: [] }), /create failed/);
+  assert.equal(chat.snapshot().current.turns.length, 1);
+  await chat.saved;
+});
+
+test('rename and remove manage chat records', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'records.json');
+  const model = { providerID: 'test', id: 'demo' };
+  let listener;
+  const adapter = {
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents(fn) {
+      listener = fn;
+      return { close() {} };
+    },
+    async create() {
+      return 's-new';
+    },
+    async select() {},
+    async setPermissions() {},
+    async active() {
+      return false;
+    },
+    async prompt() {},
+    async reply() {},
+    async stop() {},
+  };
+  const chat = new Chat(adapter, path, dir);
+  await writeFile(
+    path,
+    JSON.stringify({
+      records: [
+        { id: 'a', directory: dir, title: 'Alpha', updated: 1, turns: [], session: 's-a' },
+        { id: 'b', directory: dir, title: 'Beta', updated: 2, turns: [], session: 's-b' },
+      ],
+      current: 'a',
+    }),
+  );
+  await chat.init();
+  await chat.refresh();
+
+  chat.rename('a', '  Alpha   One  ');
+  assert.equal(chat.snapshot().current.title, 'Alpha One');
+  assert.throws(() => chat.rename('a', '   '), /80 characters/);
+  assert.throws(() => chat.rename('missing', 'x'), /unavailable/);
+
+  await chat.send({ text: 'hi', model, attachments: [] });
+  assert.throws(() => chat.remove('a'), /running turn/);
+  chat.remove('b');
+  assert.deepEqual(
+    chat.snapshot().history.map((entry) => entry.id),
+    ['a'],
+  );
+
+  listener({ type: 'session.execution.started', id: 'e1', data: { sessionID: 's-a' } });
+  listener({ type: 'session.execution.succeeded', id: 'e2', data: { sessionID: 's-a' } });
+  await chat.saved;
+  chat.remove('a');
+  assert.notEqual(chat.snapshot().current.id, 'a');
+  assert.equal(chat.snapshot().history.length, 0);
+  assert.throws(() => chat.remove('zzz'), /unavailable/);
+  await chat.saved;
 });

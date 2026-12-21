@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { once } from 'node:events';
+import { OpenCode } from '../desktop/opencode.mjs';
+
+async function serve(handler) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+    });
+    req.on('end', () => {
+      requests.push({ method: req.method, url: req.url, headers: req.headers, body });
+      handler(req, res, body);
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const adapter = new OpenCode('/nonexistent-opencode');
+  adapter.url = `http://127.0.0.1:${server.address().port}`;
+  adapter.authorization = 'Basic dGVzdA==';
+  adapter.start = async () => 'v2.test';
+  return {
+    adapter,
+    requests,
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(resolve);
+      }),
+  };
+}
+
+const json = (res, status, value) => {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(value));
+};
+
+const waitFor = (predicate, timeout, message) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      clearInterval(poll);
+      reject(new Error(message));
+    }, timeout);
+    const poll = setInterval(() => {
+      if (predicate()) {
+        clearTimeout(timer);
+        clearInterval(poll);
+        resolve();
+      }
+    }, 25);
+  });
+
+test('setPermissions patches the session with rules and auth', async () => {
+  const { adapter, requests, close } = await serve((req, res) => {
+    assert.equal(req.method, 'PATCH');
+    assert.equal(req.url, '/api/session/ses_1');
+    res.writeHead(204).end();
+  });
+  const rules = [{ action: '*', resource: '*', effect: 'allow' }];
+  assert.equal(await adapter.setPermissions('ses_1', rules), undefined);
+  assert.equal(requests[0].headers.authorization, 'Basic dGVzdA==');
+  assert.equal(requests[0].headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(requests[0].body), { permissions: rules });
+  await close();
+});
+
+test('session action paths match the OpenCode API', async () => {
+  const { adapter, requests, close } = await serve((req, res) => json(res, 200, { data: {} }));
+  await adapter.select('ses_1', { providerID: 'p', id: 'm' });
+  await adapter.prompt('ses_1', { text: 'hi' });
+  await adapter.stop('ses_1');
+  await adapter.reply('ses_1', 'permission', 'req_1', 'once');
+  await adapter.reply('ses_1', 'form', 'frm_1', { field: 'a' });
+  await adapter.reply('ses_1', 'form', 'frm_2', null);
+  const calls = requests.map((r) => `${r.method} ${r.url}`);
+  assert.deepEqual(calls, [
+    'POST /api/session/ses_1/model',
+    'POST /api/session/ses_1/prompt',
+    'POST /api/session/ses_1/interrupt',
+    'POST /api/session/ses_1/permission/req_1/reply',
+    'POST /api/session/ses_1/form/frm_1/reply',
+    'DELETE /api/session/ses_1/form/frm_2',
+  ]);
+  assert.deepEqual(JSON.parse(requests[3].body), { decision: 'once' });
+  assert.deepEqual(JSON.parse(requests[4].body), { answer: { field: 'a' } });
+  await close();
+});
+
+test('active reports whether the session id is running', async () => {
+  const { adapter, close } = await serve((req, res) => json(res, 200, { ses_1: {}, other: {} }));
+  assert.equal(await adapter.active('ses_1'), true);
+  assert.equal(await adapter.active('ses_missing'), false);
+  await close();
+});
+
+test('request surfaces the HTTP status on failure', async () => {
+  const { adapter, close } = await serve((req, res) => json(res, 500, { error: 'boom' }));
+  await assert.rejects(adapter.request('/api/info'), (error) => error.status === 500);
+  await close();
+});
+
+const sse = (res, events) => {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+  for (const event of events) res.write(`data: ${JSON.stringify(event)}\n\n`);
+};
+
+test('connectEvents reconnects after a mid-stream drop and keeps delivering', async () => {
+  let connections = 0;
+  const { adapter, close } = await serve((req, res) => {
+    connections += 1;
+    if (connections === 1) {
+      sse(res, [{ type: 'server.connected' }, { type: 'session.text.delta', delta: 'first' }]);
+      setTimeout(() => res.socket.destroy(), 80);
+      return;
+    }
+    sse(res, [{ type: 'server.connected' }, { type: 'session.text.delta', delta: 'second' }]);
+  });
+  const events = [];
+  const lost = [];
+  const stream = await adapter.connectEvents(
+    (event) => events.push(event),
+    (error) => lost.push(error),
+  );
+  try {
+    await waitFor(() => events.some((event) => event.delta === 'second'), 8000, 'timed out waiting for reconnect');
+    assert.ok(connections >= 2, `expected reconnect, saw ${connections} connection(s)`);
+    assert.deepEqual(
+      events.filter((event) => event.delta).map((event) => event.delta),
+      ['first', 'second'],
+    );
+    assert.equal(lost.length, 0);
+  } finally {
+    stream.close();
+    await close();
+  }
+});
+
+test('connectEvents reports onLost once when reconnects are exhausted', async () => {
+  let connections = 0;
+  const { adapter, close } = await serve((req, res) => {
+    connections += 1;
+    sse(res, [{ type: 'server.connected' }]);
+    setTimeout(() => res.socket.destroy(), 30);
+  });
+  const lost = [];
+  const stream = await adapter.connectEvents(
+    () => {},
+    (error) => lost.push(error),
+  );
+  try {
+    await waitFor(() => lost.length > 0, 15000, 'onLost never fired');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(lost.length, 1);
+    assert.ok(connections >= 2, `expected retry attempts, saw ${connections}`);
+  } finally {
+    stream.close();
+    await close();
+  }
+});

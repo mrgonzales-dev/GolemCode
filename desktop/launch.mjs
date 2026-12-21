@@ -5,7 +5,7 @@ const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 const processArgs = ['.', ...process.argv.slice(2)];
 const desktop = spawn(electron, processArgs, { env, stdio: 'inherit' });
-desktop.on('error', error => {
+desktop.on('error', (error) => {
   console.error(error.message);
   process.exitCode = 1;
 });

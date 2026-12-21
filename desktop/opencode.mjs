@@ -19,7 +19,11 @@ export async function readEvents(body, onEvent, onChunk = () => {}) {
       if (field.startsWith('data:')) data.push(field.slice(5).replace(/^ /, ''));
       if (field === '' && data.length) {
         let event;
-        try { event = JSON.parse(data.join('\n')); } catch { /* Skip invalid frames. */ }
+        try {
+          event = JSON.parse(data.join('\n'));
+        } catch {
+          /* Skip invalid frames. */
+        }
         data = [];
         if (event?.type) onEvent(event);
       }
@@ -31,17 +35,21 @@ export async function readEvents(body, onEvent, onChunk = () => {}) {
 const HIDDEN_PROVIDERS = new Set(['ollama']);
 
 export function modelCatalog(models, providers, defaultModel) {
-  const names = new Map(providers.map(provider => [provider.id, provider.name]));
-  return models.filter(model => model.enabled !== false && model.status !== 'deprecated'
-    && !HIDDEN_PROVIDERS.has(model.providerID)).map(model => ({
-    id: model.id,
-    providerID: model.providerID,
-    name: model.name || model.id,
-    providerName: names.get(model.providerID) || model.providerID,
-    variants: (model.variants ?? []).map(variant => variant.id),
-    images: Boolean(model.capabilities?.input?.includes('image')),
-    isDefault: model.id === defaultModel?.id && model.providerID === defaultModel?.providerID,
-  })).sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
+  const names = new Map(providers.map((provider) => [provider.id, provider.name]));
+  return models
+    .filter(
+      (model) => model.enabled !== false && model.status !== 'deprecated' && !HIDDEN_PROVIDERS.has(model.providerID),
+    )
+    .map((model) => ({
+      id: model.id,
+      providerID: model.providerID,
+      name: model.name || model.id,
+      providerName: names.get(model.providerID) || model.providerID,
+      variants: (model.variants ?? []).map((variant) => variant.id),
+      images: Boolean(model.capabilities?.input?.includes('image')),
+      isDefault: model.id === defaultModel?.id && model.providerID === defaultModel?.providerID,
+    }))
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
 }
 
 export class OpenCode {
@@ -52,7 +60,7 @@ export class OpenCode {
 
   start() {
     if (this.starting) return this.starting;
-    this.starting = this.launch().catch(error => {
+    this.starting = this.launch().catch((error) => {
       this.close();
       throw error;
     });
@@ -65,19 +73,28 @@ export class OpenCode {
     const env = { ...process.env, OPENCODE_PASSWORD: password, FORCE_COLOR: '0' };
     delete env.OPENCODE_SERVER_PASSWORD;
     const child = spawn(this.binary, ['serve', '--hostname=127.0.0.1', '--port=0'], {
-      env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
     });
     this.child = child;
     child.stderr.resume();
 
     await new Promise((resolve, reject) => {
       let output = '';
-      const timer = setTimeout(() => reject(new Error('OpenCode did not start. Check that OpenCode 2 is installed.')), 20_000);
-      child.on('error', error => {
+      const timer = setTimeout(
+        () => reject(new Error('OpenCode did not start. Check that OpenCode 2 is installed.')),
+        20_000,
+      );
+      child.on('error', (error) => {
         clearTimeout(timer);
-        reject(new Error(error.code === 'ENOENT'
-          ? 'Install OpenCode 2 or set GOLEMCODE_OPENCODE_BIN to its executable.'
-          : 'GolemCode could not launch OpenCode.'));
+        reject(
+          new Error(
+            error.code === 'ENOENT'
+              ? 'Install OpenCode 2 or set GOLEMCODE_OPENCODE_BIN to its executable.'
+              : 'GolemCode could not launch OpenCode.',
+          ),
+        );
       });
       child.on('exit', () => {
         clearTimeout(timer);
@@ -88,7 +105,7 @@ export class OpenCode {
         }
         reject(new Error('OpenCode exited. Check its installation and try reconnecting.'));
       });
-      child.stdout.on('data', chunk => {
+      child.stdout.on('data', (chunk) => {
         if (this.url || this.child !== child) return;
         output = (output + chunk.toString()).slice(-8192);
         const address = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
@@ -109,7 +126,9 @@ export class OpenCode {
   async request(path, { method = 'GET', body, timeout = 15_000 } = {}) {
     if (!this.url) throw new Error('OpenCode disconnected. Reconnect and try again.');
     const response = await fetch(this.url + path, {
-      method, redirect: 'error', signal: AbortSignal.timeout(timeout),
+      method,
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeout),
       headers: { authorization: this.authorization, ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -144,41 +163,92 @@ export class OpenCode {
     await this.start();
     const controller = new AbortController();
     let timer;
-    const close = () => { clearTimeout(timer); controller.abort(); };
-    try {
-      await new Promise((resolve, reject) => {
-        let ready = false;
-        const resetTimer = () => {
-          clearTimeout(timer);
-          timer = setTimeout(() => {
-            close();
-            const error = new Error('OpenCode stopped sending events.');
-            if (ready) onLost(error);
-            else reject(error);
-          }, ready ? 45_000 : 12_000);
-        };
+    const close = () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    let resolveReady;
+    let rejectReady;
+    const ready = new Promise((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    let everReady = false;
+    let failures = 0;
+    let lastError;
+    let attemptStartedAt = 0;
+    const backoff = [500, 1500, 4000];
+
+    const attempt = async () => {
+      const attemptAbort = new AbortController();
+      attemptStartedAt = Date.now();
+      const abortAttempt = () => attemptAbort.abort();
+      controller.signal.addEventListener('abort', abortAttempt, { once: true });
+      let connected = false;
+      const resetTimer = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => attemptAbort.abort(), connected ? 45_000 : 12_000);
+      };
+      try {
         resetTimer();
-        fetch(this.url + '/api/event', {
-          redirect: 'error', signal: controller.signal,
+        const response = await fetch(this.url + '/api/event', {
+          redirect: 'error',
+          signal: attemptAbort.signal,
           headers: { authorization: this.authorization, accept: 'text/event-stream' },
-        }).then(response => {
-          if (!response.ok || !response.body) throw new Error('Could not listen for OpenCode events.');
-          return readEvents(response.body, event => {
-            if (event.type === 'server.connected' && !ready) {
-              ready = true;
-              resetTimer();
-              resolve();
-            }
-            if (ready) onEvent(event);
-          }, resetTimer);
-        }).then(() => { throw new Error('OpenCode closed the event stream.'); }).catch(error => {
-          if (!controller.signal.aborted) {
-            close();
-            if (ready) onLost(error);
-            else reject(error);
-          }
         });
-      });
+        if (!response.ok || !response.body) throw new Error('Could not listen for OpenCode events.');
+        await readEvents(
+          response.body,
+          (event) => {
+            resetTimer();
+            if (event.type === 'server.connected' && !connected) {
+              connected = true;
+              if (!everReady) {
+                everReady = true;
+                resolveReady();
+              }
+            }
+            if (connected) onEvent(event);
+          },
+          resetTimer,
+        );
+        throw new Error('OpenCode closed the event stream.');
+      } finally {
+        clearTimeout(timer);
+        controller.signal.removeEventListener('abort', abortAttempt);
+      }
+    };
+
+    const run = async () => {
+      for (;;) {
+        if (controller.signal.aborted) {
+          if (!everReady) rejectReady(new Error('OpenCode event stream closed.'));
+          return;
+        }
+        try {
+          await attempt();
+        } catch (error) {
+          if (controller.signal.aborted) {
+            if (!everReady) rejectReady(new Error('OpenCode event stream closed.'));
+            return;
+          }
+          lastError = error?.name === 'AbortError' ? new Error('OpenCode stopped sending events.') : error;
+          if (Date.now() - attemptStartedAt > 10_000) failures = 0;
+          if (failures >= backoff.length) {
+            if (everReady) onLost(lastError);
+            else rejectReady(lastError);
+            return;
+          }
+          const wait = backoff[failures];
+          failures += 1;
+          await delay(wait, undefined, { signal: controller.signal }).catch(() => {});
+        }
+      }
+    };
+
+    void run();
+    try {
+      await ready;
     } catch (error) {
       close();
       throw error;
@@ -188,7 +258,8 @@ export class OpenCode {
 
   async create(directory, model, permissions = []) {
     const result = await this.request('/api/session', {
-      method: 'POST', body: { location: { directory }, model, permissions },
+      method: 'POST',
+      body: { location: { directory }, model, permissions },
     });
     if (typeof result.data?.id !== 'string') throw new Error('OpenCode did not return a session.');
     return result.data.id;
@@ -222,7 +293,7 @@ export class OpenCode {
     return this.request(path + '/reply', { method: 'POST', body });
   }
 
-  sessionPath(id, suffix) {
+  sessionPath(id, suffix = '') {
     return '/api/session/' + encodeURIComponent(id) + suffix;
   }
 
