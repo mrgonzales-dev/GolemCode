@@ -71,7 +71,7 @@ test('titleSectionView shows the thread title and regenerate action states', () 
 
   const empty = titleSectionView({ title: 'New chat', hasContext: false });
   assert.equal(empty.canRegenerate, false);
-  assert.match(empty.buttonTitle, /completed assistant reply/);
+  assert.match(empty.buttonTitle, /needs a message/);
 });
 
 test('summaryRevealTransition shimmers during regeneration then reveals new text', () => {

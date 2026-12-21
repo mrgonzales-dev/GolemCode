@@ -6,6 +6,7 @@ import {
   buildTitleDigest,
   buildTitlePrompt,
   hasEnoughTitleContext,
+  hasTitleContext,
   sanitizeGeneratedTitle,
   visibleTitleMessages,
 } from '../src/engine/chat/titles.mjs';
@@ -58,6 +59,18 @@ test('hasEnoughTitleContext requires a completed turn with assistant text', () =
   );
   assert.equal(hasEnoughTitleContext({ turns: [turn({ items: [{ kind: 'tool', text: 'Done' }] })] }), false);
   assert.equal(hasEnoughTitleContext({ turns: [turn({ items: [{ kind: 'text', text: '  ' }] })] }), false);
+});
+
+test('hasTitleContext accepts a user request before any assistant reply', () => {
+  assert.equal(hasTitleContext({ turns: [turn({ status: 'running', text: 'Fix login' })] }), true);
+  assert.equal(
+    hasTitleContext({ turns: [turn({ status: 'running', text: '   ', attachments: ['error.png'] })] }),
+    true,
+  );
+  assert.equal(hasTitleContext({ turns: [turn({ items: [{ kind: 'text', text: 'Done' }] })] }), true);
+  assert.equal(hasTitleContext({ turns: [turn({ status: 'running', text: '   ' })] }), false);
+  assert.equal(hasTitleContext({ turns: [turn({ items: [{ kind: 'tool', name: 'bash' }] })] }), false);
+  assert.equal(hasTitleContext({ turns: [] }), false);
 });
 
 test('buildTitleDigest clips messages and drops earliest context over budget', () => {

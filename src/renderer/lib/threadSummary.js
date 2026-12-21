@@ -66,6 +66,6 @@ export function titleSectionView({ title = '', titleRegenerating = false, hasCon
       ? 'Regenerating title…'
       : hasContext
         ? 'Regenerate title'
-        : 'This chat needs a completed assistant reply before it can regenerate a title.',
+        : 'This chat needs a message before it can regenerate a title.',
   };
 }

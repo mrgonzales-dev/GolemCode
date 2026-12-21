@@ -40,6 +40,10 @@ export function hasEnoughTitleContext(chatRecord) {
   );
 }
 
+export function hasTitleContext(chatRecord) {
+  return visibleTitleMessages(chatRecord).length > 0;
+}
+
 export function buildTitleDigest(chatRecord) {
   const formatted = visibleTitleMessages(chatRecord).map(({ role, text }) => {
     const clipped =

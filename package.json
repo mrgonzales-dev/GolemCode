@@ -8,7 +8,7 @@
     "start": "vite build && node src/main/launch.mjs",
     "dev": "node src/main/dev.mjs",
     "build": "vite build",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test --test-timeout=60000 test/*.test.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

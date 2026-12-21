@@ -1,5 +1,6 @@
 import { agentsForRoot, agentSummary } from './agents.mjs';
-import { hasCompletedSummaryContext, hasSessionSummaryContext } from './summary.mjs';
+import { hasSessionSummaryContext } from './summary.mjs';
+import { hasTitleContext } from './titles.mjs';
 
 const PREVIEW_ITEMS = 5;
 const PREVIEW_TEXT_CLIP = 280;
@@ -76,7 +77,7 @@ export function workspaceThread(chat, record, isDraft = false) {
     ),
     titleRegenerating: Boolean(chat.titleRegenerations?.has?.(record.id) || chat.nodeUpdates?.has?.(record.id)),
     summaryHasContext: hasSessionSummaryContext(record, { agents: agentSummaries }),
-    titleHasContext: hasCompletedSummaryContext(record),
+    titleHasContext: hasTitleContext(record),
     changes: chat.workspaceChanges?.(record) ?? { files: 0, additions: 0, deletions: 0 },
     activity: activityFor(latest),
     agents: agentSummaries,

@@ -99,18 +99,45 @@ test('auto regeneration after first completed reply uses the chat model and pers
   reopened.close();
 });
 
-test('insufficient context fails manual regeneration and skips auto regeneration', async (t) => {
-  const { chat, calls, emit } = await createHarness(t);
-  await chat.send({ text: 'Fix login', model });
+test('manual regeneration works from the user request before an assistant reply', async (t) => {
+  const { chat, calls } = await createHarness(t);
+  await chat.send({ text: 'Fix the flaky login test', model });
   const id = chat.snapshot().current.id;
+  assert.equal(chat.snapshot().titleHasContext, true);
   const outcome = await chat.regenerateTitle(id);
-  assert.equal(outcome.status, 'failed');
-  assert.match(outcome.message, /needs a completed assistant reply/);
-  assert.equal(calls.generated.length, 0);
+  assert.equal(outcome.status, 'renamed');
+  assert.equal(outcome.title, 'Login retry fix');
+  assert.equal(calls.generated.length, 1);
+  assert.match(calls.generated[0].prompt, /USER:\nFix the flaky login test/);
+  assert.doesNotMatch(calls.generated[0].prompt, /ASSISTANT:/);
+  assert.equal(chat.records.find((record) => record.id === id).title, 'Login retry fix');
+});
 
+test('an empty chat fails manual regeneration and failed turns do not auto-regenerate', async (t) => {
+  const { chat, calls, emit } = await createHarness(t);
+  assert.equal(chat.snapshot().titleHasContext, false);
+  const empty = {
+    id: 'empty',
+    title: 'New chat',
+    titleSource: 'initial',
+    directory: chat.current.directory,
+    selection: model,
+    turns: [],
+  };
+  chat.records.push(empty);
+  let outcome = await chat.regenerateTitle(empty.id);
+  assert.equal(outcome.status, 'failed');
+  assert.match(outcome.message, /needs a message/);
+  assert.equal(calls.generated.length, 0);
+  chat.records = chat.records.filter((record) => record.id !== empty.id);
+
+  await chat.send({ text: 'Fix login', model });
   emit('session.execution.failed', { sessionID: 'native', error: { message: 'provider failed' } });
   await until(() => chat.snapshot().busy === false);
   assert.equal(calls.generated.length, 0);
+  outcome = await chat.regenerateTitle(chat.snapshot().current.id);
+  assert.equal(outcome.status, 'renamed');
+  assert.equal(calls.generated.length, 1);
 });
 
 test('manual rename blocks auto regeneration and prevents stale overwrite', async (t) => {

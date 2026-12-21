@@ -60,7 +60,7 @@ import {
 import { searchChats as searchRecords } from './search.mjs';
 import { buildNodeUpdatePrompt, parseNodeUpdate } from './nodeUpdate.js';
 import { workspaceSnapshot } from './workspace.mjs';
-import { buildTitlePrompt, hasEnoughTitleContext, sanitizeGeneratedTitle } from './titles.mjs';
+import { buildTitlePrompt, hasEnoughTitleContext, hasTitleContext, sanitizeGeneratedTitle } from './titles.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
 
 export { MAX_FILE_BYTES, MAX_FILES, prepareAttachments } from './attachments.mjs';
@@ -293,7 +293,7 @@ export class Chat {
       summaryRegenerating:
         this.summaryRegenerations.has(this.current.id) || this.nodeUpdates.has(this.current.id),
       titleRegenerating: this.titleRegenerations.has(this.current.id) || this.nodeUpdates.has(this.current.id),
-      titleHasContext: hasCompletedSummaryContext(this.current),
+      titleHasContext: hasTitleContext(this.current),
       projects: this.projects,
       drafts: projectDraftsForSnapshot(this),
       currentProjectId: this.currentProjectId,
@@ -644,14 +644,15 @@ export class Chat {
     if (this.titleRegenerations.has(chatId) || this.nodeUpdates?.has(chatId)) {
       return { outcome: { status: 'busy', title: record.title }, done: null };
     }
-    if (!hasEnoughTitleContext(record)) {
+    const enoughContext = automatic ? hasEnoughTitleContext(record) : hasTitleContext(record);
+    if (!enoughContext) {
       return automatic
         ? { outcome: { status: 'skipped', title: record.title }, done: null }
         : {
             outcome: {
               status: 'failed',
               title: record.title,
-              message: 'This chat needs a completed assistant reply before it can regenerate a title.',
+              message: 'This chat needs a message before it can regenerate a title.',
             },
             done: null,
           };

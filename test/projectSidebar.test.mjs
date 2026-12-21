@@ -187,9 +187,7 @@ test('buildProjectSidebar keeps chats and projects in stable creation order when
   const after = buildProjectSidebar({
     projects: projects.map((project) => (project.id === 'p-old' ? { ...project, updated: 9999 } : project)),
     history: history.map((chat) =>
-      chat.id === 'c-old'
-        ? { ...chat, updated: 9999, busy: false, workingSince: null, title: 'Renamed' }
-        : chat,
+      chat.id === 'c-old' ? { ...chat, updated: 9999, busy: false, workingSince: null, title: 'Renamed' } : chat,
     ),
   });
   assert.deepEqual(

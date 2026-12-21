@@ -16,7 +16,7 @@ export function registerMcpTools(mcp, { chat } = {}) {
   mcp.registerTool({
     name: 'regenerate_title',
     description:
-      'Regenerate the current chat sidebar title from its conversation using the chat model. Call only after enough context, such as a completed assistant reply.',
+      'Regenerate the current chat sidebar title from its conversation using the chat model. Works as soon as the chat has a user message.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     available: (scope) => scope.role === 'root' && scope.conversationId === scope.rootChatId,
     handle: async (_args, scope) => ({
