@@ -24,17 +24,23 @@ const finalStates = {
 };
 
 export function applyRunEvent(chat, run, event) {
-  if (chat.run !== run || !run.dispatched || run.result || !event.data) return;
+  if (chat.runs?.get(run.chat.id) !== run || !run.dispatched || run.result || !event.data) return;
   const { data, type } = event;
   const session = data.form?.sessionID ?? data.sessionID;
   const root = session === run.chat.session;
   if (type === 'session.created') {
     const parent = data.parentID ?? data.info?.parentID;
-    if (session && session !== run.chat.session && (parent === run.chat.session || run.children.has(parent))) {
+    if (
+      session &&
+      session !== run.chat.session &&
+      !chat.isManagedSession?.(session) &&
+      (parent === run.chat.session || run.children.has(parent))
+    ) {
       chat.markChild(run, session);
     }
   }
   if (!root && !run.children.has(session)) {
+    if (chat.isManagedSession?.(session)) return;
     if (session) {
       let buffered = run.pending.get(session);
       if (!buffered) {
@@ -76,9 +82,9 @@ export function applyRunEvent(chat, run, event) {
     return;
   }
   if (root && data.reason === 'auto' && type === 'session.compaction.started') {
-    chat.compaction = { status: 'running', source: 'automatic' };
+    chat.setCompaction(run.chat, { status: 'running', source: 'automatic' });
   } else if (root && data.reason === 'auto' && type === 'session.compaction.ended') {
-    chat.compaction = { status: 'completed', source: 'automatic' };
+    chat.setCompaction(run.chat, { status: 'completed', source: 'automatic' });
     const item = {
       id: 'compaction:' + (event.id ?? randomUUID()),
       kind: 'compaction',
@@ -89,7 +95,7 @@ export function applyRunEvent(chat, run, event) {
     items.push(item);
     if (run.accepted) chat.persistItem(run.turn, item);
   } else if (root && data.reason === 'auto' && type === 'session.compaction.failed') {
-    chat.compaction = undefined;
+    chat.setCompaction(run.chat, undefined);
   } else if (root && ['session.text.delta', 'session.text.ended'].includes(type)) {
     const id = data.assistantMessageID + ':' + data.ordinal;
     let item = items.find((entry) => entry.id === id);

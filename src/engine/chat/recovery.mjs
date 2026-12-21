@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { messageIdOf } from './agents.mjs';
 import { permissionLevel, permissionRules } from './permissions.mjs';
 
 export const CLOSE_INTERRUPTION = 'GolemCode closed before this turn finished.';
@@ -39,29 +40,40 @@ export function markTurnFailed(chat, chatRecord, turn, message) {
   chat.emit();
 }
 
-export function prepareRecoveryOnInit(chat) {
-  for (const chatRecord of chat.records) {
-    chatRecord.queue ??= [];
-    chatRecord.queueHeld = Boolean(chatRecord.queueHeld);
-    if (chatRecord.permission) chatRecord.permission = permissionLevel(chatRecord.permission);
-    for (const turn of chatRecord.turns) {
-      if (turn.resumeAttempts === undefined) turn.resumeAttempts = 0;
-      let changed = false;
-      if (turn.status === 'running') {
-        interruptTurnState(turn, Date.now(), CLOSE_INTERRUPTION);
-        changed = true;
-      } else {
-        for (const item of turn.items) {
-          if (item.kind === 'steer' && item.status === 'pending') {
-            item.status = 'cancelled';
-            changed = true;
-          } else if (item.kind !== 'steer' && (item.status === 'pending' || item.status === 'running')) {
-            item.status = 'stopped';
-            changed = true;
-          }
+function normalizeRecord(chat, chatRecord) {
+  chatRecord.queue ??= [];
+  chatRecord.queueHeld = Boolean(chatRecord.queueHeld);
+  if (chatRecord.permission) chatRecord.permission = permissionLevel(chatRecord.permission);
+  for (const turn of chatRecord.turns) {
+    if (turn.resumeAttempts === undefined) turn.resumeAttempts = 0;
+    let changed = false;
+    if (turn.status === 'running') {
+      interruptTurnState(turn, Date.now(), CLOSE_INTERRUPTION);
+      changed = true;
+    } else {
+      for (const item of turn.items) {
+        if (item.kind === 'steer' && item.status === 'pending') {
+          item.status = 'cancelled';
+          changed = true;
+        } else if (item.kind !== 'steer' && (item.status === 'pending' || item.status === 'running')) {
+          item.status = 'stopped';
+          changed = true;
         }
       }
-      if (changed) chat.persistTurn(chatRecord, turn);
+    }
+    if (changed) chat.persistTurn(chatRecord, turn);
+  }
+}
+
+export function prepareRecoveryOnInit(chat) {
+  chat.agents ??= [];
+  for (const chatRecord of chat.records) normalizeRecord(chat, chatRecord);
+  for (const agent of chat.agents) {
+    normalizeRecord(chat, agent);
+    const latest = agent.turns.at(-1);
+    if (latest?.status === 'interrupted' && !agent.queueHeld) {
+      agent.queueHeld = true;
+      chat.persistChat(agent);
     }
   }
   chat.resumePending = false;
@@ -81,27 +93,31 @@ export function prepareRecoveryOnInit(chat) {
 }
 
 export function interruptForClose(chat) {
-  const run = chat.run;
-  if (!run || run.kind !== 'prompt' || !run.accepted) return;
-  run.events?.close();
-  const chatRecord = run.chat;
-  const pendingSteers = interruptTurnState(run.turn, Date.now(), CLOSE_INTERRUPTION);
-  chat.run = undefined;
-  if (chat.compaction?.status === 'running') chat.compaction = undefined;
-  if (chatRecord.queue?.length) chatRecord.queueHeld = true;
-  chat.persistChat(chatRecord);
-  chat.persistTurn(chatRecord, run.turn);
-  run.steers.clear();
-  if (pendingSteers.length && typeof chat.adapter.cancelInbox === 'function') {
-    for (const inboxID of pendingSteers) {
-      void Promise.resolve(chat.adapter.cancelInbox(chatRecord.session, inboxID)).catch(() => {});
+  let changed = false;
+  const now = Date.now();
+  for (const run of [...chat.runs.values()]) {
+    if (run.kind !== 'prompt' || !run.accepted) continue;
+    run.events?.close();
+    const chatRecord = run.chat;
+    const pendingSteers = interruptTurnState(run.turn, now, CLOSE_INTERRUPTION);
+    chat.runs.delete(chatRecord.id);
+    if (chat.compactionOf(chatRecord)?.status === 'running') chat.setCompaction(chatRecord, undefined);
+    if (chatRecord.queue?.length) chatRecord.queueHeld = true;
+    chat.persistChat(chatRecord);
+    chat.persistTurn(chatRecord, run.turn);
+    run.steers.clear();
+    if (pendingSteers.length && typeof chat.adapter.cancelInbox === 'function') {
+      for (const inboxID of pendingSteers) {
+        void Promise.resolve(chat.adapter.cancelInbox(chatRecord.session, inboxID)).catch(() => {});
+      }
     }
+    changed = true;
   }
-  chat.emit();
+  if (changed) chat.emit();
 }
 
 export async function resumeInterruptedTurn(chat) {
-  if (chat.closing || chat.readOnlyRecords || chat.run || !chat.resumePending) {
+  if (chat.closing || chat.readOnlyRecords || chat.runs.get(chat.current.id) || !chat.resumePending) {
     return { resumed: false };
   }
   const chatRecord = chat.current;
@@ -155,18 +171,19 @@ export async function resumeInterruptedTurn(chat) {
     dispatched: false,
     accepted: true,
     resume: true,
+    promptMessageId: null,
   };
-  chat.compaction = undefined;
+  chat.setCompaction(chatRecord, undefined);
   chat.resumePending = false;
-  chat.run = run;
+  chat.runs.set(chatRecord.id, run);
   chat.persistChat(chatRecord);
   chat.persistTurn(chatRecord, turn);
   chat.emit();
 
   const fail = (message) => {
-    if (chat.run !== run) return;
+    if (chat.runs.get(chatRecord.id) !== run) return;
     run.events?.close();
-    chat.run = undefined;
+    chat.runs.delete(chatRecord.id);
     markTurnFailed(chat, chatRecord, turn, message);
   };
 
@@ -178,29 +195,30 @@ export async function resumeInterruptedTurn(chat) {
         if (run.accepted) void chat.recover(run);
       },
     );
-    if (chat.run !== run || run.cancelled) return { resumed: false };
+    if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
     if (await chat.adapter.active(session)) {
       fail(AUTO_RESUME_ACTIVE_ERROR);
       return { resumed: false };
     }
-    if (chat.run !== run || run.cancelled) return { resumed: false };
+    if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
     await chat.adapter.select(session, selection);
-    if (chat.run !== run || run.cancelled) return { resumed: false };
+    if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
     await chat.adapter.setPermissions(session, permissionRules(chatRecord.permission));
-    if (chat.run !== run || run.cancelled) return { resumed: false };
+    if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
     run.dispatched = true;
-    await chat.adapter.prompt(session, { text: CONTINUATION_PROMPT });
-    if (chat.run !== run) return { resumed: true };
+    const admitted = await chat.adapter.prompt(session, { text: CONTINUATION_PROMPT });
+    run.promptMessageId = messageIdOf(admitted);
+    if (chat.runs.get(chatRecord.id) !== run) return { resumed: true };
     if (run.result) chat.finish(run, ...run.result);
     else if (run.lost) void chat.recover(run);
-    else if (run.cancelled) void chat.stop().catch(() => {});
+    else if (run.cancelled) void chat.stopRecord(chatRecord).catch(() => {});
     else {
       chat.persistTurn(chatRecord, turn);
       chat.emit();
     }
     return { resumed: true };
   } catch (error) {
-    if (chat.run !== run) return { resumed: false };
+    if (chat.runs.get(chatRecord.id) !== run) return { resumed: false };
     const message =
       error?.status === 404 ? AUTO_RESUME_SESSION_ERROR : error?.message || 'GolemCode could not resume this turn.';
     fail(message);

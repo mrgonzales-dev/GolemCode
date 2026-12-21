@@ -500,18 +500,23 @@ test('hydrate registers a startup blank as the current project draft and preserv
   third.close();
 });
 
-test('newChat refuses while a run or recovery is pending', async (t) => {
+test('newChat stays available while another conversation is running', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const chat = new Chat(projectAdapter().adapter, join(dir, 'chats.db'), dir);
+  const harness = projectAdapter();
+  const chat = new Chat(harness.adapter, join(dir, 'chats.db'), dir);
   await chat.init();
+  await chat.refresh();
   const projectId = chat.snapshot().currentProjectId;
-  chat.resumePending = true;
-  assert.throws(() => chat.newChat(projectId), /Stop the running turn before changing chats/);
-  chat.resumePending = false;
-  chat.run = { kind: 'prompt' };
-  assert.throws(() => chat.newChat(projectId), /Stop the running turn before changing chats/);
-  chat.run = undefined;
+  await chat.send({ text: 'background work', model });
+  const activeId = chat.snapshot().current.id;
+  chat.newChat(projectId);
+  assert.notEqual(chat.snapshot().current.id, activeId);
+  assert.equal(chat.snapshot().busy, false);
+  assert.equal(chat.runs.has(activeId), true);
+  chat.open(activeId);
+  assert.equal(chat.snapshot().current.id, activeId);
+  assert.equal(chat.snapshot().busy, true);
   chat.close();
 });
 

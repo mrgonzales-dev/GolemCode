@@ -5,6 +5,7 @@ import {
   normalizeWorkspaceRoot,
   sameWorkspaceRoot,
 } from '../projects/index.mjs';
+import { hydrateAgents } from './agents.mjs';
 import { blankChat } from './state.mjs';
 
 export function fallbackRoot(chat) {
@@ -116,10 +117,13 @@ export function projectDraftsForSnapshot(chat) {
 export function hydrateLoaded(chat, data) {
   chat.projectDrafts = new Map();
   chat.projects = Array.isArray(data.projects) ? data.projects : [];
+  hydrateAgents(chat, data.agents ?? []);
+  chat.selectedAgentId = null;
   const loadedRecords = data.records ?? [];
+  const parentIdsWithAgents = new Set((chat.agents ?? []).map((agent) => agent.parentId));
   const staleDraftRecords = [];
   chat.records = loadedRecords.filter((record) => {
-    if (record.title === 'New chat' && (record.turns?.length ?? 0) === 0) {
+    if (record.title === 'New chat' && (record.turns?.length ?? 0) === 0 && !parentIdsWithAgents.has(record.id)) {
       staleDraftRecords.push(record);
       return false;
     }
@@ -145,6 +149,8 @@ export function hydrateLoaded(chat, data) {
     if (!chat.projectDrafts.has(project.id)) chat.projectDrafts.set(project.id, record);
     chat.persist((store) => store.deleteChat(record.id));
   }
+  const rootIds = new Set(chat.records.map((entry) => entry.id));
+  chat.agents = chat.agents.filter((agent) => rootIds.has(agent.parentId));
   const persistedCurrent = chat.records.find((entry) => entry.id === data.currentId);
   if (persistedCurrent) {
     const project = chat.projects.find((entry) => entry.id === persistedCurrent.projectId);
@@ -177,9 +183,10 @@ export function createProject(chat, { workspaceRoot, title } = {}) {
 
 export function activateChat(chat, chatRecord) {
   const changed = chatRecord.directory !== chat.current.directory;
-  chat.compaction = undefined;
+  chat.selectedAgentId = null;
   chat.queueEdit = null;
   chat.current = chatRecord;
+  chat.setCompaction(chatRecord, undefined);
   if (chatRecord.projectId) chat.currentProjectId = chatRecord.projectId;
   chat.persist((store) => {
     store.setCurrent(chatRecord.id);
@@ -192,10 +199,15 @@ export function activateChat(chat, chatRecord) {
 }
 
 export function deleteProject(chat, id, { force = false } = {}) {
-  if (chat.run || chat.resumePending) throw new Error('Stop the running turn before deleting a project.');
   const project = chat.projects.find((entry) => entry.id === id);
   if (!project) throw new Error('Project is unavailable.');
   const chats = chat.records.filter((entry) => entry.projectId === id);
+  const chatIds = new Set(chats.map((entry) => entry.id));
+  const projectAgents = (chat.agents ?? []).filter((agent) => chatIds.has(agent.parentId));
+  const busy =
+    [...chats, ...projectAgents].some((entry) => chat.runs.has(entry.id)) ||
+    Boolean(chat.resumePending && chatIds.has(chat.current?.id));
+  if (busy) throw new Error('Stop the running turn before deleting a project.');
   if (chats.length > 0 && force !== true) {
     throw new Error('Project still has chats. Delete them first or confirm removing its chats.');
   }
@@ -211,6 +223,10 @@ export function deleteProject(chat, id, { force = false } = {}) {
     throw error;
   }
   chat.records = chat.records.filter((entry) => entry.projectId !== id);
+  chat.agents = (chat.agents ?? []).filter((agent) => !chatIds.has(agent.parentId));
+  if (chat.selectedAgentId && !chat.agents.some((agent) => agent.id === chat.selectedAgentId)) {
+    chat.selectedAgentId = null;
+  }
   chat.projects = chat.projects.filter((entry) => entry.id !== id);
   chat.projectDrafts?.delete(id);
   const deletedCurrent = id === chat.currentProjectId || id === chat.current.projectId;
@@ -233,7 +249,7 @@ export function deleteProject(chat, id, { force = false } = {}) {
 }
 
 export function openProject(chat, id) {
-  if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing projects.');
+  if (chat.resumePending) throw new Error('Stop the running turn before changing projects.');
   const project = chat.projects.find((entry) => entry.id === id);
   if (!project) throw new Error('Project is unavailable.');
   adoptCurrentBlankDraft(chat);
@@ -244,7 +260,7 @@ export function openProject(chat, id) {
 }
 
 export function openChat(chat, id, directory) {
-  if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing chats.');
+  if (chat.resumePending) throw new Error('Stop the running turn before changing chats.');
   if (id) {
     const chatRecord = chat.records.find((entry) => entry.id === id);
     if (chatRecord) {
@@ -281,7 +297,7 @@ export function openChat(chat, id, directory) {
 }
 
 export function newChat(chat, projectId = chat.currentProjectId) {
-  if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing chats.');
+  if (chat.resumePending) throw new Error('Stop the running turn before changing chats.');
   const project = chat.projects.find((entry) => entry.id === projectId);
   if (!project) throw new Error('Project is unavailable.');
   adoptCurrentBlankDraft(chat);
@@ -292,18 +308,24 @@ export function newChat(chat, projectId = chat.currentProjectId) {
 
 export function removeChat(chat, id) {
   const isCurrent = id === chat.current.id;
-  if ((chat.run || chat.resumePending) && isCurrent) {
-    throw new Error('Stop the running turn before deleting this chat.');
-  }
   const index = chat.records.findIndex((record) => record.id === id);
   if (index !== -1) {
+    const agents = (chat.agents ?? []).filter((agent) => agent.parentId === id);
+    const busy =
+      Boolean(chat.runs.get(id)) ||
+      agents.some((agent) => chat.runs.has(agent.id)) ||
+      Boolean(chat.resumePending && isCurrent);
+    if (busy) throw new Error('Stop the running turn before deleting this chat.');
     const [removed] = chat.records.splice(index, 1);
+    chat.agents = (chat.agents ?? []).filter((agent) => agent.parentId !== id);
+    if (chat.selectedAgentId && !chat.agents.some((agent) => agent.id === chat.selectedAgentId)) {
+      chat.selectedAgentId = null;
+    }
     chat.persist((store) => store.deleteChat(id));
     if (!isCurrent) {
       chat.emit();
       return;
     }
-    chat.compaction = undefined;
     const project =
       chat.projects.find((entry) => entry.id === removed.projectId) ??
       chat.projects.find((entry) => entry.id === chat.currentProjectId) ??
@@ -324,7 +346,6 @@ export function removeChat(chat, id) {
     chat.emit();
     return;
   }
-  chat.compaction = undefined;
   const project =
     chat.projects.find((entry) => entry.id === projectId) ??
     chat.projects.find((entry) => entry.id === chat.currentProjectId) ??

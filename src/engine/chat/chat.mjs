@@ -3,6 +3,15 @@ import { existsSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { supportsBackgroundCompaction, withoutBackgroundCompaction } from '../providers/opencode/index.mjs';
 import { Store } from '../storage/index.mjs';
+import {
+  activeAgentRecord,
+  agentsForRoot,
+  agentSummary,
+  isManagedSession,
+  messageIdOf,
+  removeAgent,
+  selectAgent,
+} from './agents.mjs';
 import { prepareAttachments } from './attachments.mjs';
 import { MAX_CHILD_DEPTH, applyRunEvent } from './events.mjs';
 import { PERMISSION_LEVELS, normalizePermissionLevel, permissionLevel, permissionRules } from './permissions.mjs';
@@ -54,6 +63,11 @@ export class Chat {
     this.currentProjectId = null;
     this.current = blankChat(directory);
     this.records = [];
+    this.agents = [];
+    this.runs = new Map();
+    this.compactions = new Map();
+    this.draining = new Set();
+    this.selectedAgentId = null;
     this.models = [];
     this.connection = 'connecting';
     this.backgroundCompactionEnabled = true;
@@ -61,6 +75,51 @@ export class Chat {
     this.queueEdit = null;
     this.closing = false;
     this.resumePending = false;
+  }
+
+  get run() {
+    return this.runOf();
+  }
+
+  set run(value) {
+    const record = this.activeRecord();
+    if (!record) return;
+    if (value === undefined || value === null) this.runs.delete(record.id);
+    else this.runs.set(record.id, value);
+  }
+
+  activeRecord() {
+    return activeAgentRecord(this) ?? this.current;
+  }
+
+  agentById(id) {
+    return (this.agents ?? []).find((agent) => agent.id === id && agent.parentId === this.current?.id);
+  }
+
+  runOf(record = this.activeRecord()) {
+    return record ? this.runs.get(record.id) : undefined;
+  }
+
+  hasActiveRuns() {
+    return this.runs.size > 0;
+  }
+
+  compactionOf(record = this.activeRecord()) {
+    return record ? this.compactions.get(record.id) : undefined;
+  }
+
+  setCompaction(record, value) {
+    if (!record) return;
+    if (value === undefined) this.compactions.delete(record.id);
+    else this.compactions.set(record.id, value);
+  }
+
+  resumePendingFor(record = this.activeRecord()) {
+    return Boolean(this.resumePending && record?.id === this.current?.id);
+  }
+
+  isManagedSession(sessionId) {
+    return isManagedSession(this, sessionId);
   }
 
   async init() {
@@ -93,6 +152,11 @@ export class Chat {
       this.projects = [];
       this.currentProjectId = null;
       this.current = blankChat(this.defaultDirectory);
+      this.records = [];
+      this.agents = [];
+      this.runs = new Map();
+      this.compactions = new Map();
+      this.selectedAgentId = null;
       this.resumePending = false;
       this.storageError = 'Chat records could not be opened. The original file was preserved.';
       this.readOnlyRecords = true;
@@ -109,19 +173,27 @@ export class Chat {
   }
 
   steerable() {
+    const run = this.runOf();
     return Boolean(
-      this.run?.kind === 'prompt' &&
-      this.run.accepted &&
-      this.run.dispatched &&
-      !this.run.stopping &&
-      this.compaction?.status !== 'running',
+      run?.kind === 'prompt' &&
+      run.accepted &&
+      run.dispatched &&
+      !run.stopping &&
+      this.compactionOf()?.status !== 'running',
     );
   }
 
   snapshot() {
     // Electron serializes the snapshot on IPC delivery; main never mutates the returned view.
+    const active = this.activeRecord();
+    const activeAgent = activeAgentRecord(this);
+    const run = this.runOf(active);
+    const resumingRoot = Boolean(this.resumePending && active.id === this.current.id);
     return {
       current: this.current,
+      activeAgent,
+      selectedAgentId: activeAgent?.id ?? null,
+      agents: agentsForRoot(this, this.current.id).map((agent) => agentSummary(this, agent)),
       projects: this.projects,
       drafts: projectDraftsForSnapshot(this),
       currentProjectId: this.currentProjectId,
@@ -132,11 +204,11 @@ export class Chat {
       error: this.error,
       storageError: this.storageError,
       storageRecoverable: Boolean(this.readOnlyRecords),
-      busy: Boolean(this.run || this.resumePending),
-      resuming: Boolean(this.resumePending || this.run?.resume),
+      busy: Boolean(run || resumingRoot),
+      resuming: Boolean(resumingRoot || run?.resume),
       canSteer: this.steerable(),
       followUpBehavior: this.followUpBehavior,
-      compaction: this.compaction,
+      compaction: this.compactionOf(active),
       backgroundCompaction: {
         enabled: this.backgroundCompactionEnabled,
         supported: supportsBackgroundCompaction(this.version),
@@ -180,7 +252,7 @@ export class Chat {
 
   async recoverStorage() {
     if (!this.readOnlyRecords) return;
-    if (this.run) throw new Error('Stop the running turn before recovering chat history.');
+    if (this.hasActiveRuns()) throw new Error('Stop the running turn before recovering chat history.');
     this.store?.close();
     this.store = undefined;
     if (!this.storageMoved) {
@@ -231,11 +303,13 @@ export class Chat {
     this.storageFailure = undefined;
     this.readOnlyRecords = false;
     const data = this.store.load();
-    this.compaction = undefined;
+    this.compactions.clear();
+    this.draining.clear();
+    this.selectedAgentId = null;
     this.queueEdit = null;
     this.resumePending = false;
     hydrateLoaded(this, data);
-    for (const chat of this.records) {
+    for (const chat of [...this.records, ...this.agents]) {
       chat.queue ??= [];
       chat.queueHeld = Boolean(chat.queueHeld);
       if (chat.permission) chat.permission = permissionLevel(chat.permission);
@@ -251,7 +325,13 @@ export class Chat {
     this.closing = true;
     this.queueEdit = null;
     this.resumePending = false;
-    if (this.run?.kind === 'compaction') this.finishCompaction(this.run, 'stopped');
+    for (const run of [...this.runs.values()]) {
+      if (run.kind === 'compaction') this.finishCompaction(run, 'stopped');
+      else run.events?.close();
+    }
+    this.runs.clear();
+    this.compactions.clear();
+    this.draining.clear();
     this.store?.close();
     this.store = undefined;
   }
@@ -277,6 +357,7 @@ export class Chat {
     if (this.connection === 'ready') {
       if (this.resumePending) void this.resumeInterruptedTurn();
       else this.scheduleDrain(this.current);
+      for (const agent of this.agents) this.scheduleDrain(agent);
     }
   }
 
@@ -345,21 +426,25 @@ export class Chat {
   }
 
   pick(selection) {
-    if (this.run || this.resumePending) throw new Error('Stop the running turn before changing models.');
-    this.current.selection = this.resolveModel(selection).selection;
-    this.persistChat();
+    const active = this.activeRecord();
+    if (this.runOf(active) || this.resumePendingFor(active)) {
+      throw new Error('Stop the running turn before changing models.');
+    }
+    active.selection = this.resolveModel(selection).selection;
+    this.persistChat(active);
     this.emit();
   }
 
   async setPermission(level) {
-    if (this.resumePending) throw new Error('Stop the running turn before changing permissions.');
+    const active = this.activeRecord();
+    if (this.resumePendingFor(active)) throw new Error('Stop the running turn before changing permissions.');
     const normalized = normalizePermissionLevel(level);
-    this.current.permission = normalized;
+    active.permission = normalized;
     this.error = undefined;
-    this.persistChat();
-    if (this.current.session) {
+    this.persistChat(active);
+    if (active.session) {
       try {
-        await this.adapter.setPermissions(this.current.session, permissionRules(level));
+        await this.adapter.setPermissions(active.session, permissionRules(level));
       } catch (error) {
         if (error.status !== 404) this.error = error.message;
       }
@@ -387,7 +472,7 @@ export class Chat {
     return { entry, selection, prompt, files, names, context, attachments: normalized };
   }
 
-  persistQueue(chatRecord = this.current) {
+  persistQueue(chatRecord = this.activeRecord()) {
     persistQueue(this, chatRecord);
   }
 
@@ -411,12 +496,12 @@ export class Chat {
     reorderQueued(this, id, beforeId);
   }
 
-  scheduleDrain(chatRecord = this.current) {
+  scheduleDrain(chatRecord = this.activeRecord()) {
     scheduleDrain(this, chatRecord);
   }
 
-  async drainQueue() {
-    return drainQueue(this);
+  async drainQueue(chatRecord = this.activeRecord()) {
+    return drainQueue(this, chatRecord);
   }
 
   async sendQueuedNow(id) {
@@ -431,7 +516,7 @@ export class Chat {
     return sendMessage(this, input);
   }
 
-  async startTurn({ entry, selection, prompt, files, names, context }, chat = this.current) {
+  async startTurn({ entry, selection, prompt, files, names, context, handoff }, chat = this.activeRecord()) {
     if (this.closing) throw new Error('GolemCode is closing.');
     const wasHeld = chat.queueHeld;
     if (chat.queueHeld) {
@@ -459,9 +544,10 @@ export class Chat {
       steers: new Map(),
       dispatched: false,
       accepted: false,
+      promptMessageId: null,
     };
-    this.compaction = undefined;
-    this.run = run;
+    this.setCompaction(chat, undefined);
+    this.runs.set(chat.id, run);
     this.emit();
 
     try {
@@ -489,26 +575,38 @@ export class Chat {
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
       run.dispatched = true;
-      const userText = [prompt, context].filter(Boolean).join('\n\n') || 'See attached image.';
-      await this.adapter.prompt(chat.session, { text: userText, ...(files.length ? { files } : {}) });
+      const userText = [handoff, prompt, context].filter(Boolean).join('\n\n') || 'See attached image.';
+      const admitted = await this.adapter.prompt(chat.session, {
+        text: userText,
+        ...(files.length ? { files } : {}),
+      });
+      run.promptMessageId = messageIdOf(admitted);
       run.accepted = true;
       chat.turns.push(turn);
       chat.selection = selection;
       if (chat.turns.length === 1) chat.title = (prompt || names[0]).replace(/\s+/g, ' ').slice(0, 58);
       chat.updated = Date.now();
-      this.records = [chat, ...this.records.filter((record) => record !== chat)];
-      forgetProjectDraft(this, chat.id);
-      this.persist((store) => store.setCurrent(chat.id));
+      if (!chat.parentId) {
+        this.records = [chat, ...this.records.filter((record) => record !== chat)];
+        forgetProjectDraft(this, chat.id);
+        this.persist((store) => store.setCurrent(chat.id));
+      } else {
+        const parent = this.records.find((record) => record.id === chat.parentId);
+        if (parent) {
+          parent.updated = chat.updated;
+          this.persistChat(parent);
+        }
+      }
       this.persistChat(chat);
       this.persistTurn(chat, turn);
       if (run.result) this.finish(run, ...run.result);
       else if (run.lost) void this.recover(run);
-      else if (run.cancelled) void this.stop().catch(() => {});
+      else if (run.cancelled) void this.stopRecord(chat).catch(() => {});
       this.emit();
       return { sent: true };
     } catch (error) {
       run.events?.close();
-      if (this.run === run) this.run = undefined;
+      if (this.runs.get(chat.id) === run) this.runs.delete(chat.id);
       if (wasHeld && !chat.queueHeld) {
         chat.queueHeld = true;
         this.persistChat(chat);
@@ -540,7 +638,7 @@ export class Chat {
   }
 
   finish(run, status, error) {
-    if (this.run !== run) return;
+    if (this.runs.get(run.chat.id) !== run) return;
     if (!run.accepted) {
       run.result = [status, error];
       return;
@@ -564,8 +662,8 @@ export class Chat {
       }
       if (item.kind === 'reasoning' && item.finished === undefined) item.finished = run.turn.finished;
     }
-    this.run = undefined;
-    if (this.compaction?.status === 'running') this.compaction = undefined;
+    this.runs.delete(run.chat.id);
+    if (this.compactionOf(run.chat)?.status === 'running') this.setCompaction(run.chat, undefined);
     this.persistChat(run.chat);
     this.persistTurn(run.chat, run.turn);
     this.emit();
@@ -584,7 +682,7 @@ export class Chat {
     const buffered = run.pending.get(id);
     run.pending.delete(id);
     if (!buffered?.length) return;
-    if (this.run !== run || run.result) return;
+    if (this.runs.get(run.chat.id) !== run || run.result) return;
     for (const bufferedEvent of buffered) this.event(run, bufferedEvent);
   }
 
@@ -606,6 +704,10 @@ export class Chat {
 
   async adoptSession(run, start) {
     try {
+      if (this.isManagedSession(start)) {
+        run.pending.delete(start);
+        return;
+      }
       const chain = [];
       const visited = new Set();
       let current = start;
@@ -616,12 +718,13 @@ export class Chat {
           reached = true;
           break;
         }
+        if (this.isManagedSession(current)) break;
         if (level === MAX_CHILD_DEPTH || visited.has(current)) break;
         visited.add(current);
         chain.push(current);
         current = await this.parentOf(run, current);
       }
-      if (this.run !== run || run.result) return;
+      if (this.runs.get(run.chat.id) !== run || run.result) return;
       if (!reached) {
         run.pending.delete(start);
         return;
@@ -637,9 +740,20 @@ export class Chat {
   }
 
   async stop() {
-    if (this.resumePending) {
+    return this.stopRecord(this.activeRecord());
+  }
+
+  async stopAgent(id) {
+    const agent = this.agentById(id);
+    if (!agent) throw new Error('Agent is unavailable.');
+    return this.stopRecord(agent);
+  }
+
+  async stopRecord(record) {
+    if (!record) return;
+    if (record.id === this.current?.id && this.resumePending) {
       this.resumePending = false;
-      const chat = this.current;
+      const chat = record;
       const turn = chat?.turns?.at(-1);
       if (chat && turn?.status === 'interrupted') {
         turn.status = 'stopped';
@@ -652,12 +766,12 @@ export class Chat {
       this.emit();
       return;
     }
-    const run = this.run;
+    const run = this.runs.get(record.id);
     if (!run) return;
     run.cancelled = true;
-    if (this.current?.queue?.length) {
-      this.current.queueHeld = true;
-      this.persistChat(this.current);
+    if (record.queue?.length) {
+      record.queueHeld = true;
+      this.persistChat(record);
     }
     if (run.kind === 'compaction' && !run.dispatched) {
       this.finishCompaction(run, 'stopped');
@@ -679,8 +793,16 @@ export class Chat {
     else this.finish(run, 'stopped');
   }
 
+  selectAgent(id) {
+    return selectAgent(this, id);
+  }
+
+  removeAgent(id) {
+    return removeAgent(this, id);
+  }
+
   async reply({ id, decision, answer }) {
-    const run = this.run;
+    const run = this.runOf();
     const item = run?.turn?.items.find((item) => item.id === id && item.status === 'pending');
     if (!item || !['form', 'permission'].includes(item.kind) || item.replying) return;
     if (item.kind === 'permission' && !['once', 'always', 'reject'].includes(decision))

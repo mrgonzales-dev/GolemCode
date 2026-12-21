@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { isProjectDraft } from './projects.mjs';
 
-export function persistQueue(chat, chatRecord = chat.current) {
+export function persistQueue(chat, chatRecord = chat.activeRecord()) {
   if (isProjectDraft(chat, chatRecord.id)) return;
   chat.persist((store) => store.saveQueue(chatRecord));
 }
 
-export function enqueuePrepared(chat, prepared, chatRecord = chat.current) {
+export function enqueuePrepared(chat, prepared, chatRecord = chat.activeRecord()) {
   const item = {
     id: randomUUID(),
     text: prepared.prompt,
@@ -25,7 +25,7 @@ export function prepareQueuedMessage(chat, item) {
 }
 
 export function beginQueuedEdit(chat, id) {
-  const chatRecord = chat.current;
+  const chatRecord = chat.activeRecord();
   const item = chatRecord.queue.find((entry) => entry.id === id);
   if (!item) throw new Error('Queued message is unavailable.');
   if (chat.queueEdit && (chat.queueEdit.chatId !== chatRecord.id || chat.queueEdit.id !== id))
@@ -37,13 +37,14 @@ export function beginQueuedEdit(chat, id) {
 
 export function cancelQueuedEdit(chat) {
   if (!chat.queueEdit) return;
+  const chatRecord = chat.activeRecord();
   chat.queueEdit = null;
   chat.emit();
-  scheduleDrain(chat, chat.current);
+  scheduleDrain(chat, chatRecord);
 }
 
 export function removeQueued(chat, id) {
-  const chatRecord = chat.current;
+  const chatRecord = chat.activeRecord();
   const index = chatRecord.queue.findIndex((item) => item.id === id);
   if (index === -1) throw new Error('Queued message is unavailable.');
   chatRecord.queue.splice(index, 1);
@@ -53,7 +54,7 @@ export function removeQueued(chat, id) {
 }
 
 export function editQueued(chat, id, { text, attachments = [] } = {}) {
-  const chatRecord = chat.current;
+  const chatRecord = chat.activeRecord();
   const item = chatRecord.queue.find((entry) => entry.id === id);
   if (!item) throw new Error('Queued message is unavailable.');
   const prepared = chat.resolveMessage({ text, attachments, model: item.selection });
@@ -68,7 +69,7 @@ export function editQueued(chat, id, { text, attachments = [] } = {}) {
 }
 
 export function reorderQueued(chat, id, beforeId) {
-  const chatRecord = chat.current;
+  const chatRecord = chat.activeRecord();
   const from = chatRecord.queue.findIndex((item) => item.id === id);
   if (from === -1) throw new Error('Queued message is unavailable.');
   if (beforeId === id) return;
@@ -84,24 +85,33 @@ export function reorderQueued(chat, id, beforeId) {
   chat.emit();
 }
 
-export function scheduleDrain(chat, chatRecord = chat.current) {
-  if (chat.closing || chatRecord !== chat.current || chatRecord.queueHeld || !chatRecord.queue?.length) return;
-  if (chat.run || chat.resumePending) return;
+export function scheduleDrain(chat, chatRecord = chat.activeRecord()) {
+  if (!chatRecord || chat.closing || chatRecord.queueHeld || !chatRecord.queue?.length) return;
+  if (chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) return;
   if (chat.queueEdit?.chatId === chatRecord.id) return;
   queueMicrotask(() => {
-    if (chat.closing || chatRecord !== chat.current || chatRecord.queueHeld || !chatRecord.queue?.length) return;
-    if (chat.run || chat.resumePending) return;
+    if (!chatRecord || chat.closing || chatRecord.queueHeld || !chatRecord.queue?.length) return;
+    if (chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) return;
     if (chat.queueEdit?.chatId === chatRecord.id) return;
-    void drainQueue(chat);
+    void drainQueue(chat, chatRecord);
   });
 }
 
-export async function drainQueue(chat) {
-  if (chat.closing || chat.draining || chat.run || chat.resumePending || chat.readOnlyRecords) return;
-  const chatRecord = chat.current;
+export async function drainQueue(chat, chatRecord = chat.activeRecord()) {
+  chat.draining ??= new Set();
+  if (
+    !chatRecord ||
+    chat.closing ||
+    chat.draining.has(chatRecord.id) ||
+    chat.runs?.get(chatRecord.id) ||
+    chat.resumePendingFor(chatRecord) ||
+    chat.readOnlyRecords
+  ) {
+    return;
+  }
   if (!chatRecord.queue?.length || chatRecord.queueHeld) return;
   if (chat.queueEdit?.chatId === chatRecord.id) return;
-  chat.draining = true;
+  chat.draining.add(chatRecord.id);
   try {
     const item = chatRecord.queue[0];
     chatRecord.queue.shift();
@@ -119,25 +129,28 @@ export async function drainQueue(chat) {
       chat.emit();
     }
   } finally {
-    chat.draining = false;
+    chat.draining.delete(chatRecord.id);
   }
 }
 
 export async function sendQueuedNow(chat, id) {
-  const chatRecord = chat.current;
+  const chatRecord = chat.activeRecord();
   const index = chatRecord.queue.findIndex((item) => item.id === id);
   if (index === -1) throw new Error('Queued message is unavailable.');
   if (chat.queueEdit?.chatId === chatRecord.id) throw new Error('Finish editing the queued message first.');
-  if (chat.resumePending) throw new Error('Wait for the current operation to finish before sending this message.');
+  if (chat.resumePendingFor(chatRecord)) {
+    throw new Error('Wait for the current operation to finish before sending this message.');
+  }
   const item = chatRecord.queue[index];
   const prepared = prepareQueuedMessage(chat, item);
-  if (chat.run) {
+  const run = chat.runs?.get(chatRecord.id);
+  if (run) {
     if (!chat.steerable()) throw new Error('Wait for the current operation to finish before sending this message.');
     chatRecord.queue.splice(index, 1);
     persistQueue(chat, chatRecord);
     chat.emit();
     try {
-      return await steerMessage(chat, chat.run, prepared, { promoted: true });
+      return await steerMessage(chat, run, prepared, { promoted: true });
     } catch (error) {
       chatRecord.queue.splice(index, 0, item);
       persistQueue(chat, chatRecord);
@@ -182,7 +195,7 @@ export async function steerMessage(chat, run, prepared, { promoted = false } = {
       text: userText,
       ...(prepared.files.length ? { files: prepared.files } : {}),
     });
-    if (chat.run === run && run.turn.items.includes(item)) chat.persistItem(run.turn, item);
+    if (chat.runs.get(run.chat.id) === run && run.turn.items.includes(item)) chat.persistItem(run.turn, item);
     return { steered: true };
   } catch (error) {
     run.steers.delete(inboxID);
@@ -191,7 +204,7 @@ export async function steerMessage(chat, run, prepared, { promoted = false } = {
       run.turn.items.splice(index, 1);
       if (run.chat.turns.includes(run.turn)) chat.persistTurn(run.chat, run.turn);
     }
-    if (chat.run !== run || error.status === 404 || error.status === 409) {
+    if (chat.runs.get(run.chat.id) !== run || error.status === 404 || error.status === 409) {
       const queued = enqueuePrepared(chat, prepared, run.chat);
       chat.emit();
       scheduleDrain(chat, run.chat);
@@ -203,12 +216,14 @@ export async function steerMessage(chat, run, prepared, { promoted = false } = {
 }
 
 export async function sendMessage(chat, { text, attachments = [], model, mode = 'auto' }) {
-  if (chat.run || chat.resumePending) {
+  const active = chat.activeRecord();
+  const run = chat.runs.get(active.id);
+  if (run || chat.resumePendingFor(active)) {
     const prepared = chat.resolveMessage({ text, attachments, model });
-    if (chat.run && mode === 'steer' && chat.steerable()) return steerMessage(chat, chat.run, prepared);
-    const item = enqueuePrepared(chat, prepared, chat.current);
+    if (run && mode === 'steer' && chat.steerable()) return steerMessage(chat, run, prepared);
+    const item = enqueuePrepared(chat, prepared, active);
     return { queued: true, id: item.id };
   }
   const prepared = chat.resolveMessage({ text, attachments, model });
-  return chat.startTurn(prepared, chat.current);
+  return chat.startTurn(prepared, active);
 }
