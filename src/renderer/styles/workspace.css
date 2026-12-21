@@ -85,6 +85,8 @@
   color: var(--primary);
 }
 .workspace-new-thread {
+  position: relative;
+  z-index: 2;
   width: min(100%, 34rem);
   margin-top: 14px;
   padding: 10px 10px 8px;
