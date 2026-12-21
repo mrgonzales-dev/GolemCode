@@ -839,7 +839,7 @@ export function App() {
                     showCommands && !commandPalette ? 'slash-command-' + commandMatches[commandIndex].id : undefined
                   }
                   value={text}
-                  placeholder={dragging ? 'Drop files to attach' : 'Ask anything · / for commands'}
+                  placeholder={dragging ? 'Drop files to attach' : 'Ask anything. @ files, $ skills, / commands'}
                   onChange={(event) => {
                     setCommandActive(0);
                     setCommandDismissed(false);
