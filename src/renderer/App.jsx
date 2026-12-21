@@ -1150,10 +1150,6 @@ export function App() {
                 className={'composer' + (dragging && !questionActive ? ' dragging' : '')}
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (questionActive) {
-                    advanceQuestion();
-                    return;
-                  }
                   void send();
                 }}
                 onDragEnter={(event) => {
