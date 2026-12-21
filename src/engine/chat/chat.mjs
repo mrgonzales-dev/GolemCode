@@ -48,8 +48,8 @@ import {
   steerMessage,
 } from './queue.mjs';
 import { blankChat } from './state.mjs';
-import { workspaceSnapshot } from './workspace.mjs';
 import { searchChats as searchRecords } from './search.mjs';
+import { workspaceSnapshot } from './workspace.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
 
 export { MAX_FILE_BYTES, MAX_FILES, prepareAttachments } from './attachments.mjs';

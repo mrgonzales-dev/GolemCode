@@ -280,11 +280,13 @@ export function ProjectSidebar({
   const rememberAndClearSearch = () => {
     if (trimmedQuery) onRememberSearch?.(trimmedQuery);
     changeSearch('');
+    setSearchFocused(true);
     searchInputRef.current?.focus();
   };
 
   const selectRecent = (query) => {
     changeSearch(query);
+    setSearchFocused(true);
     searchInputRef.current?.focus();
   };
 
@@ -446,6 +448,7 @@ export function ProjectSidebar({
               onSelectRecent={selectRecent}
               onClearHistory={() => {
                 onClearSearchHistory?.();
+                setSearchFocused(true);
                 searchInputRef.current?.focus();
               }}
             />

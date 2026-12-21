@@ -360,6 +360,7 @@ export function App() {
     setCommandQuery(null);
     setCommandDismissed(false);
     setCommandActive(0);
+    setSpawnMode(false);
     atBottom.current = true;
     scrollingToEnd.current = false;
     hideScrollToEndPill();
@@ -431,6 +432,7 @@ export function App() {
     }
     queuedEditDraft.current = { text, attachments };
     setEditingQueuedId(item.id);
+    setSpawnMode(false);
     const files = (item.attachments ?? []).map((file) => ({ ...file, id: crypto.randomUUID() }));
     draft(item.text ?? '', files, false);
     requestAnimationFrame(() => editor.current?.focus());
@@ -601,6 +603,38 @@ export function App() {
     }
   }
 
+  async function submitSpawn(query, { attachments: files = [], draftId: targetDraftId } = {}) {
+    if (viewingAgent) {
+      setLocalError('Spawn new agents from the main thread.');
+      return false;
+    }
+    if (!selected) {
+      setLocalError('Choose an available model.');
+      return false;
+    }
+    const draftId = targetDraftId ?? current?.id;
+    setSending(true);
+    let spawned = false;
+    await run(async () => {
+      await api.agents.spawn({
+        query: query ?? '',
+        model: { id: selected.id, providerID: selected.providerID, variant },
+        attachments: files,
+      });
+      rightPanel.setRightPanelOpen(true);
+      if (draftId) drafts.current.delete(draftId);
+      const activeId = stateRef.current ? snapshotActiveId(stateRef.current) : current?.id;
+      if (activeId === draftId) {
+        setText('');
+        setAttachments([]);
+      }
+      dismissCommands(true);
+      spawned = true;
+    });
+    setSending(false);
+    return spawned;
+  }
+
   async function send(alternate = false, options = {}) {
     if (!options.afterDictation) {
       const mode = dictationSubmitMode({ phase: voice.phase, pendingSend: voice.sendPending });
@@ -623,20 +657,31 @@ export function App() {
     }
     const draftText = options.snapshot?.text ?? text;
     const draftAttachments = options.snapshot?.attachments ?? attachments;
-    if (questionActive) {
+    const route = composerSubmitRoute({
+      questionActive,
+      editingQueued: editingQueuedId !== null,
+      inlineCommand,
+      spawnMode: spawnActive,
+    });
+    if (route === 'question') {
       advanceQuestion();
       return;
     }
-    if (editingQueuedId) {
+    if (route === 'queued-edit') {
       await saveQueuedEdit({ text: draftText, attachments: draftAttachments });
       return;
     }
-    if (inlineCommand) {
+    if (route === 'command') {
       await executeCommand(inlineCommand, false);
       return;
     }
     if (draftText.trim() === '/') {
       setCommandDismissed(false);
+      return;
+    }
+    if (route === 'spawn') {
+      if (!selected || sending || (!draftText.trim() && !draftAttachments.length)) return;
+      await submitSpawn(draftText, { attachments: draftAttachments });
       return;
     }
     if (!selected || sending || (!draftText.trim() && !draftAttachments.length)) return;
@@ -703,41 +748,19 @@ export function App() {
         setLocalError('Spawn new agents from the main thread.');
         return;
       }
-      if (attachments.length) {
-        setLocalError('Remove attachments before spawning an agent.');
-        return;
-      }
       if (palette || !spawnCommand) {
         dismissCommands();
-        draft('/spawn ', []);
+        draft('/spawn ', attachments);
         requestAnimationFrame(() => editor.current?.focus());
         return;
       }
       if (!spawnCommand.query) {
         dismissCommands();
-        draft('/spawn ', []);
+        draft('/spawn ', attachments);
         requestAnimationFrame(() => editor.current?.focus());
         return;
       }
-      if (!selected) {
-        setLocalError('Choose an available model.');
-        return;
-      }
-      const query = spawnCommand.query;
-      const draftId = current?.id;
-      setSending(true);
-      await run(async () => {
-        await api.agents.spawn({
-          query,
-          model: { id: selected.id, providerID: selected.providerID, variant },
-        });
-        rightPanel.setRightPanelOpen(true);
-        if (draftId) drafts.current.delete(draftId);
-        setText('');
-        setAttachments([]);
-        dismissCommands(true);
-      });
-      setSending(false);
+      await submitSpawn(spawnCommand.query, { attachments });
       return;
     }
     const unavailable =
@@ -1397,7 +1420,22 @@ export function App() {
                     <ComposerVoice voice={voice} shortcutLabel={dictationShortcut} onOpenSettings={openSettings} />
                   )}
                   {!questionActive && (
-                    <IconButton label="Add agent" title="Add agent (coming soon)" disabled>
+                    <IconButton
+                      label="Add agent"
+                      title={
+                        viewingAgent
+                          ? 'Spawn new agents from the main thread.'
+                          : editingQueuedId !== null
+                            ? 'Finish editing the queued message first.'
+                            : spawnActive
+                              ? 'Agent mode on · click to chat normally'
+                              : 'Spawn an agent from this message'
+                      }
+                      className={'agent-mode-toggle' + (spawnActive ? ' active' : '')}
+                      aria-pressed={spawnActive}
+                      disabled={spawnDisabled}
+                      onClick={() => setSpawnMode((value) => !value)}
+                    >
                       <Bot size={16} />
                     </IconButton>
                   )}

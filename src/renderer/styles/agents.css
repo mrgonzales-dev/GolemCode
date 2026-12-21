@@ -52,24 +52,31 @@
 
 .right-panel {
   flex: none;
+  align-self: stretch;
   width: 264px;
   min-height: 0;
-  height: 100%;
+  margin: 10px 12px 12px 4px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-left: 1px solid var(--border);
-  background: var(--canvas);
+  border: 1px solid color-mix(in srgb, var(--primary) 9%, transparent);
+  border-radius: 18px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow:
+    0 14px 44px #000000b8,
+    inset 0 1px color-mix(in srgb, var(--primary) 4%, transparent);
   color: var(--secondary);
   font-size: 13px;
 }
 .right-panel-header {
   flex: none;
-  height: 34px;
+  height: 38px;
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 0 12px;
+  padding: 0 14px;
   color: var(--secondary);
   font-size: 12px;
   font-weight: 600;

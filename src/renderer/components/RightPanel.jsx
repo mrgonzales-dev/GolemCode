@@ -100,7 +100,7 @@ export function RightPanel({
             <Bot size={18} aria-hidden="true" />
             <p>No agents yet</p>
             <span>
-              Run <code>/spawn &lt;query&gt;</code> to start one.
+              Use the agent button in the composer or <code>/spawn &lt;query&gt;</code> to start one.
             </span>
           </div>
         )}
