@@ -434,8 +434,7 @@ test('updateNode makes one combined call and updates title and summary atomicall
     summaryUpdated: 99,
   });
   const harness = makeHarness({
-    generateText: async () =>
-      JSON.stringify({ title: 'Login retry fix', summary: 'Fixing the login retry queue.' }),
+    generateText: async () => JSON.stringify({ title: 'Login retry fix', summary: 'Fixing the login retry queue.' }),
   });
   const chat = new Chat(harness.adapter, path, dir);
   t.after(() => chat.close());

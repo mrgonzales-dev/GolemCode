@@ -18,10 +18,10 @@ test('parseNodeUpdate accepts JSON (including fenced), sanitizes both fields, re
     title: 'Login retry fix',
     summary: 'Fixing the login retry queue.',
   });
-  assert.deepEqual(
-    parseNodeUpdate('```json\n{"title":"\\"Retry fix\\"","summary":"Summary: Fixing retry."}\n```'),
-    { title: 'Retry fix', summary: 'Fixing retry.' },
-  );
+  assert.deepEqual(parseNodeUpdate('```json\n{"title":"\\"Retry fix\\"","summary":"Summary: Fixing retry."}\n```'), {
+    title: 'Retry fix',
+    summary: 'Fixing retry.',
+  });
   assert.equal(parseNodeUpdate('not json'), null);
   assert.equal(parseNodeUpdate('{"title":"Only title"}'), null);
   assert.equal(parseNodeUpdate('{"title":"","summary":"text"}'), null);
