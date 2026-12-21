@@ -1,12 +1,5 @@
 import assert from 'node:assert/strict';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -143,15 +136,7 @@ test('readOpenCodeUsage reads current + legacy records once within the window an
     `INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  insertSessionMessage.run(
-    'm1',
-    's1',
-    'assistant',
-    1,
-    1780000000000,
-    1780000000000,
-    JSON.stringify(assistantData()),
-  );
+  insertSessionMessage.run('m1', 's1', 'assistant', 1, 1780000000000, 1780000000000, JSON.stringify(assistantData()));
   insertSessionMessage.run(
     'm0',
     's1',
@@ -208,10 +193,12 @@ test('readOpenCodeUsage reads current + legacy records once within the window an
 
   const result = readOpenCodeUsage([dir, emptyDir], 1775000000000);
   const records = result.files.flatMap((file) => file.records);
-  assert.deepEqual(
-    records.map((record) => record.dedupeKey).sort(),
-    ['opencode:cmp1', 'opencode:m1', 'opencode:old1', 'opencode:old2'],
-  );
+  assert.deepEqual(records.map((record) => record.dedupeKey).sort(), [
+    'opencode:cmp1',
+    'opencode:m1',
+    'opencode:old1',
+    'opencode:old2',
+  ]);
   assert.equal(result.missing, false);
   assert.equal(result.error, true);
 
@@ -226,12 +213,7 @@ test('readOpenCodeUsage counts forked session copies once', (t) => {
     'INSERT INTO session_v2 (id, fork_session_id, fork_boundary, time_created) VALUES (?, ?, ?, ?)',
   );
   insertSession.run('p', null, null, 1779999999000);
-  insertSession.run(
-    'c',
-    'p',
-    JSON.stringify({ type: 'through', messageID: 'pm1', seq: 1 }),
-    1780000000500,
-  );
+  insertSession.run('c', 'p', JSON.stringify({ type: 'through', messageID: 'pm1', seq: 1 }), 1780000000500);
   const insertMessage = db.prepare(
     `INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
      VALUES (?, ?, 'assistant', ?, ?, ?, ?)`,

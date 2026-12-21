@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 function object(value) {
@@ -36,12 +36,7 @@ function nvidiaRateModel(model) {
 }
 
 function totalTokens(totals) {
-  return (
-    totals.uncachedInputTokens +
-    totals.cachedInputTokens +
-    totals.cacheCreationTokens +
-    totals.outputTokens
-  );
+  return totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens + totals.outputTokens;
 }
 
 export function parseOpenCodeMessage(source, fallback = {}) {
@@ -80,8 +75,7 @@ export function parseOpenCodeMessage(source, fallback = {}) {
         ? nvidiaRateModel(model)
         : undefined;
   const free =
-    OPENCODE_GATEWAYS.has(providerId) &&
-    (model.endsWith('-free') || FREE_GATEWAY_MODELS.has(`${providerId}/${model}`));
+    OPENCODE_GATEWAYS.has(providerId) && (model.endsWith('-free') || FREE_GATEWAY_MODELS.has(`${providerId}/${model}`));
   return {
     provider: 'opencode',
     timestampMs,
@@ -95,20 +89,17 @@ export function parseOpenCodeMessage(source, fallback = {}) {
 }
 
 export function resolveOpenCodeDataDirs(environment = process.env, home = homedir()) {
-  const roots = environment.OPENCODE_DATA_DIR?.split(',').map((value) => value.trim()).filter(Boolean);
+  const roots = environment.OPENCODE_DATA_DIR?.split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
   const dataHome = environment.XDG_DATA_HOME?.trim();
-  const fallbackBase =
-    dataHome && isAbsolute(dataHome) ? dataHome : join(home, '.local', 'share');
+  const fallbackBase = dataHome && isAbsolute(dataHome) ? dataHome : join(home, '.local', 'share');
   const candidates = roots?.length ? roots : [join(fallbackBase, 'opencode')];
   const canonical = [];
   const seen = new Set();
   for (const value of candidates) {
     const expanded =
-      value === '~'
-        ? home
-        : value.startsWith('~/') || value.startsWith('~\\')
-          ? join(home, value.slice(2))
-          : value;
+      value === '~' ? home : value.startsWith('~/') || value.startsWith('~\\') ? join(home, value.slice(2)) : value;
     let resolved = resolve(expanded);
     try {
       if (existsSync(resolved)) resolved = realpathSync(resolved);
@@ -123,7 +114,12 @@ export function resolveOpenCodeDataDirs(environment = process.env, home = homedi
 }
 
 function columnsOf(db, table) {
-  return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name));
+  return new Set(
+    db
+      .prepare(`PRAGMA table_info(${table})`)
+      .all()
+      .map((row) => row.name),
+  );
 }
 
 function scanDatabase(dbPath, file, sinceMs, append, markError) {
@@ -180,10 +176,7 @@ function scanDatabase(dbPath, file, sinceMs, append, markError) {
       let session = sessionId;
       for (
         let fork = forks.get(session);
-        fork !== undefined &&
-        seq <= fork.lastCopiedSeq &&
-        created < fork.created &&
-        !visited.has(session);
+        fork !== undefined && seq <= fork.lastCopiedSeq && created < fork.created && !visited.has(session);
         fork = forks.get(session)
       ) {
         visited.add(session);
@@ -198,8 +191,7 @@ function scanDatabase(dbPath, file, sinceMs, append, markError) {
       const columns = columnsOf(db, table);
       const timestamp = columns.has('time_created') ? 'time_created' : 'NULL';
       const updated = columns.has('time_updated') ? 'time_updated' : 'NULL';
-      const lineage =
-        table === 'session_message' && forks.size > 0 && columns.has('seq') ? 'seq' : 'NULL';
+      const lineage = table === 'session_message' && forks.size > 0 && columns.has('seq') ? 'seq' : 'NULL';
       const predicates = table === 'session_message' ? ["type IN ('assistant', 'compaction')"] : [];
       if (timestamp !== 'NULL') predicates.push('time_created >= ?');
       const listed = db
