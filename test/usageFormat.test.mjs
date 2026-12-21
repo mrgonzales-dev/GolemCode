@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  formatDayShort,
+  formatPercent,
+  formatTokens,
+  formatUsd,
+  sortUsageModels,
+  usageChartPath,
+  usageChartPoints,
+  usageShareSegments,
+} from '../src/renderer/lib/usageFormat.js';
+
+test('format tokens, usd, percent, and short days match T3 conventions', () => {
+  assert.equal(formatTokens(0), '0');
+  assert.equal(formatTokens(999), '999');
+  assert.equal(formatTokens(1000), '1K');
+  assert.equal(formatTokens(1250), '1.25K');
+  assert.equal(formatTokens(12345), '12.3K');
+  assert.equal(formatTokens(999999), '1M');
+  assert.equal(formatTokens(1_500_000), '1.5M');
+  assert.equal(formatUsd(0), '$0.00');
+  assert.equal(formatUsd(1.234), '$1.23');
+  assert.equal(formatPercent(0.5), '50.0%');
+  assert.equal(formatPercent(0.0004), '<0.1%');
+  assert.equal(formatPercent(0.9997), '>99.9%');
+  assert.equal(formatDayShort('2026-12-21'), 'Dec 21');
+  assert.equal(formatDayShort('bad'), 'bad');
+});
+
+test('usageChartPoints and usageChartPath map daily values into a T3-style area chart', () => {
+  const daily = [
+    { day: '2026-12-20', totalTokens: 100, costUsd: 0.25 },
+    { day: '2026-12-21', totalTokens: 300, costUsd: 0 },
+  ];
+  const tokens = usageChartPoints(daily, 'tokens', { width: 300, height: 100, top: 0 });
+  assert.equal(tokens.max, 300);
+  assert.deepEqual(
+    tokens.points.map((point) => [point.day, point.value, point.x]),
+    [
+      ['2026-12-20', 100, 0],
+      ['2026-12-21', 300, 300],
+    ],
+  );
+  assert.ok(Math.abs(tokens.points[0].y - 200 / 3) < 1e-9);
+  assert.equal(tokens.points[1].y, 0);
+  const path = usageChartPath(tokens.points);
+  assert.ok(path.line.startsWith('M'));
+  assert.ok(path.line.includes(' C'));
+  assert.ok(path.area.endsWith(' Z'));
+  assert.deepEqual(usageChartPath([]), { line: '', area: '' });
+  const cost = usageChartPoints(daily, 'cost', { width: 300, height: 100, top: 0 });
+  assert.deepEqual(
+    cost.points.map((point) => point.value),
+    [0.25, 0],
+  );
+  assert.equal(cost.points[0].y, 0);
+  assert.equal(usageChartPoints([], 'tokens').max, 0);
+  assert.equal(
+    usageChartPoints([{ day: '2026-12-21', totalTokens: 0, costUsd: 0 }], 'tokens', {
+      width: 100,
+      height: 100,
+    }).points[0].y,
+    100,
+  );
+});
+
+test('usageShareSegments splits output into thinking and other output monochrome segments', () => {
+  const segments = usageShareSegments({
+    uncachedInputTokens: 10,
+    cachedInputTokens: 20,
+    cacheCreationTokens: 5,
+    outputTokens: 8,
+    reasoningTokens: 3,
+  });
+  assert.deepEqual(
+    segments.map((segment) => [segment.key, segment.label, segment.value]),
+    [
+      ['input', 'Input', 10],
+      ['cacheRead', 'Cache read', 20],
+      ['cacheWrite', 'Cache write', 5],
+      ['thinking', 'Thinking', 3],
+      ['output', 'Other output', 5],
+    ],
+  );
+  assert.ok(segments.every((segment) => segment.color.startsWith('color-mix(')));
+});
+
+test('sortUsageModels sorts by selected metric with unpriced models last for cost', () => {
+  const models = [
+    { model: 'b', totalTokens: 100, costUsd: 0, costUnknown: false },
+    { model: 'u', totalTokens: 500, costUsd: 0, costUnknown: true },
+    { model: 'a', totalTokens: 200, costUsd: 1.5, costUnknown: false },
+  ];
+  assert.deepEqual(
+    sortUsageModels(models, 'tokens').map((model) => model.model),
+    ['u', 'a', 'b'],
+  );
+  assert.deepEqual(
+    sortUsageModels(models, 'cost').map((model) => model.model),
+    ['a', 'b', 'u'],
+  );
+  assert.deepEqual(
+    models.map((model) => model.model),
+    ['b', 'u', 'a'],
+  );
+});
