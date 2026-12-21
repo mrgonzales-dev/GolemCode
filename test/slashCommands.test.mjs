@@ -15,7 +15,7 @@ test('slash commands recognize only a complete built-in command', () => {
 test('the menu filters command names without taking over paths or prose', () => {
   assert.deepEqual(
     matchSlashCommands('/').map(({ id }) => id),
-    ['model', 'clear', 'stop', 'compact', 'spawn-agent'],
+    ['model', 'clear', 'stop', 'compact', 'spawn'],
   );
   assert.deepEqual(
     matchSlashCommands('/Co').map(({ id }) => id),
@@ -25,20 +25,21 @@ test('the menu filters command names without taking over paths or prose', () => 
   assert.deepEqual(matchSlashCommands('Use /model'), []);
 });
 
-test('spawn-agent appears in the command menu and parses its query argument', () => {
+test('spawn appears in the command menu and parses its query argument', () => {
   assert.deepEqual(
     matchSlashCommands('/sp').map(({ id }) => id),
-    ['spawn-agent'],
+    ['spawn'],
   );
-  assert.deepEqual(matchSlashCommands('/spawn-agent inspect tests'), []);
-  assert.equal(parseSlashCommand('/spawn-agent'), null);
-  assert.equal(parseSlashCommand('/SPAWN-AGENT inspect tests'), null);
-  assert.deepEqual(parseSpawnCommand('/spawn-agent inspect tests'), { query: 'inspect tests' });
-  assert.deepEqual(parseSpawnCommand(' /spawn-agent\n  line one\nline two '), { query: 'line one\nline two' });
-  assert.deepEqual(parseSpawnCommand('/spawn-agent'), { query: '' });
-  assert.deepEqual(parseSpawnCommand('/Spawn-Agent Mixed Case'), { query: 'Mixed Case' });
-  assert.equal(parseSpawnCommand('/spawn-agentx'), null);
-  assert.equal(parseSpawnCommand('Use /spawn-agent thing'), null);
+  assert.deepEqual(matchSlashCommands('/spawn inspect tests'), []);
+  assert.equal(parseSlashCommand('/spawn'), null);
+  assert.equal(parseSlashCommand('/SPAWN inspect tests'), null);
+  assert.deepEqual(parseSpawnCommand('/spawn inspect tests'), { query: 'inspect tests' });
+  assert.deepEqual(parseSpawnCommand(' /spawn\n  line one\nline two '), { query: 'line one\nline two' });
+  assert.deepEqual(parseSpawnCommand('/spawn'), { query: '' });
+  assert.deepEqual(parseSpawnCommand('/SPAWN Mixed Case'), { query: 'Mixed Case' });
+  assert.equal(parseSpawnCommand('/spawnx'), null);
+  assert.equal(parseSpawnCommand('Use /spawn thing'), null);
   assert.equal(parseSpawnCommand('/model'), null);
-  assert.equal(parseSpawnCommand('/spawn-agentx thing'), null);
+  assert.equal(parseSpawnCommand('/spawnx thing'), null);
+  assert.equal(parseSpawnCommand('/spawn-agent thing'), null);
 });

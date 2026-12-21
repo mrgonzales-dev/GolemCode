@@ -285,7 +285,7 @@ function draftProjectIdFor(chat, id) {
 export async function spawnAgent(chat, { query, model } = {}) {
   if (chat.selectedAgentId) throw new Error('Spawn agents from the main thread.');
   const cleanQuery = String(query ?? '').trim();
-  if (!cleanQuery) throw new Error('Write what the agent should do after /spawn-agent.');
+  if (!cleanQuery) throw new Error('Write what the agent should do after /spawn.');
   if (cleanQuery.length > 64_000) throw new Error('Keep the message under 64,000 characters.');
   const parent = chat.current;
   if (!parent) throw new Error('Thread is unavailable.');

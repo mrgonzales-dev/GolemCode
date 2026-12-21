@@ -257,7 +257,7 @@ export function App() {
     (commandPalette || (!commandDismissed && commandMatches.length > 0));
   const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
   const spawnCommand = parseSpawnCommand(text);
-  const inlineCommand = spawnCommand ? 'spawn-agent' : parseSlashCommand(text);
+  const inlineCommand = spawnCommand ? 'spawn' : parseSlashCommand(text);
   const running = Boolean(state.busy);
   const primaryAction = resolveComposerDispatch({
     running,
@@ -641,7 +641,7 @@ export function App() {
 
   function commandUnavailable(id) {
     if (id === 'stop') return !busy ? 'No operation is running.' : stopping ? 'Stopping…' : '';
-    if (id === 'spawn-agent') return viewingAgent ? 'Spawn new agents from the main thread.' : '';
+    if (id === 'spawn') return viewingAgent ? 'Spawn new agents from the main thread.' : '';
     if (id === 'clear') return '';
     if (busy) return 'Stop the current operation first.';
     if (id === 'compact' && !current?.session) return 'Send a message before compacting.';
@@ -656,7 +656,7 @@ export function App() {
   }
 
   async function executeCommand(id, palette) {
-    if (id === 'spawn-agent') {
+    if (id === 'spawn') {
       if (viewingAgent) {
         setLocalError('Spawn new agents from the main thread.');
         return;
@@ -667,13 +667,13 @@ export function App() {
       }
       if (palette || !spawnCommand) {
         dismissCommands();
-        draft('/spawn-agent ', []);
+        draft('/spawn ', []);
         requestAnimationFrame(() => editor.current?.focus());
         return;
       }
       if (!spawnCommand.query) {
         dismissCommands();
-        draft('/spawn-agent ', []);
+        draft('/spawn ', []);
         requestAnimationFrame(() => editor.current?.focus());
         return;
       }

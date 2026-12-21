@@ -3,7 +3,7 @@ const commands = [
   { id: 'clear', description: 'Start a new chat · keep history' },
   { id: 'stop', description: 'Interrupt the current operation' },
   { id: 'compact', description: 'Make room in the current context' },
-  { id: 'spawn-agent', description: 'Spawn an agent from this thread', argument: true },
+  { id: 'spawn', description: 'Spawn an agent from this thread', argument: true },
 ];
 
 export function parseSlashCommand(text) {
@@ -12,7 +12,7 @@ export function parseSlashCommand(text) {
 }
 
 export function parseSpawnCommand(text) {
-  const match = /^\/spawn-agent(?:\s+([\s\S]*))?$/i.exec(String(text ?? '').trim());
+  const match = /^\/spawn(?:\s+([\s\S]*))?$/i.exec(String(text ?? '').trim());
   if (!match) return null;
   return { query: (match[1] ?? '').trim() };
 }
