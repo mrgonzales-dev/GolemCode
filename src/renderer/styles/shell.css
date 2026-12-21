@@ -154,6 +154,41 @@
   scrollbar-color: var(--accent) transparent;
   overscroll-behavior: contain;
 }
+.scroll-to-end-wrap {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  padding: 6px 0;
+  pointer-events: none;
+}
+.scroll-to-end {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--primary) 11%, transparent);
+  border-radius: 999px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow:
+    0 6px 22px #00000099,
+    inset 0 1px color-mix(in srgb, var(--primary) 4%, transparent);
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1;
+}
+.scroll-to-end:hover {
+  border-color: var(--accent);
+  color: var(--primary);
+}
+.scroll-to-end-summary {
+  color: var(--soft);
+}
 .thread {
   max-width: var(--column);
   margin: 0 auto;

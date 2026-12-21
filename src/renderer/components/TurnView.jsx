@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, FileText, Square } from 'lucide-react';
 import { formatTime } from '../lib/format.js';
 import { buildTurnBlocks } from '../lib/turnFold.js';
@@ -6,25 +7,55 @@ import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { CompactionDivider } from './CompactionDivider.jsx';
 import { TurnFold } from './TurnFold.jsx';
 
+function UserCopyButton({ text }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <button
+      type="button"
+      className="turn-copy"
+      aria-label="Copy message"
+      onClick={() => {
+        void navigator.clipboard
+          .writeText(text ?? '')
+          .then(() => {
+            setCopied(true);
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => setCopied(false), 1500);
+          })
+          .catch(() => {});
+      }}
+    >
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
+}
+
 export function TurnView({ turn, onReply, onError }) {
   const assistantItems = turn.items.filter((item) => !(item.kind === 'compaction' && item.source === 'manual'));
   const blocks = buildTurnBlocks({ ...turn, items: assistantItems });
   return (
     <article className="turn" data-turn tabIndex={-1}>
-      <div className="user-message">
-        {turn.text && <div>{turn.text}</div>}
-        {turn.attachments.length > 0 && (
-          <div className="message-files">
-            {turn.attachments.map((file, index) => (
-              <span key={index}>
-                <FileText size={13} />
-                {file}
-              </span>
-            ))}
-          </div>
-        )}
+      <div className="user-turn">
+        <div className="user-message">
+          {turn.text && <div>{turn.text}</div>}
+          {turn.attachments.length > 0 && (
+            <div className="message-files">
+              {turn.attachments.map((file, index) => (
+                <span key={index}>
+                  <FileText size={13} />
+                  {file}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="turn-meta">
+          <UserCopyButton text={turn.text} />
+          <time className="turn-time">{formatTime(turn.created)}</time>
+        </div>
       </div>
-      <time className="turn-time">{formatTime(turn.created)}</time>
       <div className="assistant-message" role="group" aria-label="Assistant reply">
         {blocks.map((block) =>
           block.type === 'fold' ? (

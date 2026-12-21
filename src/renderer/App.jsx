@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   ArrowUp,
   Check,
+  ChevronDown,
   CircleAlert,
   CornerUpRight,
   FileText,
@@ -50,6 +51,7 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [currentTurn, setCurrentTurn] = useState(-1);
+  const [showScrollToEnd, setShowScrollToEnd] = useState(false);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [editingQueuedId, setEditingQueuedId] = useState(null);
@@ -64,6 +66,8 @@ export function App() {
   const [commandDismissed, setCommandDismissed] = useState(false);
   const composer = useRef(null);
   const atBottom = useRef(true);
+  const scrollingToEnd = useRef(false);
+  const scrollToEndTimer = useRef(null);
   const pinnedTop = useRef(0);
   const drafts = useRef(new Map());
   const dragDepth = useRef(0);
@@ -77,6 +81,14 @@ export function App() {
     if (!area || !atBottom.current) return;
     area.scrollTop = area.scrollHeight;
     pinnedTop.current = area.scrollTop;
+  }, []);
+  const hideScrollToEndPill = useCallback(() => {
+    clearTimeout(scrollToEndTimer.current);
+    setShowScrollToEnd(false);
+  }, []);
+  const scheduleScrollToEndPill = useCallback(() => {
+    clearTimeout(scrollToEndTimer.current);
+    scrollToEndTimer.current = setTimeout(() => setShowScrollToEnd(true), 150);
   }, []);
   const thread = state.current;
   const activeAgent = state.activeAgent ?? null;
@@ -195,6 +207,8 @@ export function App() {
     setCommandDismissed(false);
     setCommandActive(0);
     atBottom.current = true;
+    scrollingToEnd.current = false;
+    hideScrollToEndPill();
     setCurrentTurn(-1);
     editor.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the chat id changes, not on every turn update
@@ -206,6 +220,8 @@ export function App() {
       setCurrentTurn((current?.turns.length ?? 0) - 1);
     }
   }, [state, current, composerSpace, pinToBottom]);
+
+  useEffect(() => () => clearTimeout(scrollToEndTimer.current), []);
 
   useEffect(() => {
     const area = footer.current;
@@ -357,6 +373,8 @@ export function App() {
     setMenuOpen(false);
     setLocalError('');
     atBottom.current = true;
+    scrollingToEnd.current = false;
+    hideScrollToEndPill();
     setCurrentTurn(-1);
     draft('', []);
     try {
@@ -567,10 +585,28 @@ export function App() {
     const area = scroll.current;
     const target = area?.querySelectorAll('[data-turn]')[index];
     if (!target) return;
-    atBottom.current = index === current.turns.length - 1;
+    const atEnd = index === current.turns.length - 1;
+    atBottom.current = atEnd;
+    scrollingToEnd.current = false;
+    if (atEnd) hideScrollToEndPill();
+    else scheduleScrollToEndPill();
     setCurrentTurn(index);
     area.scrollTop += target.getBoundingClientRect().top - area.getBoundingClientRect().top - 18;
     target.focus({ preventScroll: true });
+  }
+
+  function scrollToEnd() {
+    const area = scroll.current;
+    if (!area) return;
+    atBottom.current = true;
+    hideScrollToEndPill();
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      area.scrollTop = area.scrollHeight;
+      pinnedTop.current = area.scrollTop;
+      return;
+    }
+    scrollingToEnd.current = true;
+    area.scrollTo({ top: area.scrollHeight, behavior: 'smooth' });
   }
 
   return (
@@ -670,14 +706,34 @@ export function App() {
             <div
               ref={scroll}
               className="scroll"
+              onWheel={() => {
+                scrollingToEnd.current = false;
+              }}
+              onTouchStart={() => {
+                scrollingToEnd.current = false;
+              }}
               onScroll={() => {
                 const area = scroll.current;
                 if (!area) return;
                 const position = area.scrollTop;
                 const atEnd = area.scrollHeight - position - area.clientHeight < 30;
-                if (atEnd) atBottom.current = true;
-                else if (Math.abs(position - pinnedTop.current) > 1) atBottom.current = false;
-                else if (atBottom.current) pinToBottom();
+                if (scrollingToEnd.current) {
+                  if (atEnd) {
+                    scrollingToEnd.current = false;
+                    atBottom.current = true;
+                    pinnedTop.current = position;
+                  }
+                } else if (atEnd) {
+                  atBottom.current = true;
+                  hideScrollToEndPill();
+                } else if (Math.abs(position - pinnedTop.current) > 1) {
+                  if (atBottom.current) {
+                    atBottom.current = false;
+                    scheduleScrollToEndPill();
+                  }
+                } else if (atBottom.current) {
+                  pinToBottom();
+                }
                 const top = area.getBoundingClientRect().top + 20;
                 const turns = [...area.querySelectorAll('[data-turn]')];
                 const firstVisible = turns.findIndex((turn) => turn.getBoundingClientRect().bottom > top);
@@ -698,6 +754,23 @@ export function App() {
                 </section>
               )}
             </div>
+            {showScrollToEnd && current?.turns.length > 0 && (
+              <div className="scroll-to-end-wrap" style={{ bottom: composerSpace + 6 }}>
+                <button
+                  type="button"
+                  className="scroll-to-end"
+                  data-scroll-to-end="true"
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={scrollToEnd}
+                >
+                  <ChevronDown size={14} aria-hidden="true" />
+                  <span>Scroll to end</span>
+                  {(current.queue?.length ?? 0) > 0 && (
+                    <span className="scroll-to-end-summary">· {current.queue.length} queued</span>
+                  )}
+                </button>
+              </div>
+            )}
             {current?.turns.length > 1 && (
               <TimelineMinimap key={current.id} turns={current.turns} current={currentTurn} onJump={jumpToTurn} />
             )}
