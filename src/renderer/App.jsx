@@ -837,6 +837,7 @@ export function App() {
     if (state.selectedAgentId) await api.agents.select(null);
     if (state.current?.id !== id) await api.open(id);
     grid.setGridMode(false);
+    requestAnimationFrame(() => editor.current?.focus());
   }
 
   async function createWorkspaceThread(prompt) {
