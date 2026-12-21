@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { encodeSpeechPcm16 } from '../../shared/speech.js';
-import { createLevelHistory } from '../lib/voiceUi.js';
+import { createLevelHistory, createPendingSubmission } from '../lib/voiceUi.js';
 import { createVoiceCapture } from '../lib/voiceCapture.js';
 
 const api = window.golem;
@@ -10,12 +10,14 @@ export function useVoiceInput({ onTranscript }) {
   const [phase, setPhaseState] = useState('idle');
   const [error, setError] = useState('');
   const [levels] = useState(() => createLevelHistory());
+  const [sendPending, setSendPending] = useState(false);
   const phaseRef = useRef('idle');
   const statusRef = useRef(null);
   const onTranscriptRef = useRef(onTranscript);
   const stopRef = useRef(() => {});
   const captureRef = useRef(null);
   const tokenRef = useRef(0);
+  const [pending] = useState(() => createPendingSubmission());
 
   const setPhase = useCallback((next) => {
     phaseRef.current = next;
@@ -32,6 +34,11 @@ export function useVoiceInput({ onTranscript }) {
     captureRef.current = null;
     capture?.dispose();
   }, []);
+
+  const clearPendingSend = useCallback(() => {
+    pending.clear();
+    setSendPending(false);
+  }, [pending]);
 
   useEffect(() => {
     onTranscriptRef.current = onTranscript;
@@ -55,16 +62,18 @@ export function useVoiceInput({ onTranscript }) {
       active = false;
       unsubscribe?.();
       tokenRef.current += 1;
+      pending.clear();
       disposeCapture();
       phaseRef.current = 'idle';
     };
-  }, [applyStatus, disposeCapture]);
+  }, [applyStatus, disposeCapture, pending]);
 
   const start = useCallback(async () => {
     const currentPhase = phaseRef.current;
     if (currentPhase === 'starting' || currentPhase === 'recording' || currentPhase === 'transcribing') {
       return;
     }
+    clearPendingSend();
     const currentStatus = statusRef.current;
     const selected = currentStatus?.models?.find((model) => model.id === currentStatus.modelId);
     if (!currentStatus?.enabled) {
@@ -104,7 +113,7 @@ export function useVoiceInput({ onTranscript }) {
       setError(reason?.message || 'Could not start the microphone.');
       setPhase('error');
     }
-  }, [levels, setPhase]);
+  }, [clearPendingSend, levels, setPhase]);
 
   const stop = useCallback(async () => {
     if (phaseRef.current !== 'recording' || !captureRef.current) return;
@@ -119,14 +128,18 @@ export function useVoiceInput({ onTranscript }) {
       if (token !== tokenRef.current) return;
       const transcript = typeof result?.text === 'string' ? result.text : '';
       if (!transcript.trim()) {
+        clearPendingSend();
         setError('No speech recognized.');
         setPhase('error');
         return;
       }
-      onTranscriptRef.current(transcript);
+      const inserted = onTranscriptRef.current(transcript);
+      setSendPending(false);
       setPhase('idle');
+      pending.flush(inserted);
     } catch (reason) {
       if (token !== tokenRef.current) return;
+      clearPendingSend();
       setError(reason?.message || 'Could not transcribe the recording.');
       setPhase('error');
     } finally {
@@ -135,13 +148,26 @@ export function useVoiceInput({ onTranscript }) {
         capture.dispose();
       }
     }
-  }, [setPhase]);
+  }, [clearPendingSend, pending, setPhase]);
 
   useEffect(() => {
     stopRef.current = stop;
   }, [stop]);
 
+  const submitAfterDictation = useCallback(
+    (callback) => {
+      const current = phaseRef.current;
+      if (current !== 'recording' && current !== 'transcribing') return false;
+      if (!pending.queue(callback)) return false;
+      setSendPending(true);
+      if (current === 'recording') void stop();
+      return true;
+    },
+    [pending, stop],
+  );
+
   const cancel = useCallback(() => {
+    clearPendingSend();
     if (phaseRef.current === 'transcribing') return;
     if (phaseRef.current === 'starting' || phaseRef.current === 'recording') {
       tokenRef.current += 1;
@@ -152,7 +178,7 @@ export function useVoiceInput({ onTranscript }) {
     }
     setPhase('idle');
     setError('');
-  }, [setPhase]);
+  }, [clearPendingSend, setPhase]);
 
   const dismissError = useCallback(() => {
     setError('');
@@ -166,5 +192,17 @@ export function useVoiceInput({ onTranscript }) {
     else void start();
   }, [start, stop]);
 
-  return { status, phase, error, levels, start, stop, cancel, toggle, dismissError };
+  return {
+    status,
+    phase,
+    error,
+    levels,
+    start,
+    stop,
+    cancel,
+    toggle,
+    dismissError,
+    sendPending,
+    submitAfterDictation,
+  };
 }
