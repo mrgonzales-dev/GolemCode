@@ -17,6 +17,11 @@ import {
   toggleCollapsedProject as toggleCollapsedProjectList,
   toggleScopeProject as toggleScopeProjectList,
 } from '../lib/sidebarPreferences.js';
+import {
+  SEARCH_HISTORY_KEY,
+  parseSearchHistory,
+  rememberSearchQuery as rememberSearchQueryEntry,
+} from '../lib/sidebarSearch.js';
 
 const NARROW_QUERY = '(max-width: 759px)';
 
@@ -53,6 +58,7 @@ export function useSidebarState() {
   );
   const [projectOrder, setProjectOrderState] = useState(() => readStorage(PROJECT_ORDER_KEY, parseStringArray, []));
   const [chatOrder, setChatOrderState] = useState(() => readStorage(CHAT_ORDER_KEY, parseChatOrder, {}));
+  const [searchHistory, setSearchHistory] = useState(() => readStorage(SEARCH_HISTORY_KEY, parseSearchHistory, []));
   const [isNarrow, setIsNarrow] = useState(readNarrow);
   const [overlayOpen, setOverlayOpen] = useState(false);
 
@@ -79,6 +85,10 @@ export function useSidebarState() {
   useEffect(() => {
     writeStorage(CHAT_ORDER_KEY, JSON.stringify(chatOrder));
   }, [chatOrder]);
+
+  useEffect(() => {
+    writeStorage(SEARCH_HISTORY_KEY, JSON.stringify(searchHistory));
+  }, [searchHistory]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
@@ -149,6 +159,12 @@ export function useSidebarState() {
     });
   }, []);
 
+  const rememberSearch = useCallback((query) => {
+    setSearchHistory((previous) => rememberSearchQueryEntry(previous, query));
+  }, []);
+
+  const clearSearchHistory = useCallback(() => setSearchHistory([]), []);
+
   const forgetProject = useCallback((projectId) => {
     setScopeProjectIdsState((previous) => {
       const next = removeProjectFromList(previous, projectId);
@@ -177,6 +193,7 @@ export function useSidebarState() {
     collapsedProjectIds,
     projectOrder,
     chatOrder,
+    searchHistory,
     isNarrow,
     overlayOpen,
     visible: isNarrow ? overlayOpen : sidebarOpen,
@@ -192,5 +209,7 @@ export function useSidebarState() {
     forgetProject,
     setProjectOrder,
     setChatOrder,
+    rememberSearch,
+    clearSearchHistory,
   };
 }

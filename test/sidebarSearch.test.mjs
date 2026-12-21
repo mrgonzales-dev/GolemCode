@@ -144,3 +144,64 @@ test('Chat searchChats delegates with loaded records and projects', () => {
     ['c4', 'c3', 'c1'],
   );
 });
+
+import {
+  parseSearchHistory,
+  rememberSearchQuery,
+  resolveSearchResults,
+  moveSearchHighlight,
+} from '../src/renderer/lib/sidebarSearch.js';
+
+test('parseSearchHistory validates, trims, dedupes, and caps history', () => {
+  assert.deepEqual(parseSearchHistory('["  foo  ","foo","","bar",null,"baz"]'), ['foo', 'bar', 'baz']);
+  assert.deepEqual(parseSearchHistory([' a ', 'b', 'a']), ['a', 'b']);
+  assert.deepEqual(parseSearchHistory('bad json'), []);
+  assert.deepEqual(parseSearchHistory('{"a":1}'), []);
+  assert.equal(parseSearchHistory(JSON.stringify(Array.from({ length: 10 }, (_, i) => `q${i}`))).length, 8);
+});
+
+test('rememberSearchQuery moves a query to the front and ignores blanks', () => {
+  assert.deepEqual(rememberSearchQuery(['a', 'b'], '  b  '), ['b', 'a']);
+  assert.deepEqual(rememberSearchQuery(['a', 'b'], '   '), ['a', 'b']);
+  assert.deepEqual(rememberSearchQuery(null, 'x'), ['x']);
+  assert.equal(
+    rememberSearchQuery(
+      Array.from({ length: 8 }, (_, i) => `q${i}`),
+      'new',
+    ).length,
+    8,
+  );
+});
+
+test('resolveSearchResults joins live chats and projects and drops missing chats', () => {
+  const sidebarProjects = [
+    {
+      project: { id: 'p1', title: 'Sidebar Work' },
+      chats: [
+        { id: 'c1', title: 'Fix header', isCurrent: true },
+        { id: 'c2', title: 'Other' },
+      ],
+    },
+  ];
+  const rows = resolveSearchResults(
+    [
+      { chatId: 'c1', projectId: 'p1', matchType: 'content', snippet: 'search bar' },
+      { chatId: 'gone', projectId: 'p1', matchType: 'title', snippet: null },
+    ],
+    sidebarProjects,
+  );
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].chat, sidebarProjects[0].chats[0]);
+  assert.equal(rows[0].project, sidebarProjects[0].project);
+  assert.equal(rows[0].matchType, 'content');
+  assert.equal(rows[0].snippet, 'search bar');
+});
+
+test('moveSearchHighlight wraps and starts from the end on ArrowUp when unset', () => {
+  assert.equal(moveSearchHighlight(0, 1, 0), -1);
+  assert.equal(moveSearchHighlight(-1, 1, 3), 0);
+  assert.equal(moveSearchHighlight(-1, -1, 3), 2);
+  assert.equal(moveSearchHighlight(0, -1, 3), 2);
+  assert.equal(moveSearchHighlight(2, 1, 3), 0);
+  assert.equal(moveSearchHighlight(0, 1, 3), 1);
+});
