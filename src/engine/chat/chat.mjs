@@ -268,13 +268,29 @@ export class Chat {
         enabled: this.backgroundCompactionEnabled,
         supported: supportsBackgroundCompaction(this.version),
       },
-      history: this.records.map(({ id, projectId, title, updated, directory }) => ({
-        id,
-        projectId,
-        title,
-        updated,
-        directory,
-      })),
+      history: this.records.map((record) => {
+        const { id, projectId, title, updated, created, directory } = record;
+        const run = this.runs.get(id);
+        const resuming = Boolean(this.pendingResumes?.has(id));
+        const turn = run?.turn;
+        const workingSince = run
+          ? (turn
+              ? (run.resume ? (turn.items?.at(-1)?.created ?? turn.created) : turn.created)
+              : run.startedAt)
+          : resuming
+            ? (record.turns?.at(-1)?.created ?? updated)
+            : null;
+        return {
+          id,
+          projectId,
+          title,
+          created: created ?? updated ?? 0,
+          updated,
+          directory,
+          busy: Boolean(run || resuming),
+          workingSince: workingSince ?? null,
+        };
+      }),
     };
   }
 
@@ -632,6 +648,7 @@ export class Chat {
               kind: 'agent-poke',
               agentId: injection.agentId,
               title: injection.title,
+              summary: typeof injection.summary === 'string' ? injection.summary : '',
               status: 'completed',
               created: Date.now(),
             },

@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { agentHandoffPrompt, agentPokePrompt, buildAgentHandoff, buildAgentPoke } from './handoff.mjs';
+import {
+  agentHandoffPrompt,
+  agentPokePrompt,
+  buildAgentHandoff,
+  buildAgentPoke,
+  buildAgentPokeSummary,
+} from './handoff.mjs';
 import { permissionLevel, permissionRules } from './permissions.mjs';
 
 export function messageIdOf(admitted) {
@@ -301,6 +307,7 @@ export function queueAgentPoke(chat, agent, status) {
     return;
   }
   const { entry, selection } = resolved;
+  const summary = buildAgentPokeSummary(agent);
   const prepared = {
     entry,
     selection,
@@ -310,7 +317,7 @@ export function queueAgentPoke(chat, agent, status) {
     names: [],
     context: '',
     attachments: [],
-    injection: { agentId: agent.id, title: agent.title },
+    injection: { agentId: agent.id, title: agent.title, summary },
   };
   const queue = chat.pendingAgentInjections.get(root.id) ?? [];
   queue.push({ kind: 'poke', prepared, agentId: agent.id, title: agent.title });

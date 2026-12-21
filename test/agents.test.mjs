@@ -1761,12 +1761,11 @@ test('agent poke waits for busy root and queued root messages to finish first', 
   assert.match(harness.calls.prompts[3][1].text, /Background agent poke from "agent task"/);
   assert.equal(chat.pendingAgentInjections.has('root'), false);
   await settleUntil(
-    () =>
-      chat.records.find((record) => record.id === 'root')?.turns.at(-1)?.items?.[0]?.kind === 'agent-poke',
+    () => chat.records.find((record) => record.id === 'root')?.turns.at(-1)?.items?.[0]?.kind === 'agent-poke',
   );
   const pokeTurn = chat.records.find((record) => record.id === 'root').turns.at(-1);
   assert.match(pokeTurn.items[0].summary, /^\*\*Original task:\*\* agent task/);
-  assert.match(pokeTurn.items[0].summary, /\*\*What it did:\*\* _\(no visible output\)__/);
+  assert.match(pokeTurn.items[0].summary, /\*\*What it did:\*\* _\(no visible output\)_/);
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   chat.close();
 });
