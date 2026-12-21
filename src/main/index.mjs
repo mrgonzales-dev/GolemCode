@@ -2,6 +2,7 @@ import { app, Menu } from 'electron';
 import { join } from 'node:path';
 import { Chat } from '../engine/chat/index.mjs';
 import { McpService } from '../engine/mcp/index.mjs';
+import { registerMcpTools } from '../engine/mcp/tools.mjs';
 import { OpenCode } from '../engine/providers/opencode/index.mjs';
 import { registerIpc } from './ipc.mjs';
 import { SpeechService } from './speech/service.mjs';
@@ -43,6 +44,7 @@ void app
     mcp = new McpService({ version: app.getVersion() });
     await mcp.start();
     chat = new Chat(adapter, join(app.getPath('userData'), 'chats.db'), app.getPath('home'), publish, mcp);
+    registerMcpTools(mcp, { chat });
     await chat.init();
     speech = new SpeechService({
       modelsDir: join(app.getPath('userData'), 'speech-models'),
