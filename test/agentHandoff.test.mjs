@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  agentCompletionPrompt,
   agentHandoffPrompt,
   agentPokePrompt,
+  buildAgentCompletion,
   buildAgentHandoff,
   buildAgentPoke,
   buildAgentPokeSummary,
@@ -112,6 +114,29 @@ test('agentHandoffPrompt returns status-aware concise main-thread prompts', () =
     agentHandoffPrompt(agent, { mode: 'handoff', status: 'interrupted' }),
     'Agent "Inspect tests" stopped. Review its handoff and continue the work.',
   );
+});
+
+test('buildAgentCompletion includes delegated result, tools, status, excludes reasoning, and stays bounded', () => {
+  const agent = makeAgent();
+  const completion = buildAgentCompletion(agent, { status: 'completed' });
+  assert.match(completion, /^Delegated agent "Inspect tests" \(agent ID: agent-1\) finished with status completed\./);
+  assert.match(completion, /Original task:\nInspect the tests and report failures/);
+  assert.match(completion, /What it did:\nFixed parser test and verified suite\./);
+  assert.match(completion, /Tools used: bash, edit/);
+  assert.match(completion, /agent_status/);
+  assert.match(completion, /agent-1/);
+  assert.equal(completion.includes('private reasoning'), false);
+
+  const prompt = agentCompletionPrompt(agent, { status: 'completed' });
+  assert.match(prompt, /Delegated agent "Inspect tests" finished with status completed\./);
+
+  agent.turns[1].items.push({ id: 'huge', kind: 'text', text: 'x'.repeat(40_000) });
+  const bounded = buildAgentCompletion(agent, { status: 'failed' });
+  assert.equal(bounded.length <= 16_000, true);
+  assert.match(bounded, /^Delegated agent "Inspect tests"/);
+  assert.match(bounded, /finished with status failed\./);
+  assert.match(bounded, /…/);
+  assert.match(bounded, /agent_status[^\n]*$/);
 });
 
 test('buildAgentHandoff clips tool output and stays bounded while preserving latest work and directive', () => {

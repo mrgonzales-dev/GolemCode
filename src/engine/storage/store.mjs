@@ -134,6 +134,7 @@ export class Store {
         record.parentId = row.parent_chat_id;
       }
       if (row.session !== null) record.session = row.session;
+      if (row.origin !== null && row.origin !== undefined) record.origin = row.origin;
       if (row.selection !== null) record.selection = JSON.parse(row.selection);
       if (row.permission !== null) record.permission = row.permission;
       record.queue = queued.all(row.id).map((entry) => ({
@@ -206,8 +207,8 @@ export class Store {
       chat.titleSource === 'initial' || chat.titleSource === 'generated' ? chat.titleSource : 'manual';
     this.db
       .prepare(
-        `INSERT INTO chats (id, project_id, directory, title, title_source, summary, summary_updated, updated, created, parent_chat_id, session, selection, permission, queue_held)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chats (id, project_id, directory, title, title_source, summary, summary_updated, updated, created, parent_chat_id, session, selection, permission, queue_held, origin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            project_id = excluded.project_id,
            directory = excluded.directory,
@@ -221,7 +222,8 @@ export class Store {
            session = excluded.session,
            selection = excluded.selection,
            permission = excluded.permission,
-           queue_held = excluded.queue_held`,
+           queue_held = excluded.queue_held,
+           origin = excluded.origin`,
       )
       .run(
         chat.id,
@@ -238,6 +240,7 @@ export class Store {
         chat.selection ? JSON.stringify(chat.selection) : null,
         chat.permission ?? null,
         chat.queueHeld ? 1 : 0,
+        chat.origin ?? null,
       );
   }
 

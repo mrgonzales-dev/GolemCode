@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  agentCompletionPrompt,
   agentHandoffPrompt,
   agentPokePrompt,
+  buildAgentCompletion,
   buildAgentHandoff,
   buildAgentPoke,
   buildAgentPokeSummary,
@@ -57,6 +59,59 @@ export function agentStatus(chat, agent) {
   return 'idle';
 }
 
+export function agentForRoot(chat, rootId, agentId) {
+  return (chat.agents ?? []).find((agent) => agent.id === agentId && agent.parentId === rootId) ?? null;
+}
+
+export function agentLatestResult(agent, maxChars = 16_000) {
+  const turns = Array.isArray(agent?.turns) ? agent.turns : [];
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const visible = (turns[index]?.items ?? [])
+      .filter((item) => item.kind === 'text' && typeof item.text === 'string' && item.text.trim())
+      .map((item) => item.text)
+      .join('\n')
+      .trim();
+    if (!visible) continue;
+    return visible.length > maxChars ? visible.slice(0, maxChars - 1) + '…' : visible;
+  }
+  return '';
+}
+
+export function latestAgentError(agent) {
+  const latest = agent?.turns?.at(-1);
+  return typeof latest?.error === 'string' && latest.error.trim() ? latest.error : undefined;
+}
+
+export function agentStatusForRoot(chat, rootId, agentId) {
+  const agent = agentForRoot(chat, rootId, agentId);
+  if (!agent) throw new Error('Agent is unavailable.');
+  const status = agentStatus(chat, agent);
+  const result = {
+    agentId: agent.id,
+    title: agent.title,
+    status,
+    busy: status === 'running',
+    latestResult: agentLatestResult(agent),
+    updated: agent.updated ?? 0,
+  };
+  const error = latestAgentError(agent);
+  if (error) result.latestError = error;
+  return result;
+}
+
+export async function cancelAgentForRoot(chat, rootId, agentId) {
+  const agent = agentForRoot(chat, rootId, agentId);
+  if (!agent) throw new Error('Agent is unavailable.');
+  const active = Boolean(chat.runs?.has(agent.id) || chat.resumePendingFor?.(agent));
+  if (active) await chat.stopRecord(agent);
+  return {
+    agentId: agent.id,
+    title: agent.title,
+    status: agentStatus(chat, agent),
+    cancelled: active,
+  };
+}
+
 export function agentSummary(chat, agent) {
   const status = agentStatus(chat, agent);
   const summary = {
@@ -102,6 +157,7 @@ export function removeAgent(chat, id) {
     else chat.pendingAgentInjections.delete(rootId);
   }
   chat.releaseMcp?.(agent.id);
+  chat.deferredAgentCompletions?.delete?.(agent.id);
   if (chat.selectedAgentId === agent.id) chat.selectedAgentId = null;
   if (chat.queueEdit?.chatId === agent.id) chat.queueEdit = null;
   chat.persist((store) => store.deleteChat(agent.id));
@@ -251,6 +307,8 @@ export async function handoffAgent(chat, id) {
   const active = Boolean(run || resuming);
   const mode = active ? 'takeover' : 'handoff';
   if (active) {
+    if (run) run.suppressCompletionWake = true;
+    else if (resuming) agent.suppressCompletionWake = true;
     await chat.stopRecord(agent);
     while (chat.runs.has(agent.id)) {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -325,6 +383,53 @@ export function queueAgentPoke(chat, agent, status) {
   flushAgentInjections(chat, root);
 }
 
+export function queueAgentCompletion(chat, agent, status, { suppressed = false } = {}) {
+  if (suppressed || agent?.origin !== 'mcp') return false;
+  if (!['completed', 'failed', 'stopped'].includes(status)) return false;
+  const willContinue = Boolean(agent.queue?.length) && !agent.queueHeld && chat.queueEdit?.chatId !== agent.id;
+  if (willContinue) return false;
+  const root = rootRecordFor(chat, agent.parentId);
+  if (!root) return false;
+  const woken = (chat.agentCompletionTurns ??= new Set());
+  const wakeKey = `${agent.id}:${agent.turns?.at(-1)?.id ?? ''}`;
+  if (woken.has(wakeKey)) return false;
+  let resolved;
+  try {
+    resolved = resolveHandoffModel(chat, root, agent);
+  } catch (error) {
+    chat.error = error.message;
+    chat.emit();
+    return false;
+  }
+  const { entry, selection } = resolved;
+  const summary = buildAgentPokeSummary(agent);
+  const prepared = {
+    entry,
+    selection,
+    prompt: agentCompletionPrompt(agent, { status }),
+    handoff: buildAgentCompletion(agent, { status }),
+    files: [],
+    names: [],
+    context: '',
+    attachments: [],
+    injection: { agentId: agent.id, title: agent.title, summary },
+  };
+  woken.add(wakeKey);
+  const queue = chat.pendingAgentInjections.get(root.id) ?? [];
+  queue.push({ kind: 'completion', prepared, agentId: agent.id, title: agent.title });
+  chat.pendingAgentInjections.set(root.id, queue);
+  flushAgentInjections(chat, root);
+  return true;
+}
+
+export function queueOrDeferAgentCompletion(chat, agent, status, options = {}) {
+  if (!agent || agent.origin !== 'mcp' || options.suppressed) return false;
+  if ((chat.models?.length ?? 0) > 0) return queueAgentCompletion(chat, agent, status, options);
+  const deferred = (chat.deferredAgentCompletions ??= new Map());
+  deferred.set(agent.id, status);
+  return false;
+}
+
 function draftProjectIdFor(chat, id) {
   for (const [projectId, draft] of chat.projectDrafts ?? []) {
     if (draft.id === id) return projectId;
@@ -332,20 +437,31 @@ function draftProjectIdFor(chat, id) {
   return null;
 }
 
-export async function spawnAgent(chat, { query, model, attachments = [] } = {}) {
-  if (chat.selectedAgentId) throw new Error('Spawn agents from the main thread.');
+export function rootRecordFor(chat, rootId) {
+  if (!rootId) return null;
+  const persisted = (chat.records ?? []).find((record) => record.id === rootId && !record.parentId);
+  if (persisted) return persisted;
+  if (chat.current?.id === rootId && !chat.current.parentId) return chat.current;
+  return null;
+}
+
+async function spawnAgentRecord(
+  chat,
+  parent,
+  { query, model, attachments = [], title } = {},
+  { origin, inheritModel } = {},
+) {
   const cleanQuery = String(query ?? '').trim();
   if (!cleanQuery && !(Array.isArray(attachments) && attachments.length)) {
     throw new Error('Write what the agent should do after /spawn.');
   }
   if (cleanQuery.length > 64_000) throw new Error('Keep the message under 64,000 characters.');
-  const parent = chat.current;
-  if (!parent) throw new Error('Thread is unavailable.');
   const parentRun = chat.runs?.get(parent.id);
   if (parentRun && (parentRun.kind !== 'prompt' || !parentRun.dispatched || !parentRun.accepted)) {
     throw new Error('Wait for the current operation to finish before spawning an agent.');
   }
-  const prepared = chat.resolveMessage({ text: cleanQuery, attachments, model });
+  const requestedModel = model ?? (inheritModel ? parent.selection : undefined);
+  const prepared = chat.resolveMessage({ text: cleanQuery, attachments, model: requestedModel });
   const { entry, selection, prompt, files, names, context, media } = prepared;
   const permission = permissionLevel(parent.permission ?? 'full-access');
 
@@ -375,12 +491,13 @@ export async function spawnAgent(chat, { query, model, attachments = [] } = {}) 
     parentId: parent.id,
     projectId: parent.projectId,
     directory: parent.directory,
-    title: agentTitle(prompt || names[0]),
+    title: agentTitle(title || prompt || names[0]),
     updated: now,
     created: now,
     session: childSession,
     selection,
     permission,
+    ...(origin ? { origin } : {}),
     turns: [],
     queue: [],
     queueHeld: false,
@@ -424,7 +541,13 @@ export async function spawnAgent(chat, { query, model, attachments = [] } = {}) 
       },
       agent,
     );
-    return { id: agent.id, title: agent.title };
+    const requestedTitle = title ? agentTitle(title) : null;
+    if (requestedTitle && agent.title !== requestedTitle) {
+      agent.title = requestedTitle;
+      chat.persistChat(agent);
+      chat.emit();
+    }
+    return agent;
   } catch (error) {
     if (agentAdded) {
       chat.agents = chat.agents.filter((entry) => entry !== agent);
@@ -453,4 +576,24 @@ export async function spawnAgent(chat, { query, model, attachments = [] } = {}) 
     chat.emit();
     throw error;
   }
+}
+
+export async function spawnAgent(chat, input = {}) {
+  if (chat.selectedAgentId) throw new Error('Spawn agents from the main thread.');
+  const parent = chat.current;
+  if (!parent) throw new Error('Thread is unavailable.');
+  const agent = await spawnAgentRecord(chat, parent, input, {});
+  return { id: agent.id, title: agent.title };
+}
+
+export async function spawnAgentForRoot(chat, rootId, input = {}) {
+  const parent = rootRecordFor(chat, rootId);
+  if (!parent) throw new Error('Thread is unavailable.');
+  const agent = await spawnAgentRecord(chat, parent, input, { origin: 'mcp', inheritModel: true });
+  return {
+    id: agent.id,
+    title: agent.title,
+    status: agentStatus(chat, agent),
+    parentId: agent.parentId,
+  };
 }

@@ -35,7 +35,7 @@ GolemCode looks for OpenCode in `~/.opencode/bin` and `PATH`. Set `GOLEMCODE_OPE
 ## Features
 
 - **Projects and threads** — folder projects, searchable sidebar, and per-chat model, effort, and permission mode.
-- **Parallel agents** — spawn helpers in the same project, follow live transcripts, then take over or hand off.
+- **Parallel agents** — spawn helpers in the same project, follow live transcripts, then take over or hand off. Root threads also expose GolemCode MCP tools (`spawn_agent`, `agent_status`, `agent_cancel`) so a model can start, inspect, and cancel app-owned sub-agents with inherited context, optional model override, and completion wakes.
 - **Workspace overview** — live cards for every thread with summaries, status, file changes, a project quick composer, and a footer message icon on each node to send a follow-up to that thread (busy threads queue). The header action **Update node** regenerates the node's title and summary together in one request, while double-clicking a summary area (or Enter/Space when focused) regenerates only the summary with a shimmer then blur reveal.
 - **Steer or queue** — send follow-ups into a running turn or line them up behind it.
 - **Local voice** — on-device dictation with a floating waveform pill; audio never leaves your computer.

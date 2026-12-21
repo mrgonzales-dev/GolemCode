@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { messageIdOf } from './agents.mjs';
+import { messageIdOf, queueOrDeferAgentCompletion } from './agents.mjs';
 import { permissionLevel, permissionRules } from './permissions.mjs';
 
 export const CLOSE_INTERRUPTION = 'GolemCode closed before this turn finished.';
@@ -39,6 +39,7 @@ export function markTurnFailed(chat, chatRecord, turn, message) {
   chat.persistTurn(chatRecord, turn);
   chat.emit();
   if (!chatRecord.parentId) chat.flushAgentInjections?.(chatRecord);
+  else queueOrDeferAgentCompletion(chat, chatRecord, 'failed');
 }
 
 function normalizeRecord(chat, chatRecord) {
@@ -97,6 +98,10 @@ export function prepareRecoveryOnInit(chat) {
       latestTurn.finished = Date.now();
       latestTurn.error = AUTO_RESUME_CAP_ERROR;
       chat.persistTurn(chatRecord, latestTurn);
+      if (chatRecord.parentId && chatRecord.origin === 'mcp') {
+        chat.deferredAgentCompletions ??= new Map();
+        chat.deferredAgentCompletions.set(chatRecord.id, 'failed');
+      }
     } else {
       chat.pendingResumes.add(chatRecord.id);
     }
