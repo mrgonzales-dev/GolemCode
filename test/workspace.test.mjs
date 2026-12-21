@@ -596,3 +596,75 @@ test('grid preference and workspace thread ordering helpers stay pure', () => {
     ['root-b', 'draft', 'root-a'],
   );
 });
+
+test('workspaceChangeDetails returns grouped root and agent diffs and rejects invalid ids', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-changes-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const rootTurn = {
+    id: 'root-turn',
+    text: 'edit root',
+    attachments: [],
+    status: 'completed',
+    model: 'Demo',
+    created: 1,
+    finished: 2,
+    items: [
+      {
+        id: 'tool-root',
+        kind: 'tool',
+        name: 'edit',
+        status: 'completed',
+        fileChanges: [{ path: 'src/app.js', additions: 2, deletions: 1, patch: '@@ -1 +1 @@\n-old\n+new\n' }],
+      },
+    ],
+  };
+  const agentTurn = {
+    id: 'agent-turn',
+    text: 'edit agent',
+    attachments: [],
+    status: 'completed',
+    model: 'Demo',
+    created: 1,
+    finished: 2,
+    items: [
+      {
+        id: 'tool-agent',
+        kind: 'tool',
+        name: 'edit',
+        status: 'completed',
+        fileChanges: [
+          { path: '.\\src\\app.js', additions: 3, deletions: 2, patch: '@@ -1 +1 @@\n-a\n+b\n' },
+          { path: 'agent-only.js', additions: 1, deletions: 1 },
+        ],
+      },
+    ],
+  };
+  seedWorkspace(path, dir, { rootTurns: [rootTurn], agentTurns: [agentTurn] });
+  const chat = new Chat(makeHarness().adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const details = chat.workspaceChangeDetails('root-a');
+  assert.equal(details.threadId, 'root-a');
+  assert.equal(details.title, 'Parser work');
+  assert.deepEqual(details.totals, { files: 2, additions: 6, deletions: 4 });
+  assert.deepEqual(
+    details.files.map((file) => file.key),
+    ['agent-only.js', 'src/app.js'],
+  );
+  const shared = details.files[1];
+  assert.deepEqual(
+    shared.changes.map((change) => [change.sourceKind, change.sourceTitle, change.sourceId]),
+    [
+      ['thread', 'Main thread', 'root-a'],
+      ['agent', 'Inspect tests', 'agent-a'],
+    ],
+  );
+  assert.equal(shared.changes[1].lines[2].text, 'b');
+  assert.deepEqual(chat.snapshot().workspace.threads.find((thread) => thread.id === 'root-a').changes, details.totals);
+  assert.throws(() => chat.workspaceChangeDetails('agent-a'), /Thread not found\./);
+  assert.throws(() => chat.workspaceChangeDetails('missing'), /Thread not found\./);
+  assert.throws(() => chat.workspaceChangeDetails(null), /Thread not found\./);
+});

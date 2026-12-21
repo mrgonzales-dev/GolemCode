@@ -45,6 +45,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('chat:regenerate-summary', (id) => getChat().regenerateSummary(id));
   handle('chat:regenerate-title', (id) => getChat().regenerateTitle(id));
   handle('chat:update-node', (id) => getChat().updateNode(id));
+  handle('chat:workspace-changes', (id) => getChat().workspaceChangeDetails(id));
   handle('chat:recover-storage', () => getChat().recoverStorage());
   handle('chat:pick-files', (limit) => pickFiles(getWindow(), limit));
   handle('chat:media', (id) => getChat().media(id));

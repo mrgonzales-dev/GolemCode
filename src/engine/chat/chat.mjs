@@ -54,7 +54,7 @@ import {
   steerMessage,
 } from './queue.mjs';
 import { blankChat } from './state.mjs';
-import { collectSessionChangeStats, combineSessionChangeStats } from './sessionChanges.mjs';
+import { collectSessionChangeStats, combineSessionChangeStats, summarizeNodeChanges } from './sessionChanges.mjs';
 import {
   SUMMARY_IDLE_DELAY_MS,
   buildSessionSummaryPrompt,
@@ -437,6 +437,29 @@ export class Chat {
       this.recordChangeStats(record),
       ...agentsForRoot(this, record.id).map((agent) => this.recordChangeStats(agent)),
     ]);
+  }
+
+  workspaceChangeDetails(recordId) {
+    if (typeof recordId !== 'string' || !recordId) throw new Error('Thread not found.');
+    const candidates = [...(this.records ?? []), this.current, ...(this.projectDrafts?.values?.() ?? [])].filter(
+      Boolean,
+    );
+    const record = candidates.find((item) => item.id === recordId && !item.parentId);
+    if (!record) throw new Error('Thread not found.');
+    const sources = [
+      { id: record.id, title: 'Main thread', kind: 'thread', record },
+      ...agentsForRoot(this, record.id).map((agent) => ({
+        id: agent.id,
+        title: agent.title || 'Agent',
+        kind: 'agent',
+        record: agent,
+      })),
+    ];
+    return {
+      threadId: record.id,
+      title: record.title || 'Untitled thread',
+      ...summarizeNodeChanges(sources),
+    };
   }
 
   async recoverStorage() {
