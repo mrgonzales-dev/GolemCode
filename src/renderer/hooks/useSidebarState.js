@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  CHAT_ORDER_KEY,
   COLLAPSED_KEY,
   DEFAULT_SIDEBAR_WIDTH,
+  PROJECT_ORDER_KEY,
   SCOPE_KEY,
   SIDEBAR_OPEN_KEY,
   SIDEBAR_WIDTH_KEY,
   clampSidebarWidth,
+  parseChatOrder,
   parseSidebarOpen,
   parseSidebarWidth,
   parseStringArray,
@@ -48,6 +51,8 @@ export function useSidebarState() {
   const [collapsedProjectIds, setCollapsedProjectIds] = useState(() =>
     readStorage(COLLAPSED_KEY, parseStringArray, []),
   );
+  const [projectOrder, setProjectOrderState] = useState(() => readStorage(PROJECT_ORDER_KEY, parseStringArray, []));
+  const [chatOrder, setChatOrderState] = useState(() => readStorage(CHAT_ORDER_KEY, parseChatOrder, {}));
   const [isNarrow, setIsNarrow] = useState(readNarrow);
   const [overlayOpen, setOverlayOpen] = useState(false);
 
@@ -66,6 +71,14 @@ export function useSidebarState() {
   useEffect(() => {
     writeStorage(COLLAPSED_KEY, JSON.stringify(collapsedProjectIds));
   }, [collapsedProjectIds]);
+
+  useEffect(() => {
+    writeStorage(PROJECT_ORDER_KEY, JSON.stringify(projectOrder));
+  }, [projectOrder]);
+
+  useEffect(() => {
+    writeStorage(CHAT_ORDER_KEY, JSON.stringify(chatOrder));
+  }, [chatOrder]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
@@ -113,6 +126,29 @@ export function useSidebarState() {
     });
   }, []);
 
+  const setProjectOrder = useCallback((next) => {
+    const clean = Array.isArray(next) ? [...new Set(next.filter((id) => typeof id === 'string' && id))] : [];
+    setProjectOrderState(clean);
+  }, []);
+
+  const setChatOrder = useCallback((projectId, next) => {
+    if (typeof projectId !== 'string' || !projectId || !Array.isArray(next)) return;
+    const clean = [...new Set(next.filter((id) => typeof id === 'string' && id))];
+    setChatOrderState((previous) => {
+      if (clean.length === 0) {
+        if (!Object.hasOwn(previous, projectId)) return previous;
+        const copy = { ...previous };
+        delete copy[projectId];
+        return copy;
+      }
+      const current = previous[projectId];
+      if (current && current.length === clean.length && current.every((id, index) => id === clean[index])) {
+        return previous;
+      }
+      return { ...previous, [projectId]: clean };
+    });
+  }, []);
+
   const forgetProject = useCallback((projectId) => {
     setScopeProjectIdsState((previous) => {
       const next = removeProjectFromList(previous, projectId);
@@ -122,6 +158,16 @@ export function useSidebarState() {
       const next = removeProjectFromList(previous, projectId);
       return next.length === previous.length ? previous : next;
     });
+    setProjectOrderState((previous) => {
+      const next = removeProjectFromList(previous, projectId);
+      return next.length === previous.length ? previous : next;
+    });
+    setChatOrderState((previous) => {
+      if (!Object.hasOwn(previous, projectId)) return previous;
+      const next = { ...previous };
+      delete next[projectId];
+      return next;
+    });
   }, []);
 
   return {
@@ -129,6 +175,8 @@ export function useSidebarState() {
     sidebarWidth,
     scopeProjectIds,
     collapsedProjectIds,
+    projectOrder,
+    chatOrder,
     isNarrow,
     overlayOpen,
     visible: isNarrow ? overlayOpen : sidebarOpen,
@@ -142,5 +190,7 @@ export function useSidebarState() {
     toggleProjectCollapsed,
     expandProject,
     forgetProject,
+    setProjectOrder,
+    setChatOrder,
   };
 }

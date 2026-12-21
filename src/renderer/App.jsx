@@ -212,8 +212,19 @@ export function App() {
         scopeProjectIds: sidebar.scopeProjectIds,
         collapsedProjectIds: sidebar.collapsedProjectIds,
         currentId: thread?.id ?? null,
+        projectOrder: sidebar.projectOrder,
+        chatOrder: sidebar.chatOrder,
       }),
-    [state.projects, state.history, state.drafts, sidebar.scopeProjectIds, sidebar.collapsedProjectIds, thread?.id],
+    [
+      state.projects,
+      state.history,
+      state.drafts,
+      sidebar.scopeProjectIds,
+      sidebar.collapsedProjectIds,
+      sidebar.projectOrder,
+      sidebar.chatOrder,
+      thread?.id,
+    ],
   );
   if (!state.busy && stopping) setStopping(false);
   const busy = state.busy || sending;
@@ -925,6 +936,7 @@ export function App() {
           <ProjectSidebar
             sidebarProjects={sidebarModel.projects}
             allProjects={state.projects ?? []}
+            allProjectIds={sidebarModel.allProjectIds}
             currentProjectId={state.currentProjectId}
             scopeProjectIds={sidebarModel.scopeProjectIds}
             busy={false}
@@ -948,6 +960,8 @@ export function App() {
             onRemoveChat={removeChat}
             onSetScope={sidebar.setScopeProjectIds}
             onToggleScope={sidebar.toggleScopeProject}
+            onReorderProjects={sidebar.setProjectOrder}
+            onReorderChats={sidebar.setChatOrder}
           />
         )}
         <div className="chat-pane">

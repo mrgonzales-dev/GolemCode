@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { FolderPlus, SquarePen } from 'lucide-react';
 import { MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH } from '../../lib/sidebarPreferences.js';
 import { draftPreviewText } from '../../lib/projectSidebar.js';
+import { CHAT_DRAG_TYPE, PROJECT_DRAG_TYPE, dropPlacement, moveOrder } from '../../lib/sidebarOrder.js';
 import { ConfirmDialog } from '../ConfirmDialog.jsx';
 import { ProjectFolderRow } from './ProjectFolderRow.jsx';
 import { ProjectScopeMenu } from './ProjectScopeMenu.jsx';
@@ -30,9 +31,140 @@ export function ProjectSidebar({
   onRemoveChat,
   onSetScope,
   onToggleScope,
+  allProjectIds = [],
+  onReorderProjects,
+  onReorderChats,
 }) {
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [drag, setDrag] = useState(null);
+  const [drop, setDrop] = useState(null);
+  const dragRef = useRef(null);
   const resizeState = useRef(null);
+
+  const resetDrag = () => {
+    dragRef.current = null;
+    setDrag(null);
+    setDrop(null);
+  };
+
+  const updateDrop = (next) => {
+    setDrop((current) => {
+      if (!current && !next) return current;
+      if (
+        current &&
+        next &&
+        current.kind === next.kind &&
+        current.id === next.id &&
+        current.projectId === next.projectId &&
+        current.placement === next.placement
+      ) {
+        return current;
+      }
+      return next;
+    });
+  };
+
+  const hasDragType = (event, type) => {
+    const types = event.dataTransfer?.types;
+    return types ? Array.from(types).includes(type) : false;
+  };
+
+  const beginProjectDrag = (event, projectId) => {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(PROJECT_DRAG_TYPE, projectId);
+    dragRef.current = { kind: 'project', id: projectId };
+    setDrag(dragRef.current);
+    setDrop(null);
+  };
+
+  const projectDragOver = (event, projectId) => {
+    const current = dragRef.current;
+    if (!current || current.kind !== 'project' || current.id === projectId) return;
+    if (!hasDragType(event, PROJECT_DRAG_TYPE)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const rect = event.currentTarget.getBoundingClientRect();
+    updateDrop({
+      kind: 'project',
+      id: projectId,
+      placement: dropPlacement(event.clientY, rect.top, rect.height),
+    });
+  };
+
+  const projectDragLeave = (event, projectId) => {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setDrop((current) => (current && current.kind === 'project' && current.id === projectId ? null : current));
+  };
+
+  const projectDrop = (event, projectId) => {
+    const current = dragRef.current;
+    if (!current || current.kind !== 'project' || current.id === projectId) {
+      resetDrag();
+      return;
+    }
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const placement = dropPlacement(event.clientY, rect.top, rect.height);
+    const next = moveOrder(allProjectIds, current.id, projectId, placement);
+    if (next) onReorderProjects?.(next);
+    resetDrag();
+  };
+
+  const beginChatDrag = (event, projectId, chatId) => {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(CHAT_DRAG_TYPE, chatId);
+    dragRef.current = { kind: 'chat', id: chatId, projectId };
+    setDrag(dragRef.current);
+    setDrop(null);
+  };
+
+  const chatDragOver = (event, projectId, chatId) => {
+    const current = dragRef.current;
+    if (!current || current.kind !== 'chat' || current.projectId !== projectId || current.id === chatId) {
+      return;
+    }
+    if (!hasDragType(event, CHAT_DRAG_TYPE)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const rect = event.currentTarget.getBoundingClientRect();
+    updateDrop({
+      kind: 'chat',
+      id: chatId,
+      projectId,
+      placement: dropPlacement(event.clientY, rect.top, rect.height),
+    });
+  };
+
+  const chatDragLeave = (event, projectId, chatId) => {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setDrop((current) =>
+      current && current.kind === 'chat' && current.projectId === projectId && current.id === chatId ? null : current,
+    );
+  };
+
+  const chatDrop = (event, projectId, chatId) => {
+    const current = dragRef.current;
+    if (!current || current.kind !== 'chat' || current.projectId !== projectId || current.id === chatId) {
+      resetDrag();
+      return;
+    }
+    const group = sidebarProjects.find((entry) => entry.project.id === projectId);
+    if (!group) {
+      resetDrag();
+      return;
+    }
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const placement = dropPlacement(event.clientY, rect.top, rect.height);
+    const next = moveOrder(
+      group.chats.map((chat) => chat.id),
+      current.id,
+      chatId,
+      placement,
+    );
+    if (next) onReorderChats?.(projectId, next);
+    resetDrag();
+  };
 
   const closeOverlayIfNarrow = () => {
     if (isNarrow) onCloseOverlay();
@@ -142,45 +274,71 @@ export function ProjectSidebar({
               )}
             </div>
           ) : (
-            sidebarProjects.map(({ project, expanded, chats, draft }) => (
-              <div key={project.id} className={'project-group' + (expanded ? ' expanded' : '')}>
-                <ProjectFolderRow
-                  project={project}
-                  expanded={expanded}
-                  active={project.id === currentProjectId}
-                  chatCount={chats.length + (draft ? 1 : 0)}
-                  busy={busy}
-                  onToggle={() => onToggleProject(project.id)}
-                  onNewChat={() => handleNewChat(project.id)}
-                  onDelete={() => setDeleteTarget({ id: project.id, title: project.title, chatCount: chats.length })}
-                />
-                {expanded && (
-                  <div className="project-children" role="group" aria-label={'Chats in ' + project.title}>
-                    {draft && (
-                      <SidebarDraftRow
-                        draft={draft}
-                        preview={draftPreviewText(draft, draftPreviews)}
-                        isCurrent={draft.id === draftPreviews.currentId}
-                        busy={busy}
-                        onOpen={(id) => handleOpenChat(id, project.id)}
-                      />
-                    )}
-                    {chats.map((chat) => (
-                      <SidebarChatRow
-                        key={chat.id}
-                        chat={chat}
-                        isCurrent={chat.isCurrent}
-                        busy={busy}
-                        onOpen={(id) => handleOpenChat(id, project.id)}
-                        onRename={onRenameChat}
-                        onRemove={onRemoveChat}
-                      />
-                    ))}
-                    {!draft && chats.length === 0 && <div className="project-empty">No chats yet</div>}
-                  </div>
-                )}
-              </div>
-            ))
+            sidebarProjects.map(({ project, expanded, chats, draft }) => {
+              const projectDragging = drag?.kind === 'project' && drag.id === project.id;
+              const projectDropPlacement = drop?.kind === 'project' && drop.id === project.id ? drop.placement : null;
+              return (
+                <div key={project.id} className={'project-group' + (expanded ? ' expanded' : '')}>
+                  <ProjectFolderRow
+                    project={project}
+                    expanded={expanded}
+                    active={project.id === currentProjectId}
+                    chatCount={chats.length + (draft ? 1 : 0)}
+                    busy={busy}
+                    dragging={projectDragging}
+                    dropPlacement={projectDropPlacement}
+                    onToggle={() => onToggleProject(project.id)}
+                    onNewChat={() => handleNewChat(project.id)}
+                    onDelete={() => setDeleteTarget({ id: project.id, title: project.title, chatCount: chats.length })}
+                    onDragStart={(event) => beginProjectDrag(event, project.id)}
+                    onDragEnd={resetDrag}
+                    onDragOver={(event) => projectDragOver(event, project.id)}
+                    onDragLeave={(event) => projectDragLeave(event, project.id)}
+                    onDrop={(event) => projectDrop(event, project.id)}
+                  />
+                  {expanded && (
+                    <div className="project-children" role="group" aria-label={'Chats in ' + project.title}>
+                      {draft && (
+                        <SidebarDraftRow
+                          draft={draft}
+                          preview={draftPreviewText(draft, draftPreviews)}
+                          isCurrent={draft.id === draftPreviews.currentId}
+                          busy={busy}
+                          onOpen={(id) => handleOpenChat(id, project.id)}
+                        />
+                      )}
+                      {chats.map((chat) => {
+                        const chatDragging =
+                          drag?.kind === 'chat' && drag.projectId === project.id && drag.id === chat.id;
+                        const chatDropPlacement =
+                          drop?.kind === 'chat' && drop.projectId === project.id && drop.id === chat.id
+                            ? drop.placement
+                            : null;
+                        return (
+                          <SidebarChatRow
+                            key={chat.id}
+                            chat={chat}
+                            isCurrent={chat.isCurrent}
+                            busy={busy}
+                            dragging={chatDragging}
+                            dropPlacement={chatDropPlacement}
+                            onOpen={(id) => handleOpenChat(id, project.id)}
+                            onRename={onRenameChat}
+                            onRemove={onRemoveChat}
+                            onDragStart={(event) => beginChatDrag(event, project.id, chat.id)}
+                            onDragEnd={resetDrag}
+                            onDragOver={(event) => chatDragOver(event, project.id, chat.id)}
+                            onDragLeave={(event) => chatDragLeave(event, project.id, chat.id)}
+                            onDrop={(event) => chatDrop(event, project.id, chat.id)}
+                          />
+                        );
+                      })}
+                      {!draft && chats.length === 0 && <div className="project-empty">No chats yet</div>}
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
         {!isNarrow && (

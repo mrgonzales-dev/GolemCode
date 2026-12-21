@@ -1,13 +1,42 @@
 import { ChevronDown, Plus, Trash2 } from 'lucide-react';
 
-export function ProjectFolderRow({ project, expanded, active, chatCount, busy, onToggle, onNewChat, onDelete }) {
+export function ProjectFolderRow({
+  project,
+  expanded,
+  active,
+  chatCount,
+  busy,
+  onToggle,
+  onNewChat,
+  onDelete,
+  dragging = false,
+  dropPlacement = null,
+  onDragStart,
+  onDragEnd,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+}) {
   return (
-    <div className={'project-header' + (active ? ' active' : '')}>
+    <div
+      className={
+        'project-header' +
+        (active ? ' active' : '') +
+        (dragging ? ' dragging' : '') +
+        (dropPlacement ? ' drop-' + dropPlacement : '')
+      }
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <button
         type="button"
         className="project-toggle"
         aria-expanded={expanded}
         title={project.title}
+        draggable
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
         onClick={onToggle}
       >
         <ChevronDown size={13} className={'project-chevron' + (expanded ? '' : ' collapsed')} aria-hidden="true" />

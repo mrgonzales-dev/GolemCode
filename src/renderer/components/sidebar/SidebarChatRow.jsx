@@ -2,7 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 import { formatDate } from '../../lib/format.js';
 
-export function SidebarChatRow({ chat, isCurrent, busy, onOpen, onRename, onRemove }) {
+export function SidebarChatRow({
+  chat,
+  isCurrent,
+  busy,
+  onOpen,
+  onRename,
+  onRemove,
+  dragging = false,
+  dropPlacement = null,
+  onDragStart,
+  onDragEnd,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+}) {
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(chat.title);
   const [confirming, setConfirming] = useState(false);
@@ -52,13 +66,26 @@ export function SidebarChatRow({ chat, isCurrent, busy, onOpen, onRename, onRemo
   const removeDisabled = busy && isCurrent;
 
   return (
-    <div className={'sidebar-chat-row' + (isCurrent ? ' current' : '')}>
+    <div
+      className={
+        'sidebar-chat-row' +
+        (isCurrent ? ' current' : '') +
+        (dragging ? ' dragging' : '') +
+        (dropPlacement ? ' drop-' + dropPlacement : '')
+      }
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <button
         type="button"
         className="sidebar-chat-open"
         disabled={busy}
+        draggable
         aria-current={isCurrent ? 'true' : undefined}
         title={busy ? 'Stop the running turn before switching chats' : chat.title}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
         onClick={() => onOpen(chat.id)}
       >
         <span className="chat-title">{chat.title}</span>

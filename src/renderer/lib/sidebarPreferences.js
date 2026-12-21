@@ -2,6 +2,8 @@ export const SIDEBAR_OPEN_KEY = 'golemcode:sidebar-open';
 export const SIDEBAR_WIDTH_KEY = 'golemcode:sidebar-width';
 export const SCOPE_KEY = 'golemcode:project-scope';
 export const COLLAPSED_KEY = 'golemcode:collapsed-projects';
+export const PROJECT_ORDER_KEY = 'golemcode:project-order';
+export const CHAT_ORDER_KEY = 'golemcode:chat-order';
 export const DEFAULT_SIDEBAR_WIDTH = 236;
 export const MIN_SIDEBAR_WIDTH = 200;
 export const MAX_SIDEBAR_WIDTH = 320;
@@ -32,6 +34,25 @@ export function parseStringArray(raw) {
   }
   if (!Array.isArray(parsed)) return [];
   return [...new Set(parsed.filter((entry) => typeof entry === 'string'))];
+}
+
+export function parseChatOrder(raw) {
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const entries = [];
+  for (const [projectId, list] of Object.entries(parsed)) {
+    if (typeof projectId !== 'string' || !projectId || !Array.isArray(list)) continue;
+    const clean = [...new Set(parseStringArray(list).filter((id) => id))];
+    if (clean.length > 0) entries.push([projectId, clean]);
+  }
+  return Object.fromEntries(entries);
 }
 
 export function toggleScopeProject(scope, projectId) {

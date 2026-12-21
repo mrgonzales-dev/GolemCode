@@ -1,3 +1,5 @@
+import { orderByPreference } from './sidebarOrder.js';
+
 export function normalizeScopeProjectIds(projects, scopeProjectIds) {
   if (!Array.isArray(scopeProjectIds) || scopeProjectIds.length === 0) return [];
   const activeIds = new Set((projects ?? []).map((project) => project.id));
@@ -26,6 +28,8 @@ export function buildProjectSidebar({
   scopeProjectIds = [],
   collapsedProjectIds = [],
   currentId = null,
+  projectOrder = [],
+  chatOrder = {},
 } = {}) {
   const activeProjects = Array.isArray(projects) ? projects : [];
   const normalizedScope = normalizeScopeProjectIds(activeProjects, scopeProjectIds);
@@ -50,9 +54,8 @@ export function buildProjectSidebar({
   }
 
   const grouped = activeProjects
-    .filter((project) => !scopeSet || scopeSet.has(project.id))
     .map((project) => {
-      const chats = [...(chatsByProject.get(project.id) ?? [])]
+      const sortedChats = [...(chatsByProject.get(project.id) ?? [])]
         .sort(
           (left, right) =>
             (right.updated ?? 0) - (left.updated ?? 0) ||
@@ -60,6 +63,7 @@ export function buildProjectSidebar({
             String(left.id).localeCompare(String(right.id)),
         )
         .map((chat) => ({ ...chat, isCurrent: chat.id === currentId }));
+      const chats = orderByPreference(sortedChats, chatOrder?.[project.id] ?? []);
       const draft = draftByProject.get(project.id) ?? null;
       const activityAt = Math.max(
         Number(project.updated) || 0,
@@ -81,9 +85,12 @@ export function buildProjectSidebar({
         String(left.project.id).localeCompare(String(right.project.id)),
     );
 
+  const ordered = orderByPreference(grouped, projectOrder ?? [], (entry) => entry.project.id);
+
   return {
     scopeProjectIds: normalizedScope,
-    projects: grouped,
+    projects: ordered.filter((entry) => !scopeSet || scopeSet.has(entry.project.id)),
+    allProjectIds: ordered.map((entry) => entry.project.id),
     totalProjects: activeProjects.length,
   };
 }

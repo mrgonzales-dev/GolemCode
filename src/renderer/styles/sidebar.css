@@ -368,6 +368,39 @@
   background: var(--hover);
   color: var(--primary);
 }
+.project-toggle[draggable='true'],
+.sidebar-chat-open[draggable='true'] {
+  cursor: grab;
+}
+.project-header.dragging,
+.sidebar-chat-row.dragging {
+  opacity: 0.45;
+}
+.project-header.drop-before::after,
+.project-header.drop-after::after,
+.sidebar-chat-row.drop-before::after,
+.sidebar-chat-row.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--primary);
+  pointer-events: none;
+}
+.sidebar-chat-row.drop-before::after,
+.sidebar-chat-row.drop-after::after {
+  left: 24px;
+}
+.project-header.drop-before::after,
+.sidebar-chat-row.drop-before::after {
+  top: -1px;
+}
+.project-header.drop-after::after,
+.sidebar-chat-row.drop-after::after {
+  bottom: -1px;
+}
 .sidebar-resize-handle {
   position: absolute;
   top: 0;

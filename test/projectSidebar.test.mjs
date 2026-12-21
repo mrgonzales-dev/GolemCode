@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   DEFAULT_SIDEBAR_WIDTH,
   clampSidebarWidth,
+  parseChatOrder,
   parseSidebarOpen,
   parseSidebarWidth,
   parseStringArray,
@@ -132,6 +133,75 @@ test('buildProjectSidebar breaks activity ties by title and id', () => {
   assert.deepEqual(
     model.projects.map((entry) => entry.project.id),
     ['a', 'b'],
+  );
+});
+
+test('parseChatOrder sanitizes saved per-project chat order maps', () => {
+  assert.deepEqual(parseChatOrder('bad'), {});
+  assert.deepEqual(parseChatOrder(null), {});
+  assert.deepEqual(parseChatOrder('[]'), {});
+  assert.deepEqual(parseChatOrder('{"p1":["a","a",2,"b"],"p2":"bad","p3":[]}'), {
+    p1: ['a', 'b'],
+  });
+  assert.deepEqual(parseChatOrder({ p1: ['x', 'y'] }), { p1: ['x', 'y'] });
+});
+
+test('buildProjectSidebar applies saved project and chat order with new items first', () => {
+  const projects = [
+    { id: 'p1', title: 'One', updated: 100 },
+    { id: 'p2', title: 'Two', updated: 200 },
+    { id: 'p3', title: 'Three', updated: 300 },
+  ];
+  const history = [
+    { id: 'c1', projectId: 'p1', title: 'One', updated: 300 },
+    { id: 'c2', projectId: 'p1', title: 'Two', updated: 200 },
+    { id: 'c3', projectId: 'p1', title: 'Three', updated: 100 },
+    { id: 'new', projectId: 'p1', title: 'New', updated: 400 },
+    { id: 'other', projectId: 'p2', title: 'Other', updated: 150 },
+  ];
+  const drafts = [{ id: 'd1', projectId: 'p1', updated: 50 }];
+  const model = buildProjectSidebar({
+    projects,
+    history,
+    drafts,
+    projectOrder: ['p1', 'p3', 'missing'],
+    chatOrder: { p1: ['c3', 'c1', 'c2', 'missing'] },
+    currentId: 'c1',
+  });
+  assert.deepEqual(model.allProjectIds, ['p2', 'p1', 'p3']);
+  assert.deepEqual(
+    model.projects.map((entry) => entry.project.id),
+    ['p2', 'p1', 'p3'],
+  );
+  const p1 = model.projects.find((entry) => entry.project.id === 'p1');
+  assert.equal(p1.draft.id, 'd1');
+  assert.deepEqual(
+    p1.chats.map((chat) => [chat.id, chat.isCurrent]),
+    [
+      ['new', false],
+      ['c3', false],
+      ['c1', true],
+      ['c2', false],
+    ],
+  );
+  const p2 = model.projects.find((entry) => entry.project.id === 'p2');
+  assert.deepEqual(
+    p2.chats.map((chat) => chat.id),
+    ['other'],
+  );
+
+  const scoped = buildProjectSidebar({
+    projects,
+    history,
+    drafts,
+    projectOrder: ['p1', 'p3'],
+    chatOrder: { p1: ['c3', 'c1', 'c2'] },
+    scopeProjectIds: ['p3', 'p1'],
+  });
+  assert.deepEqual(scoped.allProjectIds, ['p2', 'p1', 'p3']);
+  assert.deepEqual(
+    scoped.projects.map((entry) => entry.project.id),
+    ['p1', 'p3'],
   );
 });
 
