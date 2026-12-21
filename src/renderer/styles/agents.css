@@ -176,9 +176,11 @@
   border-radius: 50%;
   background: var(--soft);
 }
-.agent-dot.status-idle,
-.agent-dot.status-running {
+.agent-dot.status-idle {
   background: var(--status-green);
+}
+.agent-dot.status-running {
+  background: transparent;
 }
 .agent-dot.status-running::after {
   content: '';

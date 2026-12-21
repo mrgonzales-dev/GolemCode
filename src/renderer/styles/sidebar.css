@@ -288,8 +288,7 @@
     color 0.12s ease,
     border-color 0.12s ease;
 }
-.chat-badge-idle::before,
-.chat-badge-working::before {
+.chat-badge-idle::before {
   content: '';
   width: 8px;
   height: 8px;
