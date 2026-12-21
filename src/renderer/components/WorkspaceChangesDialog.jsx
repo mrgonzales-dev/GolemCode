@@ -96,7 +96,10 @@ export function WorkspaceChangesDialog({
 
   const view = details ? nodeChangesView(details) : null;
   const headerTitle = view?.title ?? (threadTitle || 'Untitled thread');
-  const retry = () => setAttempt((value) => value + 1);
+  const retry = () => {
+    setError('');
+    setAttempt((value) => value + 1);
+  };
 
   return createPortal(
     <div
@@ -147,10 +150,6 @@ export function WorkspaceChangesDialog({
             <div className="changes-state" role="status">
               <p>Loading file changes…</p>
             </div>
-          ) : view && view.summary.empty ? (
-            <div className="changes-state">
-              <p>No file changes</p>
-            </div>
           ) : view ? (
             <>
               {error ? (
@@ -161,68 +160,76 @@ export function WorkspaceChangesDialog({
                   </button>
                 </div>
               ) : null}
-              <div className="changes-summary">
-                <span className="changes-summary-files">{view.summary.filesLabel}</span>
-                <span className="changes-summary-stats" aria-hidden="true">
-                  <span className="changes-add">{view.summary.additionsLabel}</span>
-                  <span className="changes-del">{view.summary.deletionsLabel}</span>
-                </span>
-              </div>
-              <div className="changes-files">
-                {view.files.map((file) => (
-                  <section key={file.key} className="changes-file">
-                    <header className="changes-file-head">
-                      <span className="changes-file-path" title={file.path || file.displayPath}>
-                        {file.displayPath}
-                      </span>
-                      <span
-                        className="changes-file-stats"
-                        aria-label={`${file.additions} additions, ${file.deletions} deletions`}
-                      >
-                        <span aria-hidden="true" className="changes-add">
-                          {file.additionsLabel}
-                        </span>
-                        <span aria-hidden="true" className="changes-del">
-                          {file.deletionsLabel}
-                        </span>
-                      </span>
-                    </header>
-                    {file.changes.map((change) => (
-                      <div key={change.key} className="changes-change">
-                        <div className="changes-change-head">
-                          <span className={`changes-source source-${change.sourceKind}`}>{change.sourceTitle}</span>
-                          <span className="changes-tool">{change.toolName}</span>
+              {view.summary.empty ? (
+                <div className="changes-state">
+                  <p>No file changes</p>
+                </div>
+              ) : (
+                <>
+                  <div className="changes-summary">
+                    <span className="changes-summary-files">{view.summary.filesLabel}</span>
+                    <span className="changes-summary-stats" aria-hidden="true">
+                      <span className="changes-add">{view.summary.additionsLabel}</span>
+                      <span className="changes-del">{view.summary.deletionsLabel}</span>
+                    </span>
+                  </div>
+                  <div className="changes-files">
+                    {view.files.map((file) => (
+                      <section key={file.key} className="changes-file">
+                        <header className="changes-file-head">
+                          <span className="changes-file-path" title={file.path || file.displayPath}>
+                            {file.displayPath}
+                          </span>
                           <span
-                            className="changes-change-stats"
-                            aria-label={`${change.additions} additions, ${change.deletions} deletions`}
+                            className="changes-file-stats"
+                            aria-label={`${file.additions} additions, ${file.deletions} deletions`}
                           >
                             <span aria-hidden="true" className="changes-add">
-                              {change.additionsLabel}
+                              {file.additionsLabel}
                             </span>
                             <span aria-hidden="true" className="changes-del">
-                              {change.deletionsLabel}
+                              {file.deletionsLabel}
                             </span>
                           </span>
-                        </div>
-                        {change.hasDiff ? (
-                          <ToolDiff
-                            diff={{
-                              path: '',
-                              additions: change.additions,
-                              deletions: change.deletions,
-                              lines: change.lines,
-                            }}
-                            stat={false}
-                            showHead={false}
-                          />
-                        ) : (
-                          <p className="changes-no-diff">Diff unavailable for this change</p>
-                        )}
-                      </div>
+                        </header>
+                        {file.changes.map((change) => (
+                          <div key={change.key} className="changes-change">
+                            <div className="changes-change-head">
+                              <span className={`changes-source source-${change.sourceKind}`}>{change.sourceTitle}</span>
+                              <span className="changes-tool">{change.toolName}</span>
+                              <span
+                                className="changes-change-stats"
+                                aria-label={`${change.additions} additions, ${change.deletions} deletions`}
+                              >
+                                <span aria-hidden="true" className="changes-add">
+                                  {change.additionsLabel}
+                                </span>
+                                <span aria-hidden="true" className="changes-del">
+                                  {change.deletionsLabel}
+                                </span>
+                              </span>
+                            </div>
+                            {change.hasDiff ? (
+                              <ToolDiff
+                                diff={{
+                                  path: '',
+                                  additions: change.additions,
+                                  deletions: change.deletions,
+                                  lines: change.lines,
+                                }}
+                                stat={false}
+                                showHead={false}
+                              />
+                            ) : (
+                              <p className="changes-no-diff">Diff unavailable for this change</p>
+                            )}
+                          </div>
+                        ))}
+                      </section>
                     ))}
-                  </section>
-                ))}
-              </div>
+                  </div>
+                </>
+              )}
             </>
           ) : null}
         </div>

@@ -41,7 +41,7 @@ export function parsePatch(patch) {
   return lines;
 }
 
-function hasBody(lines) {
+export function hasBody(lines) {
   return lines.some((line) => line.type !== 'hunk');
 }
 

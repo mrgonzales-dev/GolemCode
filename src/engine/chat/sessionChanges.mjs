@@ -1,4 +1,4 @@
-import { countPatchChanges, parsePatch, toolDiff } from '../../shared/toolDiff.js';
+import { countPatchChanges, hasBody, parsePatch, toolDiff } from '../../shared/toolDiff.js';
 
 function validCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
@@ -70,10 +70,6 @@ export function summarizeSessionChanges(records = []) {
   );
 }
 
-function hasPatchBody(lines) {
-  return lines.some((line) => line.type !== 'hunk');
-}
-
 export function collectRecordChangeDetails(record, source = {}) {
   const sourceId = source?.id ?? record?.id ?? 'record';
   const sourceKind = source?.kind === 'agent' ? 'agent' : 'thread';
@@ -100,7 +96,7 @@ export function collectRecordChangeDetails(record, source = {}) {
           let lines = null;
           if (typeof entry.patch === 'string' && entry.patch) {
             const parsed = parsePatch(entry.patch);
-            if (hasPatchBody(parsed)) lines = parsed;
+            if (hasBody(parsed)) lines = parsed;
           }
           if (!lines && entries.length === 1) {
             lines = toolDiff(item)?.lines ?? null;

@@ -667,4 +667,12 @@ test('workspaceChangeDetails returns grouped root and agent diffs and rejects in
   assert.throws(() => chat.workspaceChangeDetails('agent-a'), /Thread not found\./);
   assert.throws(() => chat.workspaceChangeDetails('missing'), /Thread not found\./);
   assert.throws(() => chat.workspaceChangeDetails(null), /Thread not found\./);
+
+  chat.newChat();
+  const draftId = chat.current.id;
+  const draftDetails = chat.workspaceChangeDetails(draftId);
+  assert.equal(draftDetails.threadId, draftId);
+  assert.equal(draftDetails.title, 'New chat');
+  assert.deepEqual(draftDetails.files, []);
+  assert.deepEqual(draftDetails.totals, { files: 0, additions: 0, deletions: 0 });
 });

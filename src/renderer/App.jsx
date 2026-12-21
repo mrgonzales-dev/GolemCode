@@ -1140,13 +1140,11 @@ export function App() {
         <WorkspaceChangesDialog
           threadId={changesThread.id}
           threadTitle={changesThread.title}
-          signature={
-            (() => {
-              const live = workspaceThreads.find((thread) => thread.id === changesThread.id);
-              const changes = live?.changes;
-              return changes ? `${changes.files}:${changes.additions}:${changes.deletions}` : '';
-            })()
-          }
+          signature={(() => {
+            const live = workspaceThreads.find((thread) => thread.id === changesThread.id);
+            const changes = live?.changes;
+            return changes ? `${changes.files}:${changes.additions}:${changes.deletions}` : '';
+          })()}
           onClose={() => setChangesThread(null)}
         />
       )}
