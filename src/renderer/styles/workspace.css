@@ -683,6 +683,12 @@
     background: none;
     color: var(--secondary);
   }
+  .workspace-card .workspace-card-title.shimmer-text,
+  .workspace-card .workspace-card-summary-title.shimmer-text {
+    animation: none;
+    background: none;
+    color: var(--primary);
+  }
 }
 
 .chat-pane.workspace-mode > .main,

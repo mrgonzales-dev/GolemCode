@@ -31,7 +31,7 @@ export function ProjectSidebar({
   onAddProject,
   onDeleteProject,
   onRenameChat,
-  onRegenerateTitle,
+  onUpdateThreadSummary,
   onRemoveChat,
   onSetScope,
   onToggleScope,
@@ -539,7 +539,7 @@ export function ProjectSidebar({
                             dropPlacement={chatDropPlacement}
                             onOpen={(id) => handleOpenChat(id, project.id)}
                             onRename={onRenameChat}
-                            onRegenerateTitle={onRegenerateTitle}
+                            onUpdateThreadSummary={onUpdateThreadSummary}
                             onRemove={onRemoveChat}
                             onDragStart={(event) => beginChatDrag(event, project.id, chat.id)}
                             onDragEnd={resetDrag}

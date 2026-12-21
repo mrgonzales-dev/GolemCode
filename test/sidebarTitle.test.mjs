@@ -1,27 +1,27 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chatRowStatus, titleRegenerationAction } from '../src/renderer/lib/sidebarTitle.js';
+import { chatRowStatus, threadSummaryAction } from '../src/renderer/lib/sidebarTitle.js';
 
-test('chatRowStatus prioritizes busy over regenerating', () => {
-  assert.equal(chatRowStatus({ busy: true, titleRegenerating: true }), 'working');
-  assert.equal(chatRowStatus({ busy: false, titleRegenerating: true }), 'regenerating');
-  assert.equal(chatRowStatus({ busy: false, titleRegenerating: false }), 'idle');
+test('chatRowStatus prioritizes busy over updating the summary', () => {
+  assert.equal(chatRowStatus({ busy: true, summaryRegenerating: true }), 'working');
+  assert.equal(chatRowStatus({ busy: false, summaryRegenerating: true }), 'regenerating');
+  assert.equal(chatRowStatus({ busy: false, summaryRegenerating: false }), 'idle');
 });
 
-test('titleRegenerationAction stays enabled while working and disables only while regenerating', () => {
-  assert.deepEqual(titleRegenerationAction({ title: 'Login fix', busy: false, titleRegenerating: false }), {
+test('threadSummaryAction stays enabled while working and disables only while updating', () => {
+  assert.deepEqual(threadSummaryAction({ title: 'Login fix', busy: false, summaryRegenerating: false }), {
     disabled: false,
-    ariaLabel: 'Regenerate title for Login fix',
-    title: 'Regenerate title',
+    ariaLabel: 'Update thread summary for Login fix',
+    title: 'Update thread summary',
   });
-  assert.deepEqual(titleRegenerationAction({ title: 'Login fix', busy: false, titleRegenerating: true }), {
+  assert.deepEqual(threadSummaryAction({ title: 'Login fix', busy: false, summaryRegenerating: true }), {
     disabled: true,
-    ariaLabel: 'Regenerating title for Login fix',
-    title: 'Regenerating title…',
+    ariaLabel: 'Updating thread summary for Login fix',
+    title: 'Updating thread summary…',
   });
-  assert.deepEqual(titleRegenerationAction({ title: 'Login fix', busy: true, titleRegenerating: false }), {
+  assert.deepEqual(threadSummaryAction({ title: 'Login fix', busy: true, summaryRegenerating: false }), {
     disabled: false,
-    ariaLabel: 'Regenerate title for Login fix',
-    title: 'Regenerate title',
+    ariaLabel: 'Update thread summary for Login fix',
+    title: 'Update thread summary',
   });
 });

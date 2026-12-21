@@ -1,14 +1,14 @@
 export function chatRowStatus(chat) {
   if (chat?.busy) return 'working';
-  if (chat?.titleRegenerating) return 'regenerating';
+  if (chat?.summaryRegenerating) return 'regenerating';
   return 'idle';
 }
 
-export function titleRegenerationAction(chat) {
-  const regenerating = Boolean(chat?.titleRegenerating);
+export function threadSummaryAction(chat) {
+  const updating = Boolean(chat?.summaryRegenerating);
   return {
-    disabled: regenerating,
-    ariaLabel: regenerating ? 'Regenerating title for ' + chat.title : 'Regenerate title for ' + chat.title,
-    title: regenerating ? 'Regenerating title…' : 'Regenerate title',
+    disabled: updating,
+    ariaLabel: updating ? 'Updating thread summary for ' + chat.title : 'Update thread summary for ' + chat.title,
+    title: updating ? 'Updating thread summary…' : 'Update thread summary',
   };
 }

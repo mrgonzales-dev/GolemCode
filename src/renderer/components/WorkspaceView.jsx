@@ -40,7 +40,7 @@ function WorkspaceCard({
   onOpenThread,
   onRenameThread,
   onRemoveThread,
-  onUpdateNode,
+  onUpdateThreadSummary,
   onSendMessage,
   onOpenChanges,
   voice,
@@ -51,11 +51,9 @@ function WorkspaceCard({
   const title = thread.title || (thread.isDraft ? 'New thread' : 'Untitled thread');
   const summary = thread.summary?.trim() ?? '';
   const summaryText = summary;
-  const summaryIdentity = String(thread.summaryUpdated ?? (summaryText || ''));
-  const summaryRegenerating = Boolean(thread.summaryRegenerating);
-  const titleRegenerating = Boolean(thread.titleRegenerating);
-  const nodeBusy = titleRegenerating || summaryRegenerating;
-  const nodeCanUpdate = Boolean(thread.titleHasContext) && Boolean(thread.summaryHasContext);
+  const summaryIdentity = `${thread.summaryUpdated ?? ''}:${title}:${summaryText}`;
+  const updating = Boolean(thread.summaryRegenerating);
+  const canUpdate = Boolean(thread.summaryHasContext);
   const changeView = workspaceChangesView(thread.changes);
   const busy = Boolean(thread.busy);
   const voicePhase = voice?.phase ?? 'idle';
@@ -104,13 +102,13 @@ function WorkspaceCard({
   }, [chatOpen, thread.id, registerVoiceTarget]);
   useEffect(() => {
     const next = summaryRevealTransition(summaryRevealRef.current, {
-      regenerating: summaryRegenerating,
+      regenerating: updating,
       identity: summaryIdentity,
       text: summaryText,
     });
     summaryRevealRef.current = next.state;
     setSummaryRevealing(next.revealing);
-  }, [summaryRegenerating, summaryIdentity, summaryText]);
+  }, [updating, summaryIdentity, summaryText]);
   useEffect(() => {
     if (!confirming) return undefined;
     const onPointerDown = (event) => {
@@ -294,7 +292,14 @@ function WorkspaceCard({
             onBlur={commitRename}
           />
         ) : (
-          <span className="workspace-card-title">{title}</span>
+          <span
+            className={
+              'workspace-card-title' +
+              (updating ? ' shimmer-text' : summaryRevealing ? ' thread-summary-text-reveal' : '')
+            }
+          >
+            {title}
+          </span>
         )}
         {thread.agents.length > 0 && (
           <span className="workspace-card-agents" title={agentTitle}>
@@ -306,23 +311,21 @@ function WorkspaceCard({
           <button
             type="button"
             className="workspace-card-action"
-            aria-label={`Update node ${title}`}
+            aria-label={`Update thread summary ${title}`}
             title={
-              titleRegenerating
-                ? 'Updating node…'
-                : summaryRegenerating
-                  ? 'Regenerating summary…'
-                  : !nodeCanUpdate
-                    ? 'Start a conversation before updating this node'
-                    : 'Update node'
+              updating
+                ? 'Updating thread summary…'
+                : !canUpdate
+                  ? 'Start a conversation before updating this thread summary'
+                  : 'Update thread summary'
             }
-            disabled={nodeBusy || !nodeCanUpdate}
+            disabled={updating || !canUpdate}
             onClick={(event) => {
               event.stopPropagation();
-              onUpdateNode?.(thread.id);
+              onUpdateThreadSummary?.(thread.id);
             }}
           >
-            {titleRegenerating ? <BrailleSpinner /> : <RefreshCw size={11} aria-hidden="true" />}
+            {updating ? <BrailleSpinner /> : <RefreshCw size={11} aria-hidden="true" />}
           </button>
           <button
             type="button"
@@ -347,7 +350,13 @@ function WorkspaceCard({
           </button>
         </span>
       </div>
-      <span className="workspace-card-summary-title" title={title}>
+      <span
+        className={
+          'workspace-card-summary-title' +
+          (updating ? ' shimmer-text' : summaryRevealing ? ' thread-summary-text-reveal' : '')
+        }
+        title={title}
+      >
         {title}
       </span>
       {chatOpen ? (
@@ -430,7 +439,7 @@ function WorkspaceCard({
               key={summaryIdentity}
               className={
                 'workspace-card-summary' +
-                (summaryRegenerating ? ' shimmer-text' : '') +
+                (updating ? ' shimmer-text' : '') +
                 (summaryRevealing ? ' thread-summary-text-reveal' : '')
               }
             >
@@ -441,21 +450,21 @@ function WorkspaceCard({
               <button
                 type="button"
                 className="workspace-card-generate"
-                disabled={nodeBusy || !nodeCanUpdate}
+                disabled={updating || !canUpdate}
                 title={
-                  nodeBusy
-                    ? 'Updating node…'
-                    : !nodeCanUpdate
-                      ? 'Start a conversation before updating this node'
-                      : 'Update node (title and summary)'
+                  updating
+                    ? 'Updating thread summary…'
+                    : !canUpdate
+                      ? 'Start a conversation before updating this thread summary'
+                      : 'Update thread summary'
                 }
                 onClick={(event) => {
                   event.stopPropagation();
-                  onUpdateNode?.(thread.id);
+                  onUpdateThreadSummary?.(thread.id);
                 }}
               >
-                {nodeBusy ? <BrailleSpinner /> : <Sparkles size={12} aria-hidden="true" />}
-                {nodeBusy ? 'Updating node…' : 'Generate summary'}
+                {updating ? <BrailleSpinner /> : <Sparkles size={12} aria-hidden="true" />}
+                {updating ? 'Updating thread summary…' : 'Update thread summary'}
               </button>
             </div>
           )}
@@ -518,7 +527,7 @@ export function WorkspaceView({
   registerVoiceInsert,
   onRenameThread,
   onRemoveThread,
-  onUpdateNode,
+  onUpdateThreadSummary,
   onOpenChanges,
 }) {
   const [composerOpen, setComposerOpen] = useState(false);
@@ -851,7 +860,7 @@ export function WorkspaceView({
                 onOpenThread={onOpenThread}
                 onRenameThread={onRenameThread}
                 onRemoveThread={onRemoveThread}
-                onUpdateNode={onUpdateNode}
+                onUpdateThreadSummary={onUpdateThreadSummary}
                 onSendMessage={onSendMessage}
                 onOpenChanges={onOpenChanges}
                 voice={voice}

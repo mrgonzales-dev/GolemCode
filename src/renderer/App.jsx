@@ -1161,7 +1161,7 @@ export function App() {
             onAddProject={addProject}
             onDeleteProject={deleteProject}
             onRenameChat={renameChat}
-            onRegenerateTitle={(id) => void updateThreadSummary(id)}
+            onUpdateThreadSummary={updateThreadSummary}
             onRemoveChat={removeChat}
             onSetScope={sidebar.setScopeProjectIds}
             onToggleScope={sidebar.toggleScopeProject}
@@ -1198,7 +1198,7 @@ export function App() {
               registerVoiceInsert={registerWorkspaceVoice}
               onRenameThread={(id, title) => void renameChat(id, title)}
               onRemoveThread={(id) => void removeChat(id)}
-              onUpdateNode={(id) => void updateThreadSummary(id)}
+              onUpdateThreadSummary={updateThreadSummary}
               onOpenChanges={openWorkspaceChanges}
             />
           )}

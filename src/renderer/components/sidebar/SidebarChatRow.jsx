@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { formatCreatedAge, formatDate, formatTime, formatWorkingDuration } from '../../lib/format.js';
-import { chatRowStatus, titleRegenerationAction } from '../../lib/sidebarTitle.js';
+import { chatRowStatus, threadSummaryAction } from '../../lib/sidebarTitle.js';
 import { BrailleSpinner } from '../BrailleSpinner.jsx';
 
 function CreatedAge({ created }) {
@@ -28,7 +28,7 @@ export function SidebarChatRow({
   busy,
   onOpen,
   onRename,
-  onRegenerateTitle,
+  onUpdateThreadSummary,
   onRemove,
   dragging = false,
   dropPlacement = null,
@@ -99,7 +99,7 @@ export function SidebarChatRow({
 
   const removeDisabled = busy && isCurrent;
   const status = chatRowStatus(chat);
-  const titleAction = titleRegenerationAction(chat);
+  const summaryAction = threadSummaryAction(chat);
   const createdAt = chat.created ?? chat.updated;
   const workingSince = Number.isFinite(chat.workingSince) ? chat.workingSince : chat.updated;
   const createdTitle = Number.isFinite(Number(createdAt))
@@ -157,7 +157,7 @@ export function SidebarChatRow({
             ) : status === 'regenerating' ? (
               <span className="chat-working">
                 <span className="chat-working-label shimmer-text" role="status">
-                  Regenerating title
+                  Updating thread summary
                 </span>
               </span>
             ) : (
@@ -169,16 +169,16 @@ export function SidebarChatRow({
         </span>
       </button>
       <span className="sidebar-row-actions">
-        {onRegenerateTitle && (
+        {onUpdateThreadSummary && (
           <button
             type="button"
             className="sidebar-row-action"
-            aria-label={titleAction.ariaLabel}
-            title={titleAction.title}
-            disabled={titleAction.disabled}
-            onClick={() => onRegenerateTitle(chat.id)}
+            aria-label={summaryAction.ariaLabel}
+            title={summaryAction.title}
+            disabled={summaryAction.disabled}
+            onClick={() => onUpdateThreadSummary(chat.id)}
           >
-            {chat.titleRegenerating ? <BrailleSpinner /> : <RefreshCw size={11} aria-hidden="true" />}
+            {chat.summaryRegenerating ? <BrailleSpinner /> : <RefreshCw size={11} aria-hidden="true" />}
           </button>
         )}
         <button
