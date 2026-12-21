@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   Bot,
@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -42,6 +43,10 @@ function WorkspaceCard({
   onUpdateNode,
   onGenerateSummary,
   onSendMessage,
+  voice,
+  dictationShortcut,
+  onOpenSettings,
+  registerVoiceTarget,
 }) {
   const title = thread.title || (thread.isDraft ? 'New thread' : 'Untitled thread');
   const summary = thread.summary?.trim() ?? '';
@@ -51,19 +56,12 @@ function WorkspaceCard({
   const titleRegenerating = Boolean(thread.titleRegenerating);
   const nodeBusy = titleRegenerating || summaryRegenerating;
   const nodeCanUpdate = Boolean(thread.titleHasContext) && Boolean(thread.summaryHasContext);
-  const canSummarize = Boolean(thread.summaryHasContext) && !summaryRegenerating;
-  const summaryHint = summaryRegenerating
-    ? 'Regenerating summary…'
-    : !thread.summaryHasContext
-      ? 'Start a conversation before summarizing'
-      : summaryText
-        ? 'Double-click to regenerate summary'
-        : 'Double-click to summarize';
-  const summaryLabel = summaryText
-    ? `Summary for ${title}: ${summaryText}. ${summaryHint}`
-    : `Summary for ${title}: ${summaryRegenerating ? 'Reading this thread…' : thread.summaryHasContext ? 'Double-click to summarize' : 'Summary appears after the first reply.'}`;
   const changeView = workspaceChangesView(thread.changes);
   const busy = Boolean(thread.busy);
+  const voicePhase = voice?.phase ?? 'idle';
+  const voicePending = Boolean(voice?.sendPending);
+  const submitMode = dictationSubmitMode({ phase: voicePhase, pendingSend: voicePending });
+  const dictationCopy = dictationSubmitCopy({ mode: submitMode, phase: voicePhase });
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(title);
   const [confirming, setConfirming] = useState(false);
@@ -71,10 +69,11 @@ function WorkspaceCard({
   const [chatText, setChatText] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
   const [chatError, setChatError] = useState('');
-  const [chatNotice, setChatNotice] = useState('');
   const confirmTimer = useRef(null);
   const cardRef = useRef(null);
   const chatInputRef = useRef(null);
+  const chatTextRef = useRef('');
+  const insertCardDictationRef = useRef(null);
   const summaryRevealRef = useRef(null);
   const [summaryRevealing, setSummaryRevealing] = useState(false);
   const agentTitle = thread.agents.length ? thread.agents.map((agent) => agent.title).join('\n') : undefined;
@@ -84,11 +83,25 @@ function WorkspaceCard({
     fallbackModel: defaultModel,
     fallbackVariant: defaultVariant,
   });
+  const sendDisabled =
+    sendingChat ||
+    !sendModel?.model ||
+    submitMode === 'blocked' ||
+    submitMode === 'pending' ||
+    (!chatText.trim() && submitMode !== 'queue');
 
+  useEffect(() => {
+    chatTextRef.current = chatText;
+  }, [chatText]);
   useEffect(() => () => clearTimeout(confirmTimer.current), []);
   useEffect(() => {
     if (chatOpen) chatInputRef.current?.focus();
   }, [chatOpen]);
+  useEffect(() => {
+    if (!chatOpen) return undefined;
+    registerVoiceTarget?.(thread.id, (transcript) => insertCardDictationRef.current?.(transcript));
+    return () => registerVoiceTarget?.(thread.id, null);
+  }, [chatOpen, thread.id, registerVoiceTarget]);
   useEffect(() => {
     const next = summaryRevealTransition(summaryRevealRef.current, {
       regenerating: summaryRegenerating,
@@ -147,39 +160,81 @@ function WorkspaceCard({
     onRemoveThread?.(thread.id);
   };
 
+  function activateCardVoice() {
+    if (!chatOpen) return;
+    registerVoiceTarget?.(thread.id, (transcript) => insertCardDictationRef.current?.(transcript));
+  }
+
+  function insertCardDictation(transcript) {
+    const area = chatInputRef.current;
+    const value = area?.value ?? chatTextRef.current;
+    const start = area?.selectionStart ?? value.length;
+    const end = area?.selectionEnd ?? value.length;
+    const result = insertDictation({ text: value, selection: { start, end } }, transcript);
+    if (!result.inserted) return { inserted: false };
+    chatTextRef.current = result.text;
+    setChatText(result.text);
+    if (chatError) setChatError('');
+    requestAnimationFrame(() => {
+      const next = chatInputRef.current;
+      if (!next) return;
+      next.focus();
+      next.setSelectionRange(result.selection.start, result.selection.end);
+    });
+    return { inserted: true, text: result.text };
+  }
+  insertCardDictationRef.current = insertCardDictation;
+
   function toggleChat(event) {
     event.stopPropagation();
+    if (chatOpen) {
+      if (voice && (voice.phase === 'recording' || voice.phase === 'starting' || voice.sendPending)) {
+        voice.cancel();
+      }
+      registerVoiceTarget?.(thread.id, null);
+    }
     setChatError('');
-    setChatNotice('');
     setChatOpen((open) => !open);
   }
 
-  async function submitQuickChat(event) {
+  async function submitQuickChat(event, snapshot = null) {
     event?.preventDefault?.();
     if (sendingChat) return;
-    const text = chatText.trim();
-    if (!text) return;
+    const mode = dictationSubmitMode({ phase: voice?.phase ?? 'idle', pendingSend: Boolean(voice?.sendPending) });
+    if (!snapshot) {
+      if (mode === 'blocked' || mode === 'pending') return;
+      if (mode === 'queue') {
+        const queued = voice?.submitAfterDictation?.((result) => {
+          if (!result?.inserted) return;
+          void submitQuickChat(null, { text: result.text });
+        });
+        if (queued) return;
+      }
+    }
+    const draftText = snapshot?.text ?? chatText;
+    const text = draftText.trim();
+    if (!text) {
+      setChatError('Enter a message.');
+      return;
+    }
     if (!sendModel?.model) {
       setChatError('Choose an available model.');
       return;
     }
     setSendingChat(true);
     setChatError('');
-    setChatNotice('');
     try {
-      const result = await onSendMessage?.({
+      await onSendMessage?.({
         chatId: thread.id,
-        text: chatText,
+        text: draftText,
         model: sendModel.model,
         variant: sendModel.variant,
       });
+      chatTextRef.current = '';
       setChatText('');
-      if (result?.queued) {
-        setChatNotice('Queued');
-      } else {
-        setChatError('');
-        setChatOpen(false);
-      }
+      setChatError('');
+      registerVoiceTarget?.(thread.id, null);
+      setChatOpen(false);
     } catch (reason) {
       setChatError(reason?.message || 'Could not send message.');
     } finally {
@@ -190,14 +245,14 @@ function WorkspaceCard({
   return (
     <article
       ref={cardRef}
-      className={'workspace-card' + (active ? ' current' : '')}
+      className={'workspace-card' + (active ? ' current' : '') + (chatOpen ? ' chatting' : '')}
       role="button"
       tabIndex={0}
       aria-label={`Open thread: ${title}`}
       onClick={(event) => {
         if (
           event.target.closest(
-            '.workspace-card-actions, .workspace-card-title-input, .workspace-card-summary-region, .workspace-card-send, .workspace-card-chat',
+            '.workspace-card-actions, .workspace-card-title-input, .workspace-card-generate, .workspace-card-send, .workspace-card-chat',
           )
         ) {
           return;
@@ -299,9 +354,12 @@ function WorkspaceCard({
         <form
           className="workspace-card-chat"
           onSubmit={submitQuickChat}
+          onPointerDown={activateCardVoice}
           onClick={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
         >
+          {voice && <ComposerDictationPill voice={voice} />}
+          {voice && <VoiceNotice voice={voice} onOpenSettings={onOpenSettings} />}
           <textarea
             ref={chatInputRef}
             className="workspace-card-chat-input"
@@ -311,7 +369,10 @@ function WorkspaceCard({
             placeholder="Send a follow-up…"
             aria-label={'Message ' + title}
             disabled={sendingChat}
+            readOnly={submitMode === 'pending'}
+            onFocus={activateCardVoice}
             onChange={(event) => {
+              if (submitMode === 'pending') return;
               setChatText(event.target.value);
               if (chatError) setChatError('');
             }}
@@ -319,10 +380,17 @@ function WorkspaceCard({
               if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
-                if (!sendingChat) setChatOpen(false);
+                if (voice && (voice.phase === 'recording' || voice.phase === 'starting' || voice.sendPending)) {
+                  voice.cancel();
+                  return;
+                }
+                if (!sendingChat) {
+                  registerVoiceTarget?.(thread.id, null);
+                  setChatOpen(false);
+                }
                 return;
               }
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                 event.preventDefault();
                 event.stopPropagation();
                 void submitQuickChat(event);
@@ -335,46 +403,28 @@ function WorkspaceCard({
             </span>
           )}
           <div className="workspace-card-chat-actions">
-            {chatNotice && (
-              <span className="workspace-card-chat-status" role="status">
-                {chatNotice}
-              </span>
-            )}
+            {voice && <ComposerVoice voice={voice} shortcutLabel={dictationShortcut} onOpenSettings={onOpenSettings} />}
+            <span className="workspace-card-chat-spacer" />
             <button
               type="submit"
               className="workspace-card-chat-send"
-              aria-label={'Send message to ' + title}
-              disabled={sendingChat || !chatText.trim() || !sendModel?.model}
+              aria-label={dictationCopy?.label ?? 'Send message to ' + title}
+              title={dictationCopy?.title ?? 'Send message to ' + title}
+              aria-busy={submitMode === 'pending' || undefined}
+              disabled={sendDisabled}
             >
-              {sendingChat ? <BrailleSpinner /> : <ArrowUp size={13} strokeWidth={2.3} aria-hidden="true" />}
+              {sendingChat ? (
+                <BrailleSpinner />
+              ) : submitMode === 'pending' ? (
+                <LoaderCircle size={13} className="voice-spin" />
+              ) : (
+                <ArrowUp size={13} strokeWidth={2.3} aria-hidden="true" />
+              )}
             </button>
           </div>
         </form>
       ) : (
-        <div
-          className="workspace-card-summary-row workspace-card-summary-region"
-          role="button"
-          tabIndex={0}
-          aria-busy={summaryRegenerating || undefined}
-          aria-label={summaryLabel}
-          title={summaryHint}
-          onClick={(event) => event.stopPropagation()}
-          onDoubleClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (canSummarize) onGenerateSummary?.(thread.id);
-          }}
-          onKeyDown={(event) => {
-            if (event.target !== event.currentTarget) return;
-            if (event.repeat) return;
-            if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              event.stopPropagation();
-              if (canSummarize) onGenerateSummary?.(thread.id);
-            }
-          }}
-        >
+        <div className="workspace-card-summary-row">
           {summaryText ? (
             <div
               key={summaryIdentity}
@@ -386,11 +436,27 @@ function WorkspaceCard({
             >
               {summaryText}
             </div>
-          ) : summaryRegenerating ? (
-            <div className="workspace-card-summary-placeholder shimmer-text">Reading this thread…</div>
           ) : (
-            <div className="workspace-card-summary-placeholder">
-              {thread.summaryHasContext ? 'Double-click to summarize' : 'Summary appears after the first reply.'}
+            <div className="workspace-card-summary-empty">
+              <button
+                type="button"
+                className="workspace-card-generate"
+                disabled={summaryRegenerating || !thread.summaryHasContext}
+                title={
+                  !thread.summaryHasContext
+                    ? 'Start a conversation before summarizing'
+                    : summaryRegenerating
+                      ? 'Summarizing…'
+                      : 'Generate summary'
+                }
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onGenerateSummary?.(thread.id);
+                }}
+              >
+                {summaryRegenerating ? <BrailleSpinner /> : <Sparkles size={12} aria-hidden="true" />}
+                {summaryRegenerating ? 'Summarizing…' : 'Generate summary'}
+              </button>
             </div>
           )}
         </div>
@@ -452,9 +518,14 @@ export function WorkspaceView({
   const [pickerOpen, setPickerOpen] = useState(false);
   const inputRef = useRef(null);
   const gridRef = useRef(null);
+  const cardVoiceTargetRef = useRef(null);
   const promptRef = useRef('');
   const attachmentsRef = useRef([]);
   const pickingRef = useRef(false);
+  const registerCardVoiceTarget = useCallback((id, insert) => {
+    if (insert) cardVoiceTargetRef.current = { id, insert };
+    else if (cardVoiceTargetRef.current?.id === id) cardVoiceTargetRef.current = null;
+  }, []);
   const threadIds = threads.map((thread) => thread.id).join('|');
   const activeCount = threads.filter((thread) => ACTIVE_STATUSES.has(thread.status)).length;
   const activeModel = pickedModel ?? defaultModel ?? models.find((model) => model.isDefault) ?? models[0] ?? null;
@@ -504,6 +575,11 @@ export function WorkspaceView({
   useEffect(() => {
     if (!registerVoiceInsert) return undefined;
     registerVoiceInsert((transcript) => {
+      const cardTarget = cardVoiceTargetRef.current;
+      if (cardTarget?.insert) {
+        const inserted = cardTarget.insert(transcript);
+        if (inserted?.inserted) return inserted;
+      }
       const area = inputRef.current;
       const value = area?.value ?? promptRef.current;
       const start = area?.selectionStart ?? value.length;
@@ -770,6 +846,10 @@ export function WorkspaceView({
                 onUpdateNode={onUpdateNode}
                 onGenerateSummary={onGenerateSummary}
                 onSendMessage={onSendMessage}
+                voice={voice}
+                dictationShortcut={dictationShortcut}
+                onOpenSettings={onOpenSettings}
+                registerVoiceTarget={registerCardVoiceTarget}
               />
             </div>
           ))}

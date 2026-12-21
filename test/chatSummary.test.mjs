@@ -479,8 +479,7 @@ test('updateNode works from the user request before an assistant reply', async (
     title: 'New chat',
   });
   const harness = makeHarness({
-    generateText: async () =>
-      JSON.stringify({ title: 'Login retry fix', summary: 'Fixing the login retry queue.' }),
+    generateText: async () => JSON.stringify({ title: 'Login retry fix', summary: 'Fixing the login retry queue.' }),
   });
   const chat = new Chat(harness.adapter, path, dir);
   t.after(() => chat.close());

@@ -43,7 +43,7 @@ test('resolveWorkspaceSendModel prefers a valid thread selection then fallback',
   assert.equal(resolveWorkspaceSendModel({ selection: null, models: [], fallbackModel: null }), null);
 });
 
-test('workspaceQuickSendInput trims text and builds an auto-mode chatId payload', () => {
+test('workspaceQuickSendInput trims text and builds a steer-mode chatId payload', () => {
   assert.deepEqual(
     workspaceQuickSendInput({
       chatId: 'root-b',
@@ -55,7 +55,7 @@ test('workspaceQuickSendInput trims text and builds an auto-mode chatId payload'
       chatId: 'root-b',
       text: 'Follow up',
       model: { id: 'demo', providerID: 'test', variant: 'high' },
-      mode: 'auto',
+      mode: 'steer',
     },
   );
   assert.deepEqual(

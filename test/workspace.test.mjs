@@ -13,7 +13,7 @@ const model = { providerID: 'test', id: 'demo' };
 
 function makeHarness() {
   const listeners = new Set();
-  const calls = { prompts: [], creates: [], stops: [], selects: [], permissions: [] };
+  const calls = { prompts: [], creates: [], stops: [], selects: [], permissions: [], steers: [] };
   const adapter = {
     async catalog() {
       return { version: '2.6.4', models: [{ ...model, variants: ['high'], images: true }] };
@@ -39,7 +39,9 @@ function makeHarness() {
       calls.prompts.push(args);
       return { data: { id: `msg_${calls.prompts.length}` } };
     },
-    async steer() {},
+    async steer(...args) {
+      calls.steers.push(args);
+    },
     async cancelInbox() {},
     async remove() {},
     async stop(...args) {
@@ -474,6 +476,26 @@ test('send with chatId queues on the busy target, not the active thread', async 
   assert.equal(typeof queued.id, 'string');
   assert.equal(chat.records.find((record) => record.id === 'root-b').queue.length, 1);
   assert.equal(chat.records.find((record) => record.id === 'root-a').queue.length, 0);
+});
+
+test('send with chatId and steer mode steers a busy target instead of queueing', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  await chat.send({ text: 'b one', model, chatId: 'root-b' });
+  const steered = await chat.send({ text: 'steer b now', model, chatId: 'root-b', mode: 'steer' });
+  assert.equal(steered.steered, true);
+  assert.equal(harness.calls.steers.length, 1);
+  assert.equal(harness.calls.steers[0][0], 'root-b-session');
+  assert.equal(harness.calls.steers[0][2].text, 'steer b now');
+  assert.equal(chat.records.find((record) => record.id === 'root-b').queue.length, 0);
 });
 
 test('send rejects unknown and agent chatIds', async (t) => {

@@ -28,6 +28,6 @@ export function workspaceQuickSendInput({ chatId, text, model, variant } = {}) {
     chatId,
     text: clean,
     model: { id: model.id, providerID: model.providerID, ...(variant ? { variant } : {}) },
-    mode: 'auto',
+    mode: 'steer',
   };
 }
