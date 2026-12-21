@@ -947,28 +947,12 @@ export function App() {
     return run(() => api.rename(id, title));
   }
 
-  function regenerateThreadSummary(id) {
+  function updateThreadSummary(id) {
     return run(async () => {
-      const result = await api.regenerateSummary(id);
+      const result = await api.updateThreadSummary(id);
       if (result?.status === 'failed') {
-        throw new Error(result.message || 'Could not summarize this thread.');
+        throw new Error(result.message || 'Could not update the thread summary.');
       }
-    });
-  }
-
-  function regenerateThreadTitle(id) {
-    return run(async () => {
-      const result = await api.regenerateTitle(id);
-      if (result?.status === 'failed') {
-        throw new Error(result.message || 'Could not regenerate this title.');
-      }
-    });
-  }
-
-  function updateWorkspaceNode(id) {
-    return run(async () => {
-      const result = await api.updateNode(id);
-      if (result?.status === 'failed') throw new Error(result.message || 'Could not update the node.');
     });
   }
 
@@ -1177,7 +1161,7 @@ export function App() {
             onAddProject={addProject}
             onDeleteProject={deleteProject}
             onRenameChat={renameChat}
-            onRegenerateTitle={regenerateThreadTitle}
+            onRegenerateTitle={(id) => void updateThreadSummary(id)}
             onRemoveChat={removeChat}
             onSetScope={sidebar.setScopeProjectIds}
             onToggleScope={sidebar.toggleScopeProject}
@@ -1214,7 +1198,7 @@ export function App() {
               registerVoiceInsert={registerWorkspaceVoice}
               onRenameThread={(id, title) => void renameChat(id, title)}
               onRemoveThread={(id) => void removeChat(id)}
-              onUpdateNode={(id) => void updateWorkspaceNode(id)}
+              onUpdateNode={(id) => void updateThreadSummary(id)}
               onOpenChanges={openWorkspaceChanges}
             />
           )}
@@ -1705,11 +1689,6 @@ export function App() {
           handoffAgentId={handoffAgentId}
           threadId={thread?.id ?? null}
           threadTitle={thread?.title ?? ''}
-          titleRegenerating={Boolean(state.titleRegenerating)}
-          titleHasContext={Boolean(state.titleHasContext)}
-          onRegenerateTitle={() => {
-            if (thread?.id) void regenerateThreadTitle(thread.id);
-          }}
           summary={thread?.summary ?? ''}
           summaryUpdated={thread?.summaryUpdated ?? null}
           summaryRegenerating={Boolean(state.summaryRegenerating)}
@@ -1717,8 +1696,8 @@ export function App() {
             thread &&
             ((thread.turns?.length ?? 0) > 0 || (thread.queue?.length ?? 0) > 0 || (state.agents?.length ?? 0) > 0),
           )}
-          onRegenerateSummary={() => {
-            if (thread?.id) void regenerateThreadSummary(thread.id);
+          onUpdateThreadSummary={() => {
+            if (thread?.id) void updateThreadSummary(thread.id);
           }}
           onSelect={(id) => void run(() => api.agents.select(id))}
           onStop={(id) => void run(() => api.agents.stop(id))}

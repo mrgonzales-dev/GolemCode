@@ -85,26 +85,14 @@
 .right-panel-header svg {
   color: var(--soft);
 }
-.thread-details-title-row {
-  flex: none;
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 0 14px 10px;
-}
 .thread-details-title {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
+  margin: 0 0 6px;
   color: var(--primary);
   font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
-}
-.thread-details-title-row .thread-summary-action {
-  margin-top: -3px;
 }
 .right-panel-count {
   margin-left: auto;

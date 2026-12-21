@@ -3,7 +3,7 @@ import { ArrowUpRight, Bot, Compass, RefreshCw, Square, SquareMenu, X } from 'lu
 import { agentRowView } from '../lib/agentDisplay.js';
 import { formatWorkingDuration } from '../lib/format.js';
 import { providerView } from '../lib/providers.js';
-import { summarySectionView, titleSectionView } from '../lib/threadSummary.js';
+import { summarySectionView } from '../lib/threadSummary.js';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { ProviderIcon } from './ProviderIcon.jsx';
 
@@ -23,31 +23,24 @@ export function RightPanel({
   handoffAgentId = null,
   threadId = null,
   threadTitle = '',
-  titleRegenerating = false,
-  titleHasContext = true,
-  onRegenerateTitle,
   summary = '',
   summaryUpdated = null,
   summaryRegenerating = false,
   summaryHasContext = true,
-  onRegenerateSummary,
+  onUpdateThreadSummary,
   onSelect,
   onStop,
   onHandoff,
   onRemove,
 }) {
   const summaryView = summarySectionView({
+    title: threadTitle,
     summary,
     summaryUpdated,
     summaryRegenerating,
     hasContext: summaryHasContext,
   });
-  const titleView = titleSectionView({
-    title: threadTitle,
-    titleRegenerating,
-    hasContext: titleHasContext,
-  });
-  const summaryIdentity = `${threadId ?? ''}:${summaryView.updated ?? summaryView.text}`;
+  const summaryIdentity = `${threadId ?? ''}:${summaryView.updated ?? ''}:${summaryView.title}:${summaryView.text}`;
   const [reveal, setReveal] = useState({
     initialized: false,
     open: false,
@@ -83,7 +76,7 @@ export function RightPanel({
       observing = true;
     } else if (observing) {
       observing = false;
-      if (summaryView.text && summaryIdentity !== snapshot) revealId = summaryIdentity;
+      if ((summaryView.text || summaryView.title) && summaryIdentity !== snapshot) revealId = summaryIdentity;
       snapshot = null;
     }
     nextReveal = {
@@ -106,34 +99,17 @@ export function RightPanel({
         <SquareMenu size={14} aria-hidden="true" />
         <span>Thread details</span>
       </div>
-      {titleView.text && (
-        <section className="thread-details-title-row" aria-label="Thread title">
-          <h2 className="thread-details-title" title={titleView.text}>
-            {titleView.text}
-          </h2>
-          <button
-            type="button"
-            className={'thread-summary-action' + (titleView.loading ? ' thread-summary-action-loading' : '')}
-            aria-label={titleView.buttonLabel}
-            title={titleView.buttonTitle}
-            disabled={!titleView.canRegenerate}
-            onClick={() => onRegenerateTitle?.()}
-          >
-            <RefreshCw size={12} aria-hidden="true" />
-          </button>
-        </section>
-      )}
       <section className="thread-summary-section" aria-label="Thread summary">
         <div className="thread-summary-head">
           <Compass size={13} aria-hidden="true" />
-          <span className={'thread-summary-title' + (summaryView.loading ? ' shimmer-text' : '')}>Summary</span>
+          <span className="thread-summary-title">Summary</span>
           <button
             type="button"
             className={'thread-summary-action' + (summaryView.loading ? ' thread-summary-action-loading' : '')}
             aria-label={summaryView.buttonLabel}
             title={summaryView.buttonTitle}
-            disabled={!summaryView.canRegenerate}
-            onClick={() => onRegenerateSummary?.()}
+            disabled={!summaryView.canUpdate}
+            onClick={() => onUpdateThreadSummary?.()}
           >
             <RefreshCw size={12} aria-hidden="true" />
           </button>
@@ -144,9 +120,21 @@ export function RightPanel({
           aria-live="polite"
           title={summaryView.updated ? 'Updated ' + new Date(summaryView.updated).toLocaleString() : undefined}
         >
+          {summaryView.title && (
+            <h2
+              key={'title:' + summaryIdentity}
+              className={
+                'thread-details-title' +
+                (summaryView.loading ? ' shimmer-text' : revealing ? ' thread-summary-text-reveal' : '')
+              }
+              title={summaryView.title}
+            >
+              {summaryView.title}
+            </h2>
+          )}
           {summaryView.text && (
             <p
-              key={summaryView.updated ?? summaryView.text}
+              key={'summary:' + summaryIdentity}
               className={
                 'thread-summary-text' +
                 (summaryView.loading ? ' shimmer-text' : revealing ? ' thread-summary-text-reveal' : '')
