@@ -38,6 +38,12 @@ Type `/` to open the command menu. `Ctrl+/` or `Cmd+/` opens it while a reply is
 
 OpenCode 2.3.1 and later can prepare automatic compaction summaries in the background. GolemCode follows OpenCode’s configuration by default. Choose **Background compaction** under **GOLEM CODE** to turn this off the next time GolemCode starts OpenCode. The switch controls background preparation. OpenCode’s own `compaction.auto` setting controls automatic compaction.
 
+### Steer and queue while a turn is running
+
+The composer stays editable while a turn runs. With **Follow-ups** set to **Steer** (the default), `Enter` sends your message into the active OpenCode turn; the message appears in the thread with a **Steer** marker (`Steer · waiting to be read` until OpenCode delivers it). Use `Ctrl+Enter` (`Cmd+Enter` on macOS) to queue instead. Set **Follow-ups** to **Queue** in **GOLEM CODE** to make queueing the default and the shortcut steer. During compaction, messages always queue and start after compaction finishes.
+
+Queued messages appear above the composer with **Send now** (promotes to a steer while a turn is active, or starts the turn when idle), **Edit** (loads the message into the composer), **Remove**, and **Move up / Move down** controls. Queued messages persist in SQLite and start automatically after the active turn unless the queue is paused. Pressing **Stop** pauses the queue; use **Resume** (Send now) or send a new message to continue. A new message sent while idle clears the pause and drains the remaining queue after it finishes.
+
 ## Storage
 
 Chat history is stored in SQLite at `<userData>/chats.db` (`~/.config/GolemCode/chats.db` on Linux). An existing `chats.json` is imported automatically once and renamed `chats.json.imported`; SQLite WAL files (`chats.db-wal`, `chats.db-shm`) may appear alongside the database.
