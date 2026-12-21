@@ -490,3 +490,26 @@ test('streaming text deltas are not persisted before they end', async (t) => {
   assert.equal(turn.items.length, 0);
   restored.close();
 });
+
+test('close is idempotent', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const chat = new Chat(adapterStub, join(dir, 'chats.db'), dir);
+  await chat.init();
+  chat.close();
+  assert.doesNotThrow(() => chat.close());
+});
+
+test('init preserves a corrupt database and marks storage read-only', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  await writeFile(path, 'not a database');
+  const chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  const state = chat.snapshot();
+  assert.match(state.storageError, /could not be opened/);
+  assert.deepEqual(state.history, []);
+  assert.equal(await readFile(path, 'utf8'), 'not a database');
+  chat.close();
+});

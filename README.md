@@ -4,7 +4,7 @@ A desktop chat for the OpenCode 2 coding harness. GolemCode uses your existing O
 
 ## Run locally
 
-Install Node.js 22.12 or later and OpenCode 2, then run:
+Install Node.js 24 or later and OpenCode 2, then run:
 
 ```sh
 npm ci
@@ -26,5 +26,9 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 - **Conversation minimap** — appears when a chat has at least two turns, with hover previews and keyboard navigation.
 
 Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat.
+
+## Storage
+
+Chat history is stored in SQLite at `<userData>/chats.db` (`~/.config/GolemCode/chats.db` on Linux). An existing `chats.json` is imported automatically once and renamed `chats.json.imported`; SQLite WAL files (`chats.db-wal`, `chats.db-shm`) may appear alongside the database.
 
 Run `npm test` for the protocol and record tests and `npm run build` to build the renderer.

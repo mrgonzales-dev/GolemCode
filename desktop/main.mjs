@@ -157,6 +157,7 @@ app.on('before-quit', (event) => {
   if (chat?.run?.accepted) {
     chat.finish(chat.run, 'stopped', 'GolemCode closed before this turn finished.');
   }
+  chat?.close();
   adapter.close();
-  void (chat?.saved ?? Promise.resolve()).finally(() => app.quit());
+  app.quit();
 });
