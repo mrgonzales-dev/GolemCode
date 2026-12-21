@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Bot, CircleAlert, Plus, X } from 'lucide-react';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { IconButton } from './IconButton.jsx';
@@ -94,11 +94,29 @@ export function WorkspaceView({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const inputRef = useRef(null);
+  const gridRef = useRef(null);
+  const threadIds = threads.map((thread) => thread.id).join('|');
   const activeCount = threads.filter((thread) => ACTIVE_STATUSES.has(thread.status)).length;
 
   useEffect(() => {
     if (composerOpen) inputRef.current?.focus();
   }, [composerOpen]);
+
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return undefined;
+    const updateConnectors = () => {
+      const gridTop = grid.getBoundingClientRect().top;
+      for (const shell of grid.querySelectorAll('.workspace-card-shell')) {
+        const height = Math.max(18, Math.round(shell.getBoundingClientRect().top - gridTop + 18));
+        shell.style.setProperty('--connector-height', `${height}px`);
+      }
+    };
+    updateConnectors();
+    const observer = new ResizeObserver(updateConnectors);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [threadIds]);
 
   function openComposer() {
     setCreateError('');
@@ -209,7 +227,7 @@ export function WorkspaceView({
       </div>
 
       {threads.length > 0 ? (
-        <div className="workspace-thread-grid">
+        <div className="workspace-thread-grid" ref={gridRef}>
           {threads.map((thread) => {
             const title = thread.title || (thread.isDraft ? 'New thread' : 'Untitled thread');
             const label = STATUS_LABELS[thread.status] || 'Idle';
