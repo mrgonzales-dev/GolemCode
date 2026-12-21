@@ -18,6 +18,7 @@ import './styles/commands.css';
 import './styles/queue.css';
 import './styles/settings.css';
 import './styles/voice.css';
+import './styles/workspace.css';
 
 createRoot(document.getElementById('root')).render(
   <ErrorBoundary>

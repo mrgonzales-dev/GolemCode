@@ -1,4 +1,4 @@
-import { Minus, PanelLeft, PanelRight, Square, X } from 'lucide-react';
+import { LayoutGrid, Minus, PanelLeft, PanelRight, Square, X } from 'lucide-react';
 import { IconButton } from './IconButton.jsx';
 
 export function TitleBar({
@@ -8,6 +8,8 @@ export function TitleBar({
   settingsButtonRef,
   rightPanelOpen,
   onToggleRightPanel,
+  workspaceMode = false,
+  onToggleWorkspace,
   onMinimize,
   onMaximize,
   onClose,
@@ -40,10 +42,19 @@ export function TitleBar({
       </div>
       <div className="titlebar-end">
         <IconButton
+          label="Toggle workspace overview (Ctrl/Cmd+Shift+G)"
+          className="workspace-toggle"
+          aria-pressed={workspaceMode}
+          onClick={onToggleWorkspace}
+        >
+          <LayoutGrid size={15} aria-hidden="true" />
+        </IconButton>
+        <IconButton
           label="Toggle right panel"
           className="right-panel-toggle"
           aria-pressed={rightPanelOpen}
           data-right-panel-toggle="true"
+          disabled={workspaceMode}
           onClick={onToggleRightPanel}
         >
           <PanelRight size={15} aria-hidden="true" />

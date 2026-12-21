@@ -30,7 +30,9 @@ import { RightPanel } from './components/RightPanel.jsx';
 import { SlashCommandMenu } from './components/SlashCommandMenu.jsx';
 import { TimelineMinimap } from './components/TimelineMinimap.jsx';
 import { TitleBar } from './components/TitleBar.jsx';
+import { WorkspaceView } from './components/WorkspaceView.jsx';
 import { TurnView } from './components/TurnView.jsx';
+import { useGridState } from './hooks/useGridState.js';
 import { useRightPanelState } from './hooks/useRightPanelState.js';
 import { useSidebarState } from './hooks/useSidebarState.js';
 import { useVoiceInput } from './hooks/useVoiceInput.js';
@@ -47,6 +49,7 @@ import {
 } from './lib/pendingUserInput.js';
 import { buildProjectSidebar } from './lib/projectSidebar.js';
 import { matchSlashCommands, parseSlashCommand, parseSpawnCommand } from './lib/slashCommands.js';
+import { orderWorkspaceThreads } from './lib/workspaceThreads.js';
 
 const api = window.golem;
 const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -66,6 +69,7 @@ export function App() {
   });
   const sidebar = useSidebarState();
   const rightPanel = useRightPanelState();
+  const grid = useGridState();
   const sidebarRevealProject = sidebar.revealProject;
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -236,6 +240,12 @@ export function App() {
       thread?.id,
     ],
   );
+  const workspaceGroup = sidebarModel.projects.find((entry) => entry.project.id === state.currentProjectId);
+  const workspaceOrder = workspaceGroup
+    ? [...workspaceGroup.chats.map((chat) => chat.id), ...(workspaceGroup.draft ? [workspaceGroup.draft.id] : [])]
+    : [];
+  const workspaceThreads = orderWorkspaceThreads(state.workspace?.threads ?? [], workspaceOrder);
+  const workspaceProject = (state.projects ?? []).find((project) => project.id === state.currentProjectId);
   if (!state.busy && stopping) setStopping(false);
   const busy = state.busy || sending;
   const selection = current?.selection;
@@ -781,6 +791,7 @@ export function App() {
     if (sidebar.isNarrow) sidebar.closeOverlay();
     await api.projects.newChat(projectId);
     const next = await api.snapshot();
+    grid.setGridMode(false);
     return next.current?.id ?? null;
   }
 
@@ -792,7 +803,40 @@ export function App() {
   function openSidebarChat(chatId, projectId) {
     sidebar.revealProject(projectId);
     if (sidebar.isNarrow) sidebar.closeOverlay();
-    void run(() => api.open(chatId));
+    void run(async () => {
+      await api.open(chatId);
+      grid.setGridMode(false);
+    });
+  }
+
+  function toggleWorkspace() {
+    const next = !grid.gridMode;
+    if (next) {
+      if (state.selectedAgentId) void run(() => api.agents.select(null));
+      setPickerOpen(false);
+    }
+    grid.setGridMode(next);
+  }
+
+  async function openWorkspaceThread(id) {
+    if (state.selectedAgentId) await api.agents.select(null);
+    if (state.current?.id !== id) await api.open(id);
+    grid.setGridMode(false);
+  }
+
+  async function createWorkspaceThread(prompt) {
+    const clean = String(prompt ?? '').trim();
+    if (!clean) throw new Error('Describe what the thread should do.');
+    if (!selected) throw new Error('Choose an available model.');
+    const projectId = state.currentProjectId ?? state.current?.projectId;
+    if (!projectId) throw new Error('Open a project first.');
+    await api.projects.newChat(projectId);
+    await api.send({
+      text: clean,
+      attachments: [],
+      model: { id: selected.id, providerID: selected.providerID, ...(variant ? { variant } : {}) },
+      mode: 'auto',
+    });
   }
 
   function addProject() {
@@ -884,13 +928,18 @@ export function App() {
 
   return (
     <div
-      className={'shell' + (!current?.turns.length ? ' shell-empty' : '')}
+      className={'shell' + (grid.gridMode ? ' shell-workspace' : !current?.turns.length ? ' shell-empty' : '')}
       onKeyDown={(event) => {
         if (event.target instanceof Element && event.target.closest('.settings-dialog')) return;
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
         if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
           event.preventDefault();
           if (!event.repeat && !settingsOpen) voice.toggle();
+          return;
+        }
+        if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'g') {
+          event.preventDefault();
+          if (!event.repeat && !settingsOpen) toggleWorkspace();
           return;
         }
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b') {
@@ -933,6 +982,8 @@ export function App() {
         settingsButtonRef={settingsButton}
         rightPanelOpen={rightPanel.rightPanelOpen}
         onToggleRightPanel={rightPanel.toggleRightPanel}
+        workspaceMode={grid.gridMode}
+        onToggleWorkspace={toggleWorkspace}
         onMinimize={() => void api.window('minimize')}
         onMaximize={() => void api.window('maximize')}
         onClose={() => void api.window('close')}
@@ -1001,7 +1052,19 @@ export function App() {
             onReorderChats={sidebar.setChatOrder}
           />
         )}
-        <div className="chat-pane">
+        <div className={'chat-pane' + (grid.gridMode ? ' workspace-mode' : '')}>
+          {grid.gridMode && (
+            <WorkspaceView
+              projectTitle={workspaceProject?.title ?? 'Workspace'}
+              threads={workspaceThreads}
+              currentId={state.current?.id}
+              modelName={selected?.name}
+              error={localError}
+              onDismissError={() => setLocalError('')}
+              onOpenThread={(id) => run(() => openWorkspaceThread(id))}
+              onCreateThread={createWorkspaceThread}
+            />
+          )}
           {viewingAgent && activeAgent && (
             <AgentBar
               threadTitle={thread?.title ?? 'Thread'}
@@ -1478,7 +1541,7 @@ export function App() {
           </footer>
         </div>
         <RightPanel
-          open={rightPanel.rightPanelOpen}
+          open={!grid.gridMode && rightPanel.rightPanelOpen}
           agents={state.agents ?? []}
           selectedAgentId={state.selectedAgentId ?? null}
           handoffAgentId={handoffAgentId}

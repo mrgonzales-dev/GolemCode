@@ -32,7 +32,7 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 - **MCP foundation** — GolemCode runs a loopback MCP server with a per-conversation scoped credential and registers it with OpenCode before a turn. The server exposes no GolemCode tools yet; its scoped tool registry is the foundation for future tools.
 - **Conversation minimap** — appears when a chat has at least two turns, with hover previews and keyboard navigation.
 
-Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat in the current project.
+Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat in the current project. Toggle the **workspace overview** from the titlebar (or `Ctrl/Cmd+Shift+G`) to see the current project as an org-chart board: the project node at the top, live read-only previews of its threads below, and a **New thread** composer that starts a thread directly from the board. Cards show what each thread is currently doing; click one to enter its session, and toggle back to return to the overview.
 
 Click **GOLEM CODE** to open **Settings**. Use the left nav to switch sections:
 

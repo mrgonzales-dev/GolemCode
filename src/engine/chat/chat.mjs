@@ -48,6 +48,7 @@ import {
   steerMessage,
 } from './queue.mjs';
 import { blankChat } from './state.mjs';
+import { workspaceSnapshot } from './workspace.mjs';
 import { searchChats as searchRecords } from './search.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
 
@@ -256,6 +257,7 @@ export class Chat {
       projects: this.projects,
       drafts: projectDraftsForSnapshot(this),
       currentProjectId: this.currentProjectId,
+      workspace: workspaceSnapshot(this),
       models: this.models,
       version: this.version,
       permissions: PERMISSION_LEVELS,
