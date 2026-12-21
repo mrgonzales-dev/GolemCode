@@ -6,14 +6,9 @@ export function chatRowStatus(chat) {
 
 export function titleRegenerationAction(chat) {
   const regenerating = Boolean(chat?.titleRegenerating);
-  const busy = Boolean(chat?.busy);
   return {
-    disabled: regenerating || busy,
+    disabled: regenerating,
     ariaLabel: regenerating ? 'Regenerating title for ' + chat.title : 'Regenerate title for ' + chat.title,
-    title: regenerating
-      ? 'Regenerating title…'
-      : busy
-        ? 'Wait for this chat to finish before regenerating its title'
-        : 'Regenerate title',
+    title: regenerating ? 'Regenerating title…' : 'Regenerate title',
   };
 }

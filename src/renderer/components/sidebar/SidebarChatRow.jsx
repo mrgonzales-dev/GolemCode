@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { formatCreatedAge, formatDate, formatTime, formatWorkingDuration } from '../../lib/format.js';
 import { chatRowStatus, titleRegenerationAction } from '../../lib/sidebarTitle.js';
+import { BrailleSpinner } from '../BrailleSpinner.jsx';
 
 function CreatedAge({ created }) {
   const [now, setNow] = useState(() => Date.now());
@@ -125,23 +126,9 @@ export function SidebarChatRow({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {status === 'working' || !onRegenerateTitle ? (
-        <span className="chat-status-slot" aria-hidden="true">
-          <span className={'chat-badge ' + (status === 'working' ? 'chat-badge-working' : 'chat-badge-idle')} />
-        </span>
-      ) : (
-        <button
-          type="button"
-          className={'chat-status-slot chat-status-button' + (status === 'regenerating' ? ' regenerating' : '')}
-          aria-label={titleAction.ariaLabel}
-          title={titleAction.title}
-          disabled={titleAction.disabled}
-          onClick={() => onRegenerateTitle(chat.id)}
-        >
-          <span className="chat-badge chat-badge-idle" aria-hidden="true" />
-          <RefreshCw className="chat-status-icon" size={11} aria-hidden="true" />
-        </button>
-      )}
+      <span className="chat-status-slot" aria-hidden="true">
+        <span className={'chat-badge ' + (status === 'working' ? 'chat-badge-working' : 'chat-badge-idle')} />
+      </span>
       <button
         type="button"
         className="sidebar-chat-open"
@@ -182,6 +169,18 @@ export function SidebarChatRow({
         </span>
       </button>
       <span className="sidebar-row-actions">
+        {onRegenerateTitle && (
+          <button
+            type="button"
+            className="sidebar-row-action"
+            aria-label={titleAction.ariaLabel}
+            title={titleAction.title}
+            disabled={titleAction.disabled}
+            onClick={() => onRegenerateTitle(chat.id)}
+          >
+            {chat.titleRegenerating ? <BrailleSpinner /> : <RefreshCw size={11} aria-hidden="true" />}
+          </button>
+        )}
         <button
           type="button"
           className="sidebar-row-action"

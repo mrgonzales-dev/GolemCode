@@ -8,7 +8,7 @@ test('chatRowStatus prioritizes busy over regenerating', () => {
   assert.equal(chatRowStatus({ busy: false, titleRegenerating: false }), 'idle');
 });
 
-test('titleRegenerationAction labels and disables pending/busy rows', () => {
+test('titleRegenerationAction stays enabled while working and disables only while regenerating', () => {
   assert.deepEqual(titleRegenerationAction({ title: 'Login fix', busy: false, titleRegenerating: false }), {
     disabled: false,
     ariaLabel: 'Regenerate title for Login fix',
@@ -20,8 +20,8 @@ test('titleRegenerationAction labels and disables pending/busy rows', () => {
     title: 'Regenerating title…',
   });
   assert.deepEqual(titleRegenerationAction({ title: 'Login fix', busy: true, titleRegenerating: false }), {
-    disabled: true,
+    disabled: false,
     ariaLabel: 'Regenerate title for Login fix',
-    title: 'Wait for this chat to finish before regenerating its title',
+    title: 'Regenerate title',
   });
 });
