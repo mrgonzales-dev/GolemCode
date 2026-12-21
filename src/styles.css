@@ -1221,6 +1221,11 @@ kbd {
   color: var(--soft);
   font-size: 11px;
 }
+.turn-model {
+  margin-top: 6px;
+  color: var(--soft);
+  font-size: 11px;
+}
 .markdown pre {
   position: relative;
 }

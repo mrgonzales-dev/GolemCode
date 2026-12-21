@@ -752,6 +752,7 @@ export function App() {
                       </div>
                     )}
                   </div>
+                  {turn.model && <div className="turn-model">{turn.model}</div>}
                 </article>
               ))}
               <div aria-hidden="true" style={{ height: composerSpace }} />
