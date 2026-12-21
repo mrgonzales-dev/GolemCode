@@ -42,7 +42,26 @@ const MIGRATIONS = [
   );
   CREATE INDEX items_turn_position ON items(turn_id, position);
   `,
+  `
+  ALTER TABLE chats ADD COLUMN queue_held INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE queued_messages (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    attachments TEXT NOT NULL,
+    selection TEXT NOT NULL,
+    created INTEGER NOT NULL
+  );
+  CREATE INDEX queued_messages_chat_position ON queued_messages(chat_id, position);
+  `,
 ];
+
+const encodeAttachments = (attachments = []) =>
+  JSON.stringify(attachments.map(({ name, bytes }) => ({ name, data: Buffer.from(bytes).toString('base64') })));
+
+const decodeAttachments = (text) =>
+  JSON.parse(text).map(({ name, data }) => ({ name, bytes: new Uint8Array(Buffer.from(data, 'base64')) }));
 
 export class Store {
   constructor(path) {
@@ -87,11 +106,29 @@ export class Store {
     const rows = this.db.prepare('SELECT * FROM chats ORDER BY updated DESC, rowid DESC').all();
     const items = this.db.prepare('SELECT data FROM items WHERE turn_id = ? ORDER BY position');
     const turns = this.db.prepare('SELECT * FROM turns WHERE chat_id = ? ORDER BY position');
+    const queued = this.db.prepare(
+      'SELECT id, text, attachments, selection, created FROM queued_messages WHERE chat_id = ? ORDER BY position',
+    );
     const records = rows.map((row) => {
-      const record = { id: row.id, directory: row.directory, title: row.title, updated: row.updated, turns: [] };
+      const record = {
+        id: row.id,
+        directory: row.directory,
+        title: row.title,
+        updated: row.updated,
+        turns: [],
+        queue: [],
+        queueHeld: Boolean(row.queue_held),
+      };
       if (row.session !== null) record.session = row.session;
       if (row.selection !== null) record.selection = JSON.parse(row.selection);
       if (row.permission !== null) record.permission = row.permission;
+      record.queue = queued.all(row.id).map((entry) => ({
+        id: entry.id,
+        text: entry.text,
+        attachments: decodeAttachments(entry.attachments),
+        selection: JSON.parse(entry.selection),
+        created: entry.created,
+      }));
       record.turns = turns.all(row.id).map((turn) => {
         const hydrated = {
           id: turn.id,
@@ -142,15 +179,16 @@ export class Store {
   writeChat(chat) {
     this.db
       .prepare(
-        `INSERT INTO chats (id, directory, title, updated, session, selection, permission)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chats (id, directory, title, updated, session, selection, permission, queue_held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            directory = excluded.directory,
            title = excluded.title,
            updated = excluded.updated,
            session = excluded.session,
            selection = excluded.selection,
-           permission = excluded.permission`,
+           permission = excluded.permission,
+           queue_held = excluded.queue_held`,
       )
       .run(
         chat.id,
@@ -160,11 +198,38 @@ export class Store {
         chat.session ?? null,
         chat.selection ? JSON.stringify(chat.selection) : null,
         chat.permission ?? null,
+        chat.queueHeld ? 1 : 0,
       );
   }
 
   saveChat(chat) {
     this.writeChat(chat);
+  }
+
+  saveQueue(chat) {
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('DELETE FROM queued_messages WHERE chat_id = ?').run(chat.id);
+      const insert = this.db.prepare(
+        `INSERT INTO queued_messages (id, chat_id, position, text, attachments, selection, created)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      (chat.queue ?? []).forEach((item, index) => {
+        insert.run(
+          item.id,
+          chat.id,
+          index,
+          item.text,
+          encodeAttachments(item.attachments),
+          JSON.stringify(item.selection),
+          item.created,
+        );
+      });
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   deleteChat(id) {

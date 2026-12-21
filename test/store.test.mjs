@@ -14,7 +14,7 @@ async function tempDb(t) {
   return { dir, path };
 }
 
-test('store creates schema v1, is private, and round-trips chat metadata', async (t) => {
+test('store creates schema v2, is private, and round-trips chat metadata', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
   store.saveChat({
@@ -33,7 +33,7 @@ test('store creates schema v1, is private, and round-trips chat metadata', async
   const mode = (await stat(path)).mode & 0o777;
   assert.equal(mode, 0o600);
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 2);
   raw.close();
 
   store = new Store(path);
@@ -215,5 +215,110 @@ test('importLegacy rolls back on corrupt JSON and skips when db is not empty', a
   assert.equal(store.importLegacy(legacy), false);
   assert.equal(existsSync(legacy), true);
   assert.equal(store.load().records.length, 1);
+  store.close();
+});
+
+test('queue items round-trip with attachments and cascade with the chat', async (t) => {
+  const { path } = await tempDb(t);
+  let store = new Store(path);
+  store.saveChat({ id: 'a', directory: '/w', title: 'A', updated: 1, queueHeld: true });
+  store.saveQueue({
+    id: 'a',
+    queue: [
+      {
+        id: 'q1',
+        text: 'first follow-up',
+        attachments: [{ name: 'note.txt', bytes: Uint8Array.of(104, 105, 255) }],
+        selection: { providerID: 'test', id: 'demo', variant: 'high' },
+        created: 10,
+      },
+      {
+        id: 'q2',
+        text: 'second',
+        attachments: [],
+        selection: { providerID: 'test', id: 'demo' },
+        created: 20,
+      },
+    ],
+  });
+  store.close();
+  store = new Store(path);
+  const record = store.load().records[0];
+  assert.equal(record.queueHeld, true);
+  assert.deepEqual(
+    record.queue.map((item) => [item.id, item.text]),
+    [
+      ['q1', 'first follow-up'],
+      ['q2', 'second'],
+    ],
+  );
+  assert.equal(record.queue[0].attachments[0].name, 'note.txt');
+  assert.deepEqual([...record.queue[0].attachments[0].bytes], [104, 105, 255]);
+  assert.deepEqual(record.queue[0].selection, { providerID: 'test', id: 'demo', variant: 'high' });
+  store.deleteChat('a');
+  assert.deepEqual(store.load().records, []);
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM queued_messages').get().count, 0);
+  store.close();
+});
+
+test('opening a v1 database upgrades to v2 without losing transcript', async (t) => {
+  const { path } = await tempDb(t);
+  const raw = new DatabaseSync(path);
+  raw.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE chats (
+      id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL, updated INTEGER NOT NULL,
+      session TEXT, selection TEXT, permission TEXT
+    );
+    CREATE TABLE turns (
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL, status TEXT NOT NULL,
+      model TEXT, created INTEGER NOT NULL, finished INTEGER, error TEXT
+    );
+    CREATE INDEX turns_chat_position ON turns(chat_id, position);
+    CREATE TABLE items (
+      turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, id TEXT NOT NULL,
+      position INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT, text TEXT, data TEXT NOT NULL,
+      PRIMARY KEY (turn_id, id)
+    );
+    CREATE INDEX items_turn_position ON items(turn_id, position);
+    PRAGMA user_version = 1;
+  `);
+  raw
+    .prepare('INSERT INTO chats (id, directory, title, updated, session) VALUES (?, ?, ?, ?, ?)')
+    .run('old', '/w', 'Old', 5, 'ses_old');
+  raw
+    .prepare(
+      'INSERT INTO turns (id, chat_id, position, text, attachments, status, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run('t1', 'old', 0, 'hello', '[]', 'completed', 1);
+  raw
+    .prepare('INSERT INTO items (turn_id, id, position, kind, status, text, data) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run('t1', 'i1', 0, 'text', null, 'reply', JSON.stringify({ id: 'i1', kind: 'text', text: 'reply' }));
+  raw.close();
+
+  const store = new Store(path);
+  const check = new DatabaseSync(path);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 2);
+  check.close();
+  const record = store.load().records[0];
+  assert.equal(record.id, 'old');
+  assert.equal(record.session, 'ses_old');
+  assert.equal(record.queueHeld, false);
+  assert.deepEqual(record.queue, []);
+  assert.equal(record.turns[0].items[0].text, 'reply');
+  store.saveQueue({
+    id: 'old',
+    queue: [
+      {
+        id: 'q1',
+        text: 'later',
+        attachments: [],
+        selection: { providerID: 'test', id: 'demo' },
+        created: 1,
+      },
+    ],
+  });
+  assert.equal(store.load().records[0].queue[0].text, 'later');
   store.close();
 });
