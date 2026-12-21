@@ -280,6 +280,31 @@ export class Chat {
         const run = this.runs.get(id);
         const resuming = Boolean(this.pendingResumes?.has(id));
         const turn = run?.turn;
+        let agentBusy = false;
+        const agentStarts = [];
+        for (const agent of this.agents ?? []) {
+          if (agent.parentId !== id) continue;
+          const agentRun = this.runs.get(agent.id);
+          const agentResuming = Boolean(this.pendingResumes?.has(agent.id));
+          const latest = agent.turns?.at(-1);
+          if (!agentRun && !agentResuming && latest?.status !== 'running') continue;
+          agentBusy = true;
+          if (agentRun) {
+            const agentTurn = agentRun.turn;
+            const start = agentTurn
+              ? agentRun.resume
+                ? (agentTurn.items?.at(-1)?.created ?? agentTurn.created)
+                : agentTurn.created
+              : agentRun.startedAt;
+            if (Number.isFinite(start)) agentStarts.push(start);
+          } else if (agentResuming) {
+            const start = agent.turns?.at(-1)?.created ?? agent.updated ?? null;
+            if (Number.isFinite(start)) agentStarts.push(start);
+          } else {
+            const start = latest.created ?? agent.updated ?? null;
+            if (Number.isFinite(start)) agentStarts.push(start);
+          }
+        }
         let workingSince = null;
         if (run) {
           workingSince = turn
@@ -289,6 +314,8 @@ export class Chat {
             : run.startedAt;
         } else if (resuming) {
           workingSince = record.turns?.at(-1)?.created ?? updated ?? null;
+        } else if (agentBusy) {
+          workingSince = agentStarts.length ? Math.min(...agentStarts) : null;
         }
         return {
           id,
@@ -297,7 +324,7 @@ export class Chat {
           created: created ?? updated ?? 0,
           updated,
           directory,
-          busy: Boolean(run || resuming),
+          busy: Boolean(run || resuming || agentBusy),
           workingSince: workingSince ?? null,
         };
       }),
