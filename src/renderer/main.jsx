@@ -4,6 +4,7 @@ import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import './styles/base.css';
 import './styles/shell.css';
 import './styles/sidebar.css';
+import './styles/agents.css';
 import './styles/messages.css';
 import './styles/approvals.css';
 import './styles/minimap.css';

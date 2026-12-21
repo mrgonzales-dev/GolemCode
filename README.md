@@ -25,18 +25,20 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 - **Folder projects** — folders you open are saved as projects, and each chat belongs to one project. Existing chats are grouped into projects by folder automatically. Project operations are available to the desktop backend and preload API.
 - **Resume after reopen** — if GolemCode closes while a turn is still running, reopening GolemCode continues that turn in the same saved OpenCode session with a continuation prompt. Pressing Stop cancels the automatic resume.
 - **Project sidebar** — the left sidebar lists projects and their chats. Add a project from a local folder, start a new chat in any project, switch between projects/chats, delete projects (the folder on disk is untouched), rename or delete chats, collapse folders, resize or hide the sidebar (`Ctrl/Cmd+B`), and use the project scope menu to view all, one, or Shift-click multiple projects. Unsent drafts stay per project during the session. Each chat keeps its own model, effort, and permission mode.
+- **Spawned agents** — run `/spawn-agent <query>` from a thread to start a child agent session in the same project. Agents run in parallel with the parent and with each other; switching chats, projects, or agent views never pauses background work. Idle parents fork the full OpenCode session history; spawning while the parent is still generating starts immediately with a snapshot of the parent's current request, visible partial reply, and tool progress so far. Agents inherit the parent's model, effort, and permission mode (editable in the agent view), stay available for follow-ups, and appear in a floating **Agents** card on the right. Click an agent to switch the main view to its transcript and composer; use the back bar to return to the thread. Stop or remove individual agents from the card.
 - **Conversation minimap** — appears when a chat has at least two turns, with hover previews and keyboard navigation.
 
 Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat in the current project. Click **GOLEM CODE** for app settings (Background compaction, Follow-ups).
 
 Type `/` to open the command menu. `Ctrl+/` or `Cmd+/` opens it while a reply is running.
 
-| Command    | Action                                                                               |
-| ---------- | ------------------------------------------------------------------------------------ |
-| `/model`   | Open the provider, model, and effort picker.                                         |
-| `/clear`   | Start a fresh chat in the current project and keep the previous chat in the sidebar. |
-| `/stop`    | Interrupt the current reply or context compaction.                                   |
-| `/compact` | Compact the current OpenCode session and keep the visible transcript.                |
+| Command                | Action                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------ |
+| `/model`               | Open the provider, model, and effort picker.                                         |
+| `/clear`               | Start a fresh chat in the current project and keep the previous chat in the sidebar. |
+| `/stop`                | Interrupt the current reply or context compaction.                                   |
+| `/compact`             | Compact the current OpenCode session and keep the visible transcript.                |
+| `/spawn-agent <query>` | Spawn a child agent session from the current thread (root threads only).             |
 
 OpenCode 2.3.1 and later can prepare automatic compaction summaries in the background. GolemCode follows OpenCode’s configuration by default. Choose **Background compaction** under **GOLEM CODE** to turn this off the next time GolemCode starts OpenCode. The switch controls background preparation. OpenCode’s own `compaction.auto` setting controls automatic compaction.
 
@@ -54,7 +56,7 @@ All application source lives under `src/`:
 src/
   main/       Electron main process — app lifecycle, windows, IPC, preload, launch/dev scripts, shell helpers
   engine/     Node-side backend engine
-    chat/     Chat controller plus queue, turn events, compaction, recovery, projects and permissions
+    chat/     Chat controller plus agents, queue, turn events, compaction, recovery, projects and permissions
     providers/
       opencode/ OpenCode adapter — process/HTTP client, model catalog, SSE event parsing
     storage/  SQLite store, schema migrations and row encoding

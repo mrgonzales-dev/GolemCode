@@ -1,0 +1,228 @@
+.agent-bar {
+  flex: none;
+  min-width: 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  color: var(--secondary);
+  font-size: 12px;
+  user-select: none;
+}
+.agent-back {
+  flex: none;
+  max-width: 48%;
+  min-width: 0;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--soft);
+  font-size: 12px;
+}
+.agent-back:hover {
+  background: var(--hover);
+  color: var(--primary);
+}
+.agent-back-thread {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agent-bar-current {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--primary);
+  font-weight: 550;
+}
+.agent-bar-current::before {
+  content: '/';
+  margin-right: 6px;
+  color: var(--soft);
+  font-weight: 400;
+}
+
+.agents-card {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 4;
+  width: min(248px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow:
+    0 14px 38px #060606b8,
+    inset 0 1px color-mix(in srgb, var(--primary) 4%, transparent);
+  color: var(--secondary);
+}
+.agents-card-header {
+  flex: none;
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+.agents-card-header:hover {
+  background: var(--hover);
+  color: var(--primary);
+}
+.agents-card-title {
+  flex: 1;
+  min-width: 0;
+}
+.agents-card-count {
+  color: var(--soft);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.agents-card-chevron {
+  color: var(--soft);
+  transition: transform 0.12s ease;
+}
+.agents-card-chevron.collapsed {
+  transform: rotate(-90deg);
+}
+.agents-list {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-top: 1px solid var(--border);
+}
+.agent-row {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 7px;
+}
+.agent-row:hover,
+.agent-row.selected {
+  background: var(--hover);
+}
+.agent-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 4px 6px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--secondary);
+  text-align: left;
+}
+.agent-row-main:hover {
+  color: var(--primary);
+}
+.agent-row-status {
+  flex: none;
+  width: 14px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1;
+}
+.agent-dot {
+  width: 7px;
+  height: 7px;
+  display: block;
+  border-radius: 50%;
+  background: var(--soft);
+}
+.agent-dot.status-idle {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--soft);
+}
+.agent-dot.status-failed {
+  background: var(--primary);
+}
+.agent-dot.status-stopped {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--secondary);
+}
+.agent-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.agent-row-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.35;
+}
+.agent-row-state {
+  color: var(--soft);
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+.agent-row-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding-right: 2px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.agent-row:hover .agent-row-actions,
+.agent-row:focus-within .agent-row-actions,
+.agent-row.selected .agent-row-actions {
+  opacity: 1;
+}
+.agent-row-action {
+  width: 22px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--soft);
+}
+.agent-row-action:hover {
+  background: var(--border);
+  color: var(--primary);
+}
+@media (hover: none) {
+  .agent-row-actions {
+    opacity: 1;
+  }
+}

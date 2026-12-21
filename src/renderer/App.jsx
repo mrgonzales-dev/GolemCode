@@ -11,6 +11,8 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { AgentBar } from './components/AgentBar.jsx';
+import { AgentsCard } from './components/AgentsCard.jsx';
 import { BrailleSpinner } from './components/BrailleSpinner.jsx';
 import { IconButton } from './components/IconButton.jsx';
 import { ModelPicker, modelKey } from './components/ModelPicker.jsx';
@@ -23,13 +25,23 @@ import { TurnView } from './components/TurnView.jsx';
 import { useSidebarState } from './hooks/useSidebarState.js';
 import { resolveComposerDispatch } from './lib/composerDispatch.js';
 import { buildProjectSidebar } from './lib/projectSidebar.js';
-import { matchSlashCommands, parseSlashCommand } from './lib/slashCommands.js';
+import { matchSlashCommands, parseSlashCommand, parseSpawnCommand } from './lib/slashCommands.js';
 
 const api = window.golem;
 const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+const snapshotActiveId = (value) => value?.activeAgent?.id ?? value?.current?.id ?? null;
 
 export function App() {
-  const [state, setState] = useState({ history: [], drafts: [], projects: [], models: [], connection: 'connecting' });
+  const [state, setState] = useState({
+    history: [],
+    drafts: [],
+    projects: [],
+    models: [],
+    connection: 'connecting',
+    agents: [],
+    activeAgent: null,
+    selectedAgentId: null,
+  });
   const sidebar = useSidebarState();
   const sidebarRevealProject = sidebar.revealProject;
   const [text, setText] = useState('');
@@ -66,7 +78,10 @@ export function App() {
     area.scrollTop = area.scrollHeight;
     pinnedTop.current = area.scrollTop;
   }, []);
-  const current = state.current;
+  const thread = state.current;
+  const activeAgent = state.activeAgent ?? null;
+  const viewingAgent = Boolean(activeAgent);
+  const current = activeAgent ?? thread;
   const hasTurns = Boolean(current?.turns.length);
   const sidebarModel = useMemo(
     () =>
@@ -76,9 +91,9 @@ export function App() {
         drafts: state.drafts ?? [],
         scopeProjectIds: sidebar.scopeProjectIds,
         collapsedProjectIds: sidebar.collapsedProjectIds,
-        currentId: current?.id ?? null,
+        currentId: thread?.id ?? null,
       }),
-    [state.projects, state.history, state.drafts, sidebar.scopeProjectIds, sidebar.collapsedProjectIds, current?.id],
+    [state.projects, state.history, state.drafts, sidebar.scopeProjectIds, sidebar.collapsedProjectIds, thread?.id],
   );
   if (!state.busy && stopping) setStopping(false);
   const busy = state.busy || sending;
@@ -105,7 +120,8 @@ export function App() {
   const showCommands =
     !pickerOpen && editingQueuedId === null && (commandPalette || (!commandDismissed && commandMatches.length > 0));
   const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
-  const inlineCommand = parseSlashCommand(text);
+  const spawnCommand = parseSpawnCommand(text);
+  const inlineCommand = spawnCommand ? 'spawn-agent' : parseSlashCommand(text);
   const running = Boolean(state.busy);
   const primaryAction = resolveComposerDispatch({
     running,
@@ -187,7 +203,7 @@ export function App() {
   useLayoutEffect(() => {
     if (atBottom.current) {
       pinToBottom();
-      setCurrentTurn((state.current?.turns.length ?? 0) - 1);
+      setCurrentTurn((current?.turns.length ?? 0) - 1);
     }
   }, [state, current, composerSpace, pinToBottom]);
 
@@ -291,7 +307,7 @@ export function App() {
     const latest = remember ? (drafts.current.get(id) ?? { text, attachments }) : { text, attachments };
     await run(async () => {
       const added = await load(limit);
-      if (!added.length || stateRef.current?.current?.id !== id) return;
+      if (!added.length || snapshotActiveId(stateRef.current) !== id) return;
       if (latest.attachments.length + added.length > 6) throw new Error('Attach up to six files.');
       draft(
         latest.text,
@@ -368,6 +384,8 @@ export function App() {
 
   function commandUnavailable(id) {
     if (id === 'stop') return !busy ? 'No operation is running.' : stopping ? 'Stopping…' : '';
+    if (id === 'spawn-agent') return viewingAgent ? 'Spawn new agents from the main thread.' : '';
+    if (id === 'clear') return '';
     if (busy) return 'Stop the current operation first.';
     if (id === 'compact' && !current?.session) return 'Send a message before compacting.';
     if ((id === 'model' || id === 'compact') && !selected) return 'Choose an available model.';
@@ -381,6 +399,47 @@ export function App() {
   }
 
   async function executeCommand(id, palette) {
+    if (id === 'spawn-agent') {
+      if (viewingAgent) {
+        setLocalError('Spawn new agents from the main thread.');
+        return;
+      }
+      if (attachments.length) {
+        setLocalError('Remove attachments before spawning an agent.');
+        return;
+      }
+      if (palette || !spawnCommand) {
+        dismissCommands();
+        draft('/spawn-agent ', []);
+        requestAnimationFrame(() => editor.current?.focus());
+        return;
+      }
+      if (!spawnCommand.query) {
+        dismissCommands();
+        draft('/spawn-agent ', []);
+        requestAnimationFrame(() => editor.current?.focus());
+        return;
+      }
+      if (!selected) {
+        setLocalError('Choose an available model.');
+        return;
+      }
+      const query = spawnCommand.query;
+      const draftId = current?.id;
+      setSending(true);
+      await run(async () => {
+        await api.agents.spawn({
+          query,
+          model: { id: selected.id, providerID: selected.providerID, variant },
+        });
+        if (draftId) drafts.current.delete(draftId);
+        setText('');
+        setAttachments([]);
+        dismissCommands(true);
+      });
+      setSending(false);
+      return;
+    }
     const unavailable =
       palette || !attachments.length ? commandUnavailable(id) : 'Remove attachments before running this command.';
     if (unavailable) {
@@ -451,26 +510,22 @@ export function App() {
   }
 
   function startSidebarNewChat(projectId) {
-    if (busy || !projectId) return;
+    if (!projectId) return;
     void run(() => startNewChat(projectId));
   }
 
   function openSidebarChat(chatId, projectId) {
-    if (busy) return;
     sidebar.revealProject(projectId);
     if (sidebar.isNarrow) sidebar.closeOverlay();
     void run(() => api.open(chatId));
   }
 
   function addProject() {
-    if (busy) return;
     void run(async () => {
       const path = await api.projects.pickFolder();
       if (!path) return;
-      if ((await api.snapshot()).busy) return;
       const result = await api.projects.create({ workspaceRoot: path });
       const projectId = result.project.id;
-      if ((await api.snapshot()).busy) return;
       if (result.created) await api.projects.newChat(projectId);
       else await api.projects.open(projectId);
       sidebar.expandProject(projectId);
@@ -550,7 +605,7 @@ export function App() {
         }
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'n') {
           event.preventDefault();
-          if (!event.repeat && !busy) void run(() => startNewChat(state.currentProjectId));
+          if (!event.repeat) void run(() => startNewChat(state.currentProjectId));
         }
       }}
     >
@@ -580,13 +635,13 @@ export function App() {
             allProjects={state.projects ?? []}
             currentProjectId={state.currentProjectId}
             scopeProjectIds={sidebarModel.scopeProjectIds}
-            busy={busy}
+            busy={false}
             width={sidebar.sidebarWidth}
             isNarrow={sidebar.isNarrow}
             overlayOpen={sidebar.overlayOpen}
             draftPreviews={{
-              currentId: current?.id ?? null,
-              currentDraft: { text, attachments },
+              currentId: viewingAgent ? null : (thread?.id ?? null),
+              currentDraft: viewingAgent ? undefined : { text, attachments },
               cachedDrafts: drafts.current,
             }}
             onSetWidth={sidebar.setSidebarWidth}
@@ -604,6 +659,13 @@ export function App() {
           />
         )}
         <div className="chat-pane">
+          {viewingAgent && activeAgent && (
+            <AgentBar
+              threadTitle={thread?.title ?? 'Thread'}
+              agentTitle={activeAgent.title}
+              onBack={() => void run(() => api.agents.select(null))}
+            />
+          )}
           <main className="main" style={{ '--composer-space': `${composerSpace}px` }}>
             <div
               ref={scroll}
@@ -921,6 +983,13 @@ export function App() {
               )}
             </div>
           </footer>
+          <AgentsCard
+            agents={state.agents ?? []}
+            selectedAgentId={state.selectedAgentId ?? null}
+            onSelect={(id) => void run(() => api.agents.select(id))}
+            onStop={(id) => void run(() => api.agents.stop(id))}
+            onRemove={(id) => void run(() => api.agents.remove(id))}
+          />
         </div>
       </div>
     </div>
