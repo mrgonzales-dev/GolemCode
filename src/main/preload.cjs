@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('golem', {
   compact: (selection) => call('chat:compact', selection),
   backgroundCompaction: (enabled) => call('chat:background-compaction', enabled),
   setFollowUpBehavior: (value) => call('chat:follow-up-behavior', value),
+  agentPoke: (input) => call('chat:agent-poke', input),
   stop: () => call('chat:stop'),
   reply: (input) => call('chat:reply', input),
   pick: (selection) => call('chat:pick', selection),

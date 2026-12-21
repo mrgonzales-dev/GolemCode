@@ -33,6 +33,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, trusted
   handle('chat:compact', (input) => getChat().compact(input));
   handle('chat:background-compaction', (enabled) => getChat().setBackgroundCompaction(enabled));
   handle('chat:follow-up-behavior', (value) => getChat().setFollowUpBehavior(value));
+  handle('chat:agent-poke', (input) => getChat().setAgentPoke(input));
   handle('chat:stop', () => getChat().stop());
   handle('chat:reply', (input) => getChat().reply(input));
   handle('chat:pick', (selection) => getChat().pick(selection));

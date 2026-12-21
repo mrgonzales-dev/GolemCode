@@ -226,3 +226,24 @@
     opacity: 1;
   }
 }
+
+.agent-row-title.agent-poke-shimmer {
+  background-image: linear-gradient(100deg, var(--soft) 35%, var(--primary) 50%, var(--soft) 65%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: agent-poke-shimmer 5s linear infinite;
+}
+@keyframes agent-poke-shimmer {
+  to {
+    background-position: -220% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-row-title.agent-poke-shimmer {
+    animation: none;
+    background: none;
+    color: var(--primary);
+  }
+}

@@ -34,28 +34,31 @@ function UserCopyButton({ text }) {
 
 export function TurnView({ turn, onReply, onError }) {
   const assistantItems = turn.items.filter((item) => !(item.kind === 'compaction' && item.source === 'manual'));
+  const injected = turn.items.some((item) => item.kind === 'agent-poke');
   const blocks = buildTurnBlocks({ ...turn, items: assistantItems });
   return (
     <article className="turn" data-turn tabIndex={-1}>
-      <div className="user-turn">
-        <div className="user-message">
-          {turn.text && <div>{turn.text}</div>}
-          {turn.attachments.length > 0 && (
-            <div className="message-files">
-              {turn.attachments.map((file, index) => (
-                <span key={index}>
-                  <FileText size={13} />
-                  {file}
-                </span>
-              ))}
-            </div>
-          )}
+      {!injected && (
+        <div className="user-turn">
+          <div className="user-message">
+            {turn.text && <div>{turn.text}</div>}
+            {turn.attachments.length > 0 && (
+              <div className="message-files">
+                {turn.attachments.map((file, index) => (
+                  <span key={index}>
+                    <FileText size={13} />
+                    {file}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="turn-meta">
+            <UserCopyButton text={turn.text} />
+            <time className="turn-time">{formatTime(turn.created)}</time>
+          </div>
         </div>
-        <div className="turn-meta">
-          <UserCopyButton text={turn.text} />
-          <time className="turn-time">{formatTime(turn.created)}</time>
-        </div>
-      </div>
+      )}
       <div className="assistant-message" role="group" aria-label="Assistant reply">
         {blocks.map((block) =>
           block.type === 'fold' ? (

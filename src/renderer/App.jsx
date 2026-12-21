@@ -60,6 +60,7 @@ export function App() {
     agents: [],
     activeAgent: null,
     selectedAgentId: null,
+    agentPoke: { enabled: true, autoStart: true },
   });
   const sidebar = useSidebarState();
   const sidebarRevealProject = sidebar.revealProject;
@@ -928,10 +929,15 @@ export function App() {
                 <GeneralSettings
                   backgroundCompaction={state.backgroundCompaction}
                   followUpBehavior={state.followUpBehavior ?? 'steer'}
+                  agentPoke={state.agentPoke}
                   onToggleBackgroundCompaction={() =>
                     void run(() => api.backgroundCompaction(!state.backgroundCompaction.enabled))
                   }
                   onChangeFollowUpBehavior={(value) => void run(() => api.setFollowUpBehavior(value))}
+                  onToggleAgentPoke={() => void run(() => api.agentPoke({ enabled: !state.agentPoke?.enabled }))}
+                  onToggleAgentPokeAutoStart={() =>
+                    void run(() => api.agentPoke({ autoStart: !state.agentPoke?.autoStart }))
+                  }
                 />
               );
             }

@@ -148,3 +148,23 @@ test('drops the duration when the preceding anchor has no timestamp', () => {
   );
   assert.equal(blocks[2].label, 'Continued · 1 thought');
 });
+
+test('keeps agent poke indicators visible as boundaries in completed turns', () => {
+  const poke = {
+    id: 'agent-poke:1',
+    kind: 'agent-poke',
+    agentId: 'agent-1',
+    title: 'Inspect tests',
+    status: 'completed',
+  };
+  const final = text('final', 'Integrated the result.');
+  const blocks = buildTurnBlocks(turn({ finished: 9000, items: [poke, tool('t1'), final] }));
+  assert.equal(blocks[0].type, 'item');
+  assert.equal(blocks[0].item.kind, 'agent-poke');
+  assert.equal(blocks[1].type, 'fold');
+  assert.equal(
+    blocks[1].items.some((item) => item.kind === 'agent-poke'),
+    false,
+  );
+  assert.deepEqual(blocks[2], { type: 'item', item: final });
+});

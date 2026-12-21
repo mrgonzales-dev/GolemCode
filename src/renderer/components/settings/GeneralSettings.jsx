@@ -15,8 +15,11 @@ const FOLLOW_UP_OPTIONS = [
 export function GeneralSettings({
   backgroundCompaction,
   followUpBehavior,
+  agentPoke,
   onToggleBackgroundCompaction,
   onChangeFollowUpBehavior,
+  onToggleAgentPoke,
+  onToggleAgentPokeAutoStart,
 }) {
   return (
     <SettingsPage>
@@ -43,6 +46,23 @@ export function GeneralSettings({
               value={followUpBehavior}
               options={FOLLOW_UP_OPTIONS}
               onChange={onChangeFollowUpBehavior}
+            />
+          </SettingsRow>
+          <SettingsRow
+            label="Agent Poke"
+            description="Automatically inject a short update from a finished background agent into the main thread."
+          >
+            <SettingsToggle label="Agent Poke" checked={Boolean(agentPoke?.enabled)} onChange={onToggleAgentPoke} />
+          </SettingsRow>
+          <SettingsRow
+            label="Auto-start"
+            description="Start a main-thread turn automatically when an agent finishes. When off, the finished agent shimmers in the Agents card until you open or hand it off."
+          >
+            <SettingsToggle
+              label="Agent Poke auto-start"
+              checked={Boolean(agentPoke?.autoStart)}
+              disabled={!agentPoke?.enabled}
+              onChange={onToggleAgentPokeAutoStart}
             />
           </SettingsRow>
         </SettingsGroup>

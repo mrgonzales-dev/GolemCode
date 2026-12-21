@@ -1,13 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpRight, Bot, ChevronDown, Square, X } from 'lucide-react';
+import { agentRowView } from '../lib/agentDisplay.js';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
-
-const STATUS_LABELS = {
-  running: 'Running',
-  idle: 'Idle',
-  stopped: 'Stopped',
-  failed: 'Failed',
-};
 
 export function AgentsCard({ agents, selectedAgentId, handoffAgentId = null, onSelect, onStop, onHandoff, onRemove }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -32,7 +26,8 @@ export function AgentsCard({ agents, selectedAgentId, handoffAgentId = null, onS
         <div className="agents-list" role="list">
           {agents.map((agent) => {
             const selected = agent.id === selectedAgentId;
-            const status = agent.busy ? 'running' : (agent.status ?? 'idle');
+            const view = agentRowView(agent);
+            const status = view.status;
             return (
               <div key={agent.id} className={'agent-row' + (selected ? ' selected' : '')} role="listitem">
                 <button
@@ -46,8 +41,10 @@ export function AgentsCard({ agents, selectedAgentId, handoffAgentId = null, onS
                     {status === 'running' ? <BrailleSpinner /> : <span className={'agent-dot status-' + status} />}
                   </span>
                   <span className="agent-row-text">
-                    <span className="agent-row-title">{agent.title}</span>
-                    <span className="agent-row-state">{STATUS_LABELS[status] ?? 'Idle'}</span>
+                    <span className={'agent-row-title' + (view.shimmer ? ' agent-poke-shimmer' : '')}>
+                      {agent.title}
+                    </span>
+                    <span className="agent-row-state">{view.label}</span>
                   </span>
                 </button>
                 <span className="agent-row-actions">
