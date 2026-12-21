@@ -266,6 +266,20 @@ export class OpenCode {
     return this.request(this.sessionPath(id, '/compact'), { method: 'POST', body: { id: inputID } });
   }
 
+  async fork(id, { before } = {}) {
+    const result = await this.request(this.sessionPath(id, '/fork'), {
+      method: 'POST',
+      body: before ? { before } : {},
+      timeout: 30_000,
+    });
+    if (typeof result?.data?.id !== 'string') throw new Error('OpenCode did not return a forked session.');
+    return result.data.id;
+  }
+
+  remove(id) {
+    return this.request(this.sessionPath(id), { method: 'DELETE' });
+  }
+
   stop(id) {
     return this.request(this.sessionPath(id, '/interrupt'), { method: 'POST' });
   }

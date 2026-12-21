@@ -11,6 +11,7 @@ import {
   messageIdOf,
   removeAgent,
   selectAgent,
+  spawnAgent,
 } from './agents.mjs';
 import { prepareAttachments } from './attachments.mjs';
 import { MAX_CHILD_DEPTH, applyRunEvent } from './events.mjs';
@@ -799,6 +800,10 @@ export class Chat {
 
   removeAgent(id) {
     return removeAgent(this, id);
+  }
+
+  async spawnAgent(input) {
+    return spawnAgent(this, input);
   }
 
   async reply({ id, decision, answer }) {

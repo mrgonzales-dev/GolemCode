@@ -25,6 +25,8 @@ function makeHarness(options = {}) {
   const calls = {
     catalog: 0,
     creates: [],
+    forks: [],
+    removes: [],
     prompts: [],
     selects: [],
     permissions: [],
@@ -36,10 +38,11 @@ function makeHarness(options = {}) {
     replies: [],
   };
   const parents = options.sessionParents ?? {};
+  let forkCount = 0;
   const adapter = {
     async catalog() {
       calls.catalog += 1;
-      return { version: '2.6.4', models: [model] };
+      return { version: '2.6.4', models: [{ ...model, variants: ['high'], images: true }] };
     },
     async connectEvents(fn) {
       listeners.add(fn);
@@ -53,6 +56,15 @@ function makeHarness(options = {}) {
       calls.creates.push(args);
       return options.createResult?.(args, calls) ?? `native-${calls.creates.length}`;
     },
+    async fork(sessionID, input = {}) {
+      calls.forks.push([sessionID, input]);
+      if (options.forkError) throw options.forkError;
+      forkCount += 1;
+      return options.forkResult?.(sessionID, input, calls) ?? `forked-${forkCount}`;
+    },
+    async remove(sessionID) {
+      calls.removes.push(sessionID);
+    },
     async select(...args) {
       calls.selects.push(args);
     },
@@ -65,6 +77,7 @@ function makeHarness(options = {}) {
     },
     async prompt(...args) {
       calls.prompts.push(args);
+      if (options.promptError) throw options.promptError;
       const admitted = options.promptResult?.(args, calls) ?? { data: { id: `msg_${calls.prompts.length}` } };
       return admitted;
     },
@@ -596,5 +609,368 @@ test('manual compaction state is tracked per active conversation', async (t) => 
   assert.equal(chat.snapshot().activeAgent.turns.length, 0);
   chat.selectAgent(null);
   assert.equal(chat.snapshot().compaction, undefined);
+  chat.close();
+});
+
+function liveHandoffRun() {
+  return {
+    kind: 'prompt',
+    chat: { session: 'parent-session' },
+    promptMessageId: 'msg_parent_2',
+    turn: {
+      id: 'turn_parent',
+      text: 'second task request',
+      attachments: ['notes.txt'],
+      status: 'running',
+      items: [
+        { id: 'text:1', kind: 'text', text: 'partial visible answer' },
+        { id: 'reasoning:1', kind: 'reasoning', text: 'private-thought-secret', status: 'running' },
+        {
+          id: 'tool:1',
+          kind: 'tool',
+          name: 'bash',
+          status: 'running',
+          input: { command: 'echo ok' },
+        },
+        {
+          id: 'tool:2',
+          kind: 'tool',
+          name: 'read',
+          status: 'completed',
+          input: { path: 'a.js' },
+          output: 'x'.repeat(2500),
+        },
+        { id: 'permission:1', kind: 'permission', name: 'shell', resources: ['rm'] },
+      ],
+    },
+  };
+}
+
+test('buildLiveHandoff captures request, visible partial text and tool status, excludes reasoning and clips tools', async () => {
+  const { buildLiveHandoff } = await import('../src/engine/chat/agents.mjs');
+  const text = buildLiveHandoff(liveHandoffRun());
+  assert.match(text, /Context snapshot from the parent thread/);
+  assert.match(text, /Parent request:\nsecond task request/);
+  assert.match(text, /partial visible answer/);
+  assert.match(text, /Attachments: notes\.txt/);
+  assert.match(text, /- bash \[running\]/);
+  assert.match(text, /echo ok/);
+  assert.match(text, /- read \[completed\]/);
+  assert.match(text, /…/);
+  assert.equal(text.includes('private-thought-secret'), false);
+  assert.equal(text.includes('permission'), false);
+  assert.match(text, /Your task:\s*$/);
+  assert.equal(text.length < 6000, true);
+});
+
+test('spawnAgent idle forks full parent session and inherits selection and permission', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'first turn', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await chat.pick({ ...model, variant: 'high' });
+  await chat.setPermission('supervised');
+  harness.calls.permissions.length = 0;
+  harness.calls.selects.length = 0;
+
+  const result = await chat.spawnAgent({ query: '  inspect   tests ', model: { ...model, variant: 'high' } });
+  assert.equal(result.title, 'inspect tests');
+  assert.deepEqual(harness.calls.forks, [['root-session', {}]]);
+  assert.equal(harness.calls.creates.length, 0);
+  assert.equal(harness.calls.prompts.length, 2);
+  assert.equal(harness.calls.prompts[1][0], 'forked-1');
+  assert.deepEqual(harness.calls.prompts[1][1], { text: 'inspect   tests' });
+  assert.deepEqual(harness.calls.selects, [['forked-1', { providerID: 'test', id: 'demo', variant: 'high' }]]);
+  assert.deepEqual(harness.calls.permissions, [
+    [
+      'forked-1',
+      [
+        { action: 'shell', resource: '*', effect: 'ask' },
+        { action: 'edit', resource: '*', effect: 'ask' },
+        { action: 'external_directory', resource: '*', effect: 'ask' },
+      ],
+    ],
+  ]);
+
+  let snapshot = chat.snapshot();
+  assert.equal(snapshot.selectedAgentId, null);
+  assert.equal(snapshot.activeAgent, null);
+  assert.equal(snapshot.agents.length, 1);
+  const summary = snapshot.agents[0];
+  assert.equal(summary.id, result.id);
+  assert.equal(summary.title, 'inspect tests');
+  assert.equal(summary.parentId, 'root');
+  assert.equal(summary.busy, true);
+  assert.equal(summary.status, 'running');
+  assert.deepEqual(summary.selection, { providerID: 'test', id: 'demo', variant: 'high' });
+
+  const stored = new Store(path);
+  const saved = stored.load().agents[0];
+  assert.equal(saved.parentId, 'root');
+  assert.equal(saved.permission, 'supervised');
+  assert.deepEqual(saved.selection, { providerID: 'test', id: 'demo', variant: 'high' });
+  assert.equal(saved.turns[0].text, 'inspect   tests');
+  assert.equal(saved.session, 'forked-1');
+  stored.close();
+
+  chat.selectAgent(result.id);
+  snapshot = chat.snapshot();
+  assert.equal(snapshot.activeAgent.id, result.id);
+  assert.equal(snapshot.activeAgent.turns[0].text, 'inspect   tests');
+  assert.equal(snapshot.busy, true);
+  harness.emit('session.execution.succeeded', { sessionID: 'forked-1' });
+  assert.equal(chat.snapshot().activeAgent.turns[0].status, 'completed');
+  assert.equal(chat.snapshot().busy, false);
+  chat.close();
+});
+
+test('spawnAgent while busy snapshots live turn and forks completed history before active prompt', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'first task', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await chat.send({ text: 'second task request', model });
+  const parentRun = chat.runs.get('root');
+  assert.equal(parentRun.promptMessageId, 'msg_2');
+  harness.emit('session.text.delta', {
+    sessionID: 'root-session',
+    assistantMessageID: 'p',
+    ordinal: 0,
+    delta: 'partial visible answer',
+  });
+  harness.emit('session.reasoning.delta', {
+    sessionID: 'root-session',
+    assistantMessageID: 'r',
+    ordinal: 0,
+    delta: 'secret chain of thought',
+  });
+  harness.emit('session.tool.input.started', {
+    sessionID: 'root-session',
+    id: 'call_live',
+    name: 'bash',
+  });
+  harness.emit('session.tool.called', {
+    sessionID: 'root-session',
+    id: 'call_live',
+    input: { command: 'ls -la' },
+  });
+
+  const result = await chat.spawnAgent({ query: 'summarize plan', model });
+  assert.deepEqual(harness.calls.forks, [['root-session', { before: 'msg_2' }]]);
+  assert.equal(harness.calls.prompts.length, 3);
+  assert.equal(harness.calls.prompts[2][0], 'forked-1');
+  const childText = harness.calls.prompts[2][1].text;
+  assert.match(childText, /Parent request:\nsecond task request/);
+  assert.match(childText, /partial visible answer/);
+  assert.match(childText, /- bash \[running\]/);
+  assert.match(childText, /ls -la/);
+  assert.match(childText, /Your task:\n\nsummarize plan$/);
+  assert.equal(childText.includes('secret chain of thought'), false);
+  assert.equal(chat.runs.get('root'), parentRun);
+  assert.equal(chat.snapshot().selectedAgentId, null);
+  assert.equal(chat.snapshot().agents[0].id, result.id);
+  assert.equal(chat.snapshot().agents[0].busy, true);
+
+  chat.selectAgent(result.id);
+  assert.equal(chat.snapshot().activeAgent.id, result.id);
+  harness.emit('session.text.delta', {
+    sessionID: 'forked-1',
+    assistantMessageID: 'child-a',
+    ordinal: 0,
+    delta: 'child reply',
+  });
+  harness.emit('session.execution.succeeded', { sessionID: 'forked-1' });
+  assert.equal(chat.snapshot().activeAgent.turns[0].status, 'completed');
+  chat.selectAgent(null);
+  assert.equal(chat.snapshot().busy, true);
+  assert.equal(chat.snapshot().current.turns.at(-1).status, 'running');
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  assert.equal(chat.snapshot().current.turns.at(-1).status, 'completed');
+  chat.close();
+});
+
+test('spawnAgent during first active turn uses fresh session with live handoff', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'first request', model });
+  harness.emit('session.text.delta', {
+    sessionID: 'root-session',
+    assistantMessageID: 'p',
+    ordinal: 0,
+    delta: 'half done',
+  });
+
+  const result = await chat.spawnAgent({ query: 'do side work', model });
+  assert.equal(harness.calls.forks.length, 0);
+  assert.equal(harness.calls.creates.length, 1);
+  assert.equal(harness.calls.creates[0][0], resolve(dir));
+  assert.equal(harness.calls.creates[0][1].providerID, 'test');
+  assert.equal(harness.calls.prompts.at(-1)[0], 'native-1');
+  const text = harness.calls.prompts.at(-1)[1].text;
+  assert.match(text, /Parent request:\nfirst request/);
+  assert.match(text, /half done/);
+  assert.match(text, /Your task:\n\ndo side work$/);
+  assert.equal(chat.runs.has('root'), true);
+  assert.equal(chat.snapshot().agents[0].id, result.id);
+  assert.equal(chat.snapshot().agents[0].busy, true);
+  chat.close();
+});
+
+test('spawnAgent from blank draft promotes thread and creates fresh agent, surviving restart', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  const parentId = chat.snapshot().current.id;
+  assert.equal(
+    chat.snapshot().drafts.some((draft) => draft.id === parentId),
+    true,
+  );
+
+  const result = await chat.spawnAgent({ query: 'inspect tests', model });
+  assert.equal(harness.calls.forks.length, 0);
+  assert.equal(harness.calls.creates.length, 1);
+  assert.equal(harness.calls.creates[0][0], resolve(dir));
+  assert.equal(harness.calls.prompts.at(-1)[0], 'native-1');
+  assert.equal(harness.calls.prompts.at(-1)[1].text, 'inspect tests');
+  let snapshot = chat.snapshot();
+  assert.equal(snapshot.current.id, parentId);
+  assert.equal(snapshot.selectedAgentId, null);
+  assert.equal(snapshot.drafts.length, 0);
+  assert.deepEqual(
+    snapshot.history.map((entry) => entry.id),
+    [parentId],
+  );
+  assert.equal(snapshot.agents[0].id, result.id);
+  chat.selectAgent(result.id);
+  assert.equal(chat.snapshot().activeAgent.permission, 'full-access');
+  chat.close();
+
+  const reopenedHarness = makeHarness();
+  const reopened = new Chat(reopenedHarness.adapter, path, dir);
+  await reopened.init();
+  snapshot = reopened.snapshot();
+  assert.equal(snapshot.current.id, parentId);
+  assert.equal(snapshot.current.turns.length, 0);
+  assert.equal(snapshot.drafts.length, 0);
+  assert.deepEqual(
+    snapshot.history.map((entry) => entry.id),
+    [parentId],
+  );
+  assert.equal(snapshot.agents.length, 1);
+  assert.equal(snapshot.agents[0].title, 'inspect tests');
+  reopened.close();
+});
+
+test('spawnAgent rejects invalid state and input without creating records', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', session: 'agent-session-1' }]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+
+  await assert.rejects(chat.spawnAgent({ query: '   ', model }), /Write what the agent should do/);
+  await assert.rejects(
+    chat.spawnAgent({ query: 'x', model: { providerID: 'missing', id: 'none' } }),
+    /Choose an available model/,
+  );
+  chat.selectAgent('agent-1');
+  await assert.rejects(chat.spawnAgent({ query: 'nested', model }), /Spawn agents from the main thread/);
+  chat.selectAgent(null);
+
+  chat.runs.set('root', { kind: 'compaction', chat: chat.current });
+  await assert.rejects(chat.spawnAgent({ query: 'blocked', model }), /Wait for the current operation/);
+  chat.runs.delete('root');
+
+  await chat.send({ text: 'first turn', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await chat.send({ text: 'second turn', model });
+  chat.runs.get('root').promptMessageId = null;
+  await assert.rejects(chat.spawnAgent({ query: 'no boundary', model }), /Could not snapshot the running thread/);
+  assert.equal(chat.snapshot().agents.length, 1);
+  assert.equal(chat.snapshot().agents[0].id, 'agent-1');
+  assert.equal(harness.calls.forks.length, 0);
+  chat.close();
+});
+
+test('spawnAgent rolls back child session/agent and promoted draft when fork or prompt fails', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const options = {};
+  const harness = makeHarness(options);
+  let chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'first turn', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  options.forkError = new Error('fork failed');
+  await assert.rejects(chat.spawnAgent({ query: 'cannot fork', model }), /fork failed/);
+  assert.equal(chat.snapshot().agents.length, 0);
+  let stored = new Store(path);
+  assert.equal(stored.load().agents.length, 0);
+  stored.close();
+  chat.close();
+
+  const draftHarness = makeHarness(options);
+  options.forkError = null;
+  options.promptError = new Error('prompt rejected');
+  chat = new Chat(draftHarness.adapter, join(dir, 'draft.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  const draftId = chat.snapshot().current.id;
+  await assert.rejects(chat.spawnAgent({ query: 'will fail', model }), /prompt rejected/);
+  const snapshot = chat.snapshot();
+  assert.equal(snapshot.current.id, draftId);
+  assert.equal(snapshot.history.length, 0);
+  assert.deepEqual(
+    snapshot.drafts.map((draft) => draft.id),
+    [draftId],
+  );
+  assert.deepEqual(snapshot.agents, []);
+  assert.deepEqual(draftHarness.calls.removes, ['native-1']);
+  stored = new Store(join(dir, 'draft.db'));
+  assert.deepEqual(stored.load().records, []);
+  assert.deepEqual(stored.load().agents, []);
+  stored.close();
+  chat.close();
+});
+
+test('removeAgent deletes idle agent, calls adapter.remove, and returns selected view to root', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', session: 'agent-session-1' }]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  chat.selectAgent('agent-1');
+  assert.equal(chat.snapshot().activeAgent.id, 'agent-1');
+  chat.removeAgent('agent-1');
+  assert.equal(chat.snapshot().selectedAgentId, null);
+  assert.equal(chat.snapshot().activeAgent, null);
+  assert.deepEqual(chat.snapshot().agents, []);
+  assert.deepEqual(harness.calls.removes, ['agent-session-1']);
+  const stored = new Store(path);
+  assert.deepEqual(stored.load().agents, []);
+  stored.close();
   chat.close();
 });

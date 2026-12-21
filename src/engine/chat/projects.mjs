@@ -166,6 +166,14 @@ export function hydrateLoaded(chat, data) {
   });
 }
 
+function removeSessions(chat, records) {
+  if (typeof chat.adapter?.remove !== 'function') return;
+  for (const record of records) {
+    if (!record?.session) continue;
+    void Promise.resolve(chat.adapter.remove(record.session)).catch(() => {});
+  }
+}
+
 export function sortProjects(chat) {
   chat.projects.sort((left, right) => right.updated - left.updated || right.created - left.created);
 }
@@ -224,6 +232,7 @@ export function deleteProject(chat, id, { force = false } = {}) {
   }
   chat.records = chat.records.filter((entry) => entry.projectId !== id);
   chat.agents = (chat.agents ?? []).filter((agent) => !chatIds.has(agent.parentId));
+  removeSessions(chat, projectAgents);
   if (chat.selectedAgentId && !chat.agents.some((agent) => agent.id === chat.selectedAgentId)) {
     chat.selectedAgentId = null;
   }
@@ -318,6 +327,7 @@ export function removeChat(chat, id) {
     if (busy) throw new Error('Stop the running turn before deleting this chat.');
     const [removed] = chat.records.splice(index, 1);
     chat.agents = (chat.agents ?? []).filter((agent) => agent.parentId !== id);
+    removeSessions(chat, agents);
     if (chat.selectedAgentId && !chat.agents.some((agent) => agent.id === chat.selectedAgentId)) {
       chat.selectedAgentId = null;
     }

@@ -93,6 +93,29 @@ test('session action paths match the OpenCode API', async () => {
   await close();
 });
 
+test('fork and remove session actions match the OpenCode API', async (t) => {
+  let forkResponse = { data: { id: 'ses_child' } };
+  const { adapter, requests, close } = await serve((req, res) => {
+    if (req.method === 'DELETE') {
+      res.writeHead(204).end();
+      return;
+    }
+    json(res, 200, forkResponse);
+  });
+  t.after(close);
+  assert.equal(await adapter.fork('ses_1'), 'ses_child');
+  assert.equal(await adapter.fork('ses_1', { before: 'msg_2' }), 'ses_child');
+  assert.equal(await adapter.remove('ses_1'), undefined);
+  const calls = requests.map((request) => [request.method, request.url, request.body && JSON.parse(request.body)]);
+  assert.deepEqual(calls, [
+    ['POST', '/api/session/ses_1/fork', {}],
+    ['POST', '/api/session/ses_1/fork', { before: 'msg_2' }],
+    ['DELETE', '/api/session/ses_1', ''],
+  ]);
+  forkResponse = { data: {} };
+  await assert.rejects(adapter.fork('ses_1'), /did not return a forked session/);
+});
+
 test('active reports whether the session id is running', async () => {
   const { adapter, close } = await serve((req, res) => json(res, 200, { ses_1: {}, other: {} }));
   assert.equal(await adapter.active('ses_1'), true);
