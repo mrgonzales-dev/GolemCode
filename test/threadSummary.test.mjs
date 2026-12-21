@@ -4,6 +4,7 @@ import {
   SUMMARY_EMPTY_MESSAGE,
   SUMMARY_ERROR_MESSAGE,
   SUMMARY_LOADING_MESSAGE,
+  summaryRevealTransition,
   summarySectionView,
   titleSectionView,
 } from '../src/renderer/lib/threadSummary.js';
@@ -71,4 +72,23 @@ test('titleSectionView shows the thread title and regenerate action states', () 
   const empty = titleSectionView({ title: 'New chat', hasContext: false });
   assert.equal(empty.canRegenerate, false);
   assert.match(empty.buttonTitle, /completed assistant reply/);
+});
+
+test('summaryRevealTransition shimmers during regeneration then reveals new text', () => {
+  const idle = { observing: false, snapshot: null, revealId: null };
+  assert.equal(summaryRevealTransition(idle, { regenerating: false, identity: '1:old', text: 'old' }).revealing, false);
+  const loading = summaryRevealTransition(null, { regenerating: true, identity: '2:old', text: 'old' });
+  assert.deepEqual(loading.state, { observing: true, snapshot: '2:old', revealId: null });
+  assert.equal(loading.revealing, false);
+  const done = summaryRevealTransition(loading.state, { regenerating: false, identity: '3:new', text: 'new' });
+  assert.equal(done.revealing, true);
+  assert.equal(done.state.revealId, '3:new');
+  assert.equal(
+    summaryRevealTransition(done.state, { regenerating: false, identity: '3:new', text: 'new' }).revealing,
+    true,
+  );
+  assert.equal(
+    summaryRevealTransition(loading.state, { regenerating: false, identity: '3:', text: '' }).revealing,
+    false,
+  );
 });

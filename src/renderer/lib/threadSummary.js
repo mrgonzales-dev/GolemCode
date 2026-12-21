@@ -40,6 +40,20 @@ export function summarySectionView({
   };
 }
 
+export function summaryRevealTransition(prev, { regenerating = false, identity = '', text = '' } = {}) {
+  const base = prev && typeof prev === 'object' ? prev : { observing: false, snapshot: null, revealId: null };
+  let state;
+  if (regenerating) {
+    state = { observing: true, snapshot: identity, revealId: null };
+  } else if (base.observing) {
+    state = { observing: false, snapshot: null, revealId: text ? identity : null };
+  } else {
+    state = { observing: false, snapshot: null, revealId: base.revealId ?? null };
+  }
+  const revealing = !regenerating && Boolean(text && identity === state.revealId);
+  return { state, revealing };
+}
+
 export function titleSectionView({ title = '', titleRegenerating = false, hasContext = true } = {}) {
   const text = typeof title === 'string' ? title.trim() : '';
   const loading = Boolean(titleRegenerating);
