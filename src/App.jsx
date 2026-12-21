@@ -7,10 +7,12 @@ import {
   ChevronRight,
   CircleAlert,
   CodeXml,
+  CornerUpRight,
   FileText,
   Folder,
   FolderOpen,
   Globe,
+  ListPlus,
   LoaderCircle,
   Minimize2,
   Minus,
@@ -27,9 +29,11 @@ import {
 import { ModelPicker, modelKey } from './ModelPicker.jsx';
 import { SlashCommandMenu } from './SlashCommandMenu.jsx';
 import { TimelineMinimap } from './TimelineMinimap.jsx';
+import { resolveComposerDispatch } from './composerDispatch.js';
 import { matchSlashCommands, parseSlashCommand } from './slashCommands.js';
 
 const api = window.golem;
+const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const formatDirectory = (directory) => directory?.split(/[\\/]/).filter(Boolean).at(-1) || 'Workspace';
 const formatDate = (value) => {
   const date = value instanceof Date ? value : new Date(value);
@@ -566,9 +570,27 @@ export function App() {
     }[compaction?.status];
   const commandPalette = commandQuery !== null;
   const commandMatches = matchSlashCommands(commandPalette ? commandQuery : text);
-  const showCommands = !pickerOpen && (commandPalette || (!busy && !commandDismissed && commandMatches.length > 0));
+  const showCommands = !pickerOpen && (commandPalette || (!commandDismissed && commandMatches.length > 0));
   const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
   const inlineCommand = parseSlashCommand(text);
+  const running = Boolean(state.busy);
+  const primaryAction = resolveComposerDispatch({
+    running,
+    canSteer: Boolean(state.canSteer),
+    followUpBehavior: state.followUpBehavior ?? 'steer',
+  });
+  const actionLabel =
+    primaryAction === 'steer' ? 'Steer message' : primaryAction === 'queue' ? 'Queue message' : 'Send message';
+  const actionTitle =
+    primaryAction === 'steer'
+      ? `Steer message · ${modLabel}+Enter to queue`
+      : primaryAction === 'queue'
+        ? running && state.canSteer
+          ? `Queue message · ${modLabel}+Enter to steer`
+          : 'Queue message'
+        : 'Send message';
+  const hasContent = Boolean(text.trim() || attachments.length);
+  const sendDisabled = sending || (!selected && !inlineCommand) || !hasContent;
 
   useEffect(() => {
     let changed = false;
@@ -676,7 +698,7 @@ export function App() {
   }
 
   function importFiles(files) {
-    if (busy || !files.length) return;
+    if (!files.length) return;
     void addFiles(
       () =>
         Promise.all(
@@ -689,7 +711,7 @@ export function App() {
     );
   }
 
-  async function send() {
+  async function send(alternate = false) {
     if (inlineCommand) {
       await executeCommand(inlineCommand, false);
       return;
@@ -698,17 +720,34 @@ export function App() {
       setCommandDismissed(false);
       return;
     }
-    if (!selected || busy || (!text.trim() && !attachments.length)) return;
+    if (!selected || sending || (!text.trim() && !attachments.length)) return;
+    const action = resolveComposerDispatch({
+      running: Boolean(state.busy),
+      canSteer: Boolean(state.canSteer),
+      followUpBehavior: state.followUpBehavior ?? 'steer',
+      alternate,
+    });
+    const submitted = { text, attachments };
     setSending(true);
     setHistory(false);
+    setLocalError('');
     atBottom.current = true;
     setCurrentTurn(-1);
-    await run(async () => {
-      await api.send({ text, attachments, model: { id: selected.id, providerID: selected.providerID, variant } });
-      draft('', []);
+    draft('', []);
+    try {
+      await api.send({
+        text: submitted.text,
+        attachments: submitted.attachments,
+        model: { id: selected.id, providerID: selected.providerID, variant },
+        mode: action === 'send' ? 'auto' : action,
+      });
       requestAnimationFrame(() => editor.current?.focus());
-    });
-    setSending(false);
+    } catch (error) {
+      setLocalError(error.message);
+      if (!editor.current?.value) draft(submitted.text, submitted.attachments);
+    } finally {
+      setSending(false);
+    }
   }
 
   async function stop() {
@@ -873,6 +912,19 @@ export function App() {
                   <small>{state.backgroundCompaction.enabled ? 'Allowed' : 'Off'}</small>
                 </button>
               )}
+              <button
+                className="history-link"
+                type="button"
+                onClick={() =>
+                  void run(() =>
+                    api.setFollowUpBehavior((state.followUpBehavior ?? 'steer') === 'steer' ? 'queue' : 'steer'),
+                  )
+                }
+                title="Messages sent while a turn is running: steer the current turn or queue behind it"
+              >
+                <span>Follow-ups</span>
+                <small>{(state.followUpBehavior ?? 'steer') === 'queue' ? 'Queue' : 'Steer'}</small>
+              </button>
               <strong>Chat history</strong>
               {!state.history.length && <p>No conversations yet.</p>}
               {state.history.map((chat) => (
@@ -1074,7 +1126,7 @@ export function App() {
                     <span title={file.name}>{file.name}</span>
                     <IconButton
                       label={'Remove ' + file.name}
-                      disabled={busy}
+                      disabled={sending}
                       onClick={() =>
                         draft(
                           text,
@@ -1099,7 +1151,6 @@ export function App() {
                 showCommands && !commandPalette ? 'slash-command-' + commandMatches[commandIndex].id : undefined
               }
               value={text}
-              readOnly={busy}
               placeholder={dragging ? 'Drop files to attach' : 'Ask anything · / for commands'}
               onChange={(event) => {
                 setCommandActive(0);
@@ -1121,14 +1172,14 @@ export function App() {
                   event.keyCode !== 229
                 ) {
                   event.preventDefault();
-                  void send();
+                  void send(event.ctrlKey || event.metaKey);
                 }
               }}
             />
             <div className="composer-toolbar">
               <IconButton
                 label="Attach files"
-                disabled={busy || !current}
+                disabled={!current}
                 onClick={() => void addFiles((limit) => api.pickFiles(limit), 0)}
               >
                 <Paperclip size={17} />
@@ -1149,21 +1200,46 @@ export function App() {
                 onPermission={(level) => void run(() => api.permission(level))}
               />
               {busy ? (
-                <IconButton
-                  label="Stop generation"
-                  className="send-button"
-                  disabled={stopping}
-                  onClick={() => void stop()}
-                >
-                  <Square size={13} fill="currentColor" />
-                </IconButton>
+                <>
+                  {hasContent && (
+                    <button
+                      type="submit"
+                      className="send-button"
+                      aria-label={actionLabel}
+                      title={actionTitle}
+                      disabled={sendDisabled}
+                      onClick={(event) => {
+                        if ((event.ctrlKey || event.metaKey) && running && state.canSteer) {
+                          event.preventDefault();
+                          void send(true);
+                        }
+                      }}
+                    >
+                      {primaryAction === 'steer' ? (
+                        <CornerUpRight size={18} strokeWidth={2.2} />
+                      ) : primaryAction === 'queue' ? (
+                        <ListPlus size={18} strokeWidth={2.2} />
+                      ) : (
+                        <ArrowUp size={19} strokeWidth={2.3} />
+                      )}
+                    </button>
+                  )}
+                  <IconButton
+                    label="Stop generation"
+                    className={hasContent ? 'stop-button' : 'send-button'}
+                    disabled={stopping}
+                    onClick={() => void stop()}
+                  >
+                    <Square size={13} fill="currentColor" />
+                  </IconButton>
+                </>
               ) : (
                 <button
                   type="submit"
                   className="send-button"
                   aria-label="Send message"
                   title="Send message"
-                  disabled={(!selected && !inlineCommand) || (!text.trim() && !attachments.length)}
+                  disabled={sendDisabled}
                 >
                   <ArrowUp size={19} strokeWidth={2.3} />
                 </button>

@@ -784,6 +784,18 @@ svg {
   background: var(--secondary);
   color: var(--canvas);
 }
+.icon-button.stop-button {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  color: var(--secondary);
+}
+.icon-button.stop-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--primary);
+}
 .attachment-list {
   display: flex;
   flex-wrap: wrap;
