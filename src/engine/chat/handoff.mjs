@@ -2,6 +2,11 @@ export const HANDOFF_MAX_CHARS = 60_000;
 export const HANDOFF_TOOL_CLIP = 2_000;
 export const POKE_MAX_CHARS = 6_000;
 export const POKE_RESULT_CLIP = 2_000;
+export const HANDOFF_TASK_CLIP = 2_000;
+export const POKE_TASK_CLIP = 800;
+export const POKE_TOOLS_CLIP = 500;
+const POKE_SUMMARY_TASK_CLIP = 1_000;
+const POKE_SUMMARY_TOOLS_CLIP = 500;
 
 const TAKEOVER_DIRECTIVE =
   'Continue this task in the main thread. Verify the workspace and tool state as needed. The agent has been stopped and will not continue.';
@@ -43,8 +48,11 @@ function modeLine(mode, status) {
   return 'This agent has finished and is no longer running. Its context is being handed to the main thread.';
 }
 
-function renderTurn(turn, index) {
-  const lines = [`--- Turn ${index + 1} · ${turn?.status || 'unknown'} ---`, `Task: ${turn?.text || '(no text)'}`];
+function renderTurn(turn, index, taskLimit) {
+  const lines = [
+    `--- Turn ${index + 1} · ${turn?.status || 'unknown'} ---`,
+    `Task: ${clip(turn?.text || '(no text)', taskLimit)}`,
+  ];
   if (Array.isArray(turn?.attachments) && turn.attachments.length) {
     lines.push('Attachments: ' + turn.attachments.join(', '));
   }
@@ -89,8 +97,9 @@ export function buildAgentHandoff(agent, { mode = 'handoff', status = 'idle', ma
   const title = cleanTitle(agent);
   const header = `Handoff from GolemCode agent "${title}" (agent ID: ${cleanId(agent)}).`;
   const turns = Array.isArray(agent?.turns) ? agent.turns : [];
-  const sections = turns.map(renderTurn);
-  const original = `Original task:\n${turns[0]?.text || '(no text)'}`;
+  const taskLimit = Math.max(80, Math.min(HANDOFF_TASK_CLIP, Math.floor(maxChars / 10)));
+  const sections = turns.map((turn, index) => renderTurn(turn, index, taskLimit));
+  const original = `Original task:\n${clip(turns[0]?.text || '(no text)', taskLimit)}`;
   const directive = mode === 'takeover' ? TAKEOVER_DIRECTIVE : HANDOFF_DIRECTIVE;
   const open = [header, modeLine(mode, status), original, 'Agent context:'].join('\n\n');
   const full = [open, ...sections, directive].join('\n\n');
@@ -102,10 +111,12 @@ export function buildAgentHandoff(agent, { mode = 'handoff', status = 'idle', ma
   const fixed = [open, marker, directive].filter(Boolean).join('\n\n');
   const available = maxChars - fixed.length - 4;
   if (!latest || available <= 1) {
-    return [header, modeLine(mode, status), original, marker, directive]
-      .filter(Boolean)
-      .join('\n\n')
-      .slice(0, maxChars);
+    const core = [header, modeLine(mode, status)].join('\n\n');
+    const room = maxChars - core.length - directive.length - 4;
+    if (room <= 0) return [core, directive].join('\n\n').slice(0, maxChars);
+    const label = 'Original task:\n';
+    const clippedOriginal = clip(turns[0]?.text || '(no text)', Math.max(1, room - label.length));
+    return [core, label + clippedOriginal, directive].join('\n\n').slice(0, maxChars);
   }
   const latestPart = latest.length > available ? latest.slice(0, available - 1) + '…' : latest;
   return [open, marker, latestPart, directive].filter(Boolean).join('\n\n').slice(0, maxChars);
@@ -121,8 +132,7 @@ export function agentHandoffPrompt(agent, { mode = 'handoff', status = 'idle' } 
   return `Agent "${title}" has finished. Review and continue from its handoff.`;
 }
 
-export function buildAgentPoke(agent) {
-  const title = cleanTitle(agent);
+function collectAgentPokeData(agent) {
   const turns = Array.isArray(agent?.turns) ? agent.turns : [];
   const firstTask = turns[0]?.text || '(no text)';
   const latestTask = turns.at(-1)?.text || '(no text)';
@@ -148,27 +158,51 @@ export function buildAgentPoke(agent) {
       if (item.status === 'failed') failed.add(name);
     }
   }
+  return { firstTask, latestTask, result, tools, failed };
+}
+
+export function buildAgentPoke(agent) {
+  const title = cleanTitle(agent);
+  const { firstTask, latestTask, result, tools, failed } = collectAgentPokeData(agent);
   const lines = [
     `Background agent poke from "${title}" (agent ID: ${cleanId(agent)}).`,
     'The agent finished in the background and remains available in the Agents card (not deleted).',
     '',
     'Original task:',
-    firstTask,
+    clip(firstTask, POKE_TASK_CLIP),
     '',
     'Latest task:',
-    latestTask,
+    clip(latestTask, POKE_TASK_CLIP),
     '',
     'What it did:',
     result ? clip(result, POKE_RESULT_CLIP) : '(no visible output)',
   ];
   if (tools.length) {
-    lines.push('', 'Tools used: ' + tools.map((name) => (failed.has(name) ? `${name} (failed)` : name)).join(', '));
+    const toolLine = clip(
+      tools.map((name) => (failed.has(name) ? `${name} (failed)` : name)).join(', '),
+      POKE_TOOLS_CLIP,
+    );
+    lines.push('', 'Tools used: ' + toolLine);
   }
   lines.push('', POKE_DIRECTIVE);
   const text = lines.join('\n');
   if (text.length <= POKE_MAX_CHARS) return text;
   const tail = `\n\n${POKE_DIRECTIVE}`;
   return text.slice(0, POKE_MAX_CHARS - tail.length - 1) + '…' + tail;
+}
+
+export function buildAgentPokeSummary(agent) {
+  const { firstTask, latestTask, result, tools, failed } = collectAgentPokeData(agent);
+  const lines = [`**Original task:** ${clip(firstTask, POKE_SUMMARY_TASK_CLIP)}`];
+  if (latestTask !== firstTask) {
+    lines.push('', `**Latest task:** ${clip(latestTask, POKE_SUMMARY_TASK_CLIP)}`);
+  }
+  lines.push('', `**What it did:** ${result ? clip(result, POKE_RESULT_CLIP) : '_(no visible output)_'}`);
+  if (tools.length) {
+    const toolList = tools.map((name) => (failed.has(name) ? `\`${name}\` (failed)` : `\`${name}\``)).join(', ');
+    lines.push('', `**Tools used:** ${clip(toolList, POKE_SUMMARY_TOOLS_CLIP)}`);
+  }
+  return lines.join('\n').slice(0, POKE_MAX_CHARS);
 }
 
 export function agentPokePrompt(agent) {

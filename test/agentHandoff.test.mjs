@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentHandoffPrompt, agentPokePrompt, buildAgentHandoff, buildAgentPoke } from '../src/engine/chat/handoff.mjs';
+import {
+  agentHandoffPrompt,
+  agentPokePrompt,
+  buildAgentHandoff,
+  buildAgentPoke,
+  buildAgentPokeSummary,
+} from '../src/engine/chat/handoff.mjs';
 
 const makeAgent = () => ({
   id: 'agent-1',
@@ -127,6 +133,14 @@ test('buildAgentHandoff clips tool output and stays bounded while preserving lat
   assert.match(bounded, /Fixed parser test and verified suite\./);
   assert.match(bounded, /Use this context and output in the main thread\./);
   assert.match(bounded, /earlier context omitted/);
+
+  const longTasks = makeAgent();
+  longTasks.turns[0].text = 'original '.repeat(8000);
+  longTasks.turns[1].text = 'latest '.repeat(8000);
+  const longBounded = buildAgentHandoff(longTasks, { mode: 'handoff', status: 'idle', maxChars: 900 });
+  assert.ok(longBounded.length <= 900);
+  assert.match(longBounded, /Fixed parser test and verified suite\./);
+  assert.match(longBounded, /Use this context and output in the main thread\./);
 });
 
 test('buildAgentPoke summarizes latest work, clips result, and excludes reasoning', () => {
@@ -146,4 +160,72 @@ test('buildAgentPoke summarizes latest work, clips result, and excludes reasonin
   const clipped = buildAgentPoke(agent);
   assert.ok(clipped.length <= 6000);
   assert.match(clipped, /y+…/);
+
+  const longTasks = makeAgent();
+  longTasks.turns[0].text = 'original '.repeat(8000);
+  longTasks.turns[1].text = 'latest '.repeat(8000);
+  const longPoke = buildAgentPoke(longTasks);
+  assert.ok(longPoke.length <= 6000);
+  assert.match(longPoke, /What it did:\nFixed parser test and verified suite\./);
+  assert.match(longPoke, /Use this update in the main thread\./);
+});
+
+test('buildAgentPokeSummary renders a markdown note of what the agent did', () => {
+  const summary = buildAgentPokeSummary(makeAgent());
+  assert.equal(
+    summary,
+    [
+      '**Original task:** Inspect the tests and report failures',
+      '',
+      '**Latest task:** Fix the first failure',
+      '',
+      '**What it did:** Fixed parser test and verified suite.',
+      '',
+      '**Tools used:** `bash`, `edit`',
+    ].join('\n'),
+  );
+  assert.equal(summary.includes('Inspect tests'), false);
+  assert.equal(summary.includes('agent-1'), false);
+  assert.equal(summary.includes('private reasoning'), false);
+});
+
+test('buildAgentPokeSummary handles single-turn, missing output, failed tools, and bounds', () => {
+  const single = {
+    id: 'a',
+    title: 'Solo agent title',
+    turns: [
+      {
+        text: 'One task',
+        items: [
+          { kind: 'tool', name: 'bash', status: 'failed' },
+          { kind: 'tool', name: 'edit', status: 'completed' },
+          { kind: 'tool', name: 'bash', status: 'completed' },
+        ],
+      },
+    ],
+  };
+  assert.equal(
+    buildAgentPokeSummary(single),
+    [
+      '**Original task:** One task',
+      '',
+      '**What it did:** _(no visible output)_',
+      '',
+      '**Tools used:** `bash` (failed), `edit`',
+    ].join('\n'),
+  );
+
+  const long = makeAgent();
+  long.turns[0].text = 'a'.repeat(5000);
+  long.turns[1].text = 'b'.repeat(5000);
+  long.turns[1].items = [
+    { id: 'r', kind: 'reasoning', text: 'private reasoning' },
+    { id: 't', kind: 'text', text: 'c'.repeat(5000) },
+  ];
+  const bounded = buildAgentPokeSummary(long);
+  assert.ok(bounded.length <= 6000);
+  assert.match(bounded, /\*\*Original task:\*\* a+…/);
+  assert.match(bounded, /\*\*Latest task:\*\* b+…/);
+  assert.match(bounded, /\*\*What it did:\*\* c+…/);
+  assert.equal(bounded.includes('private reasoning'), false);
 });
