@@ -125,6 +125,23 @@ export function SidebarChatRow({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      {status === 'working' || !onRegenerateTitle ? (
+        <span className="chat-status-slot" aria-hidden="true">
+          <span className={'chat-badge ' + (status === 'working' ? 'chat-badge-working' : 'chat-badge-idle')} />
+        </span>
+      ) : (
+        <button
+          type="button"
+          className={'chat-status-slot chat-status-button' + (status === 'regenerating' ? ' regenerating' : '')}
+          aria-label={titleAction.ariaLabel}
+          title={titleAction.title}
+          disabled={titleAction.disabled}
+          onClick={() => onRegenerateTitle(chat.id)}
+        >
+          <span className="chat-badge chat-badge-idle" aria-hidden="true" />
+          <RefreshCw className="chat-status-icon" size={11} aria-hidden="true" />
+        </button>
+      )}
       <button
         type="button"
         className="sidebar-chat-open"
@@ -136,7 +153,6 @@ export function SidebarChatRow({
         onDragEnd={onDragEnd}
         onClick={() => onOpen(chat.id)}
       >
-        <span className={'chat-badge ' + (chat.busy ? 'chat-badge-working' : 'chat-badge-idle')} aria-hidden="true" />
         <span className="chat-row-body">
           <span className="chat-title">{chat.title}</span>
           <span className="chat-meta">
@@ -166,16 +182,6 @@ export function SidebarChatRow({
         </span>
       </button>
       <span className="sidebar-row-actions">
-        <button
-          type="button"
-          className="sidebar-row-action"
-          aria-label={titleAction.ariaLabel}
-          title={titleAction.title}
-          disabled={titleAction.disabled}
-          onClick={() => onRegenerateTitle?.(chat.id)}
-        >
-          <RefreshCw size={11} aria-hidden="true" />
-        </button>
         <button
           type="button"
           className="sidebar-row-action"
