@@ -1,13 +1,16 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderPlus, Settings, SquarePen } from 'lucide-react';
 import { MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH } from '../../lib/sidebarPreferences.js';
 import { draftPreviewText } from '../../lib/projectSidebar.js';
 import { CHAT_DRAG_TYPE, PROJECT_DRAG_TYPE, dropPlacement, moveOrder } from '../../lib/sidebarOrder.js';
+import { SEARCH_DEBOUNCE_MS, moveSearchHighlight, resolveSearchResults } from '../../lib/sidebarSearch.js';
 import { ConfirmDialog } from '../ConfirmDialog.jsx';
 import { ProjectFolderRow } from './ProjectFolderRow.jsx';
 import { ProjectScopeMenu } from './ProjectScopeMenu.jsx';
 import { SidebarChatRow } from './SidebarChatRow.jsx';
 import { SidebarDraftRow } from './SidebarDraftRow.jsx';
+import { SidebarSearchField } from './SidebarSearchField.jsx';
+import { SidebarSearchPanel } from './SidebarSearchPanel.jsx';
 
 export function ProjectSidebar({
   sidebarProjects,
@@ -36,12 +39,84 @@ export function ProjectSidebar({
   onReorderChats,
   onOpenSettings,
   settingsButtonRef,
+  onSearchChats,
+  searchHistory = [],
+  onRememberSearch,
+  onClearSearchHistory,
 }) {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [drag, setDrag] = useState(null);
   const [drop, setDrop] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [highlightKey, setHighlightKey] = useState(null);
+  const [keyboardHighlight, setKeyboardHighlight] = useState(false);
+  const [searchState, setSearchState] = useState({ query: '', scopeKey: '', status: 'idle', results: [] });
   const dragRef = useRef(null);
   const resizeState = useRef(null);
+  const searchInputRef = useRef(null);
+  const clearHistoryRef = useRef(null);
+
+  const trimmedQuery = searchQuery.trim();
+  const isSearching = trimmedQuery.length > 0;
+  const scopeKey = JSON.stringify(scopeProjectIds ?? []);
+
+  useEffect(() => {
+    if (!trimmedQuery) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (typeof onSearchChats !== 'function') {
+        if (!cancelled) setSearchState({ query: trimmedQuery, scopeKey, status: 'error', results: [] });
+        return;
+      }
+      Promise.resolve()
+        .then(() => onSearchChats(trimmedQuery, JSON.parse(scopeKey)))
+        .then((results) => {
+          if (!cancelled) {
+            setSearchState({
+              query: trimmedQuery,
+              scopeKey,
+              status: 'ready',
+              results: Array.isArray(results) ? results : [],
+            });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setSearchState({ query: trimmedQuery, scopeKey, status: 'error', results: [] });
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [trimmedQuery, scopeKey, onSearchChats]);
+
+  const matchedState = searchState.query === trimmedQuery && searchState.scopeKey === scopeKey;
+  const rows = useMemo(
+    () => resolveSearchResults(matchedState ? searchState.results : [], sidebarProjects),
+    [matchedState, searchState, sidebarProjects],
+  );
+  const showRecentSearches = searchFocused && !isSearching && searchHistory.length > 0;
+  const listKeys = showRecentSearches
+    ? searchHistory.map((query) => 'recent:' + query)
+    : isSearching
+      ? rows.map((row) => 'chat:' + row.chat.id)
+      : [];
+  const highlightIndex = highlightKey === null ? -1 : listKeys.indexOf(highlightKey);
+  const activeIndex = showRecentSearches
+    ? highlightIndex
+    : isSearching && rows.length > 0
+      ? Math.max(0, highlightIndex)
+      : -1;
+  const activeKey = activeIndex >= 0 && activeIndex < listKeys.length ? listKeys[activeIndex] : null;
+  const activeResultId = activeIndex >= 0 ? 'sidebar-search-result-' + activeIndex : undefined;
+  const resultsVisible = showRecentSearches || (isSearching && rows.length > 0);
+  const searchStatus = matchedState ? searchState.status : isSearching ? 'loading' : 'idle';
+
+  useEffect(() => {
+    if (!keyboardHighlight || activeIndex < 0) return;
+    document.getElementById('sidebar-search-result-' + activeIndex)?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, keyboardHighlight]);
 
   const resetDrag = () => {
     dragRef.current = null;
@@ -195,6 +270,84 @@ export function ProjectSidebar({
     onOpenSettings?.();
   };
 
+  const changeSearch = (value) => {
+    setSearchQuery(value);
+    setSearchState({ query: '', scopeKey: '', status: 'idle', results: [] });
+    setHighlightKey(null);
+    setKeyboardHighlight(false);
+  };
+
+  const rememberAndClearSearch = () => {
+    if (trimmedQuery) onRememberSearch?.(trimmedQuery);
+    changeSearch('');
+    searchInputRef.current?.focus();
+  };
+
+  const selectRecent = (query) => {
+    changeSearch(query);
+    searchInputRef.current?.focus();
+  };
+
+  const highlightSearchKey = (key) => {
+    setHighlightKey(key);
+    setKeyboardHighlight(false);
+  };
+
+  const openSearchResult = (row) => {
+    if (busy) return;
+    if (trimmedQuery) onRememberSearch?.(trimmedQuery);
+    handleOpenChat(row.chat.id, row.project.id);
+  };
+
+  const handleSearchKeyDown = (event) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      if (isSearching) {
+        event.preventDefault();
+        event.stopPropagation();
+        rememberAndClearSearch();
+      } else if (showRecentSearches) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSearchFocused(false);
+        setHighlightKey(null);
+        setKeyboardHighlight(false);
+        searchInputRef.current?.blur();
+      }
+      return;
+    }
+    const items = showRecentSearches ? searchHistory : isSearching ? rows : [];
+    if (items.length === 0) {
+      if (event.key === 'Enter' && isSearching) onRememberSearch?.(trimmedQuery);
+      return;
+    }
+    const keyAt = (index) => (showRecentSearches ? 'recent:' + items[index] : 'chat:' + items[index].chat.id);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const nextIndex = moveSearchHighlight(activeIndex, step, items.length);
+      setHighlightKey(keyAt(nextIndex));
+      setKeyboardHighlight(true);
+      return;
+    }
+    if (event.key === 'Enter' && activeIndex >= 0) {
+      event.preventDefault();
+      if (showRecentSearches) selectRecent(items[activeIndex]);
+      else if (isSearching) openSearchResult(items[activeIndex]);
+    }
+  };
+
+  const handleSidebarBlur = (event) => {
+    if (!searchFocused) return;
+    const next = event.relatedTarget;
+    if (next instanceof Node && (searchInputRef.current?.contains(next) || clearHistoryRef.current?.contains(next))) {
+      return;
+    }
+    setSearchFocused(false);
+    setHighlightKey(null);
+    setKeyboardHighlight(false);
+  };
+
   const handleResizePointerDown = (event) => {
     if (isNarrow) return;
     event.preventDefault();
@@ -235,39 +388,79 @@ export function ProjectSidebar({
         className={'sidebar' + (isNarrow ? ' sidebar-overlay' : '')}
         style={isNarrow ? undefined : { width }}
         aria-label="Projects"
+        onBlurCapture={handleSidebarBlur}
       >
         <div className="sidebar-header">
-          <ProjectScopeMenu
-            projects={allProjects}
-            scopeProjectIds={scopeProjectIds}
-            addDisabled={busy}
-            onSetScope={onSetScope}
-            onToggleScope={onToggleScope}
-            onAddProject={handleAddProject}
-          />
-          <button
-            type="button"
-            className="sidebar-icon-button sidebar-add-project"
-            aria-label="Add project"
-            title={busy ? 'Stop the running turn before adding a project' : 'Add project'}
-            disabled={busy}
-            onClick={handleAddProject}
-          >
-            <FolderPlus size={15} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="sidebar-icon-button sidebar-new-chat"
-            aria-label="New chat in current project"
-            title={busy ? 'Stop the running turn before changing chats' : 'New chat in current project'}
-            disabled={busy}
-            onClick={() => handleNewChat(currentProjectId)}
-          >
-            <SquarePen size={15} aria-hidden="true" />
-          </button>
+          <div className="sidebar-search">
+            <SidebarSearchField
+              inputRef={searchInputRef}
+              query={searchQuery}
+              activeResultId={activeResultId}
+              resultsVisible={resultsVisible}
+              onChange={changeSearch}
+              onFocus={() => setSearchFocused(true)}
+              onKeyDown={handleSearchKeyDown}
+              onClear={rememberAndClearSearch}
+            />
+          </div>
+          <div className="sidebar-header-row">
+            <ProjectScopeMenu
+              projects={allProjects}
+              scopeProjectIds={scopeProjectIds}
+              addDisabled={busy}
+              onSetScope={onSetScope}
+              onToggleScope={onToggleScope}
+              onAddProject={handleAddProject}
+            />
+            <button
+              type="button"
+              className="sidebar-icon-button sidebar-add-project"
+              aria-label="Add project"
+              title={busy ? 'Stop the running turn before adding a project' : 'Add project'}
+              disabled={busy}
+              onClick={handleAddProject}
+            >
+              <FolderPlus size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="sidebar-icon-button sidebar-new-chat"
+              aria-label="New chat in current project"
+              title={busy ? 'Stop the running turn before changing chats' : 'New chat in current project'}
+              disabled={busy}
+              onClick={() => handleNewChat(currentProjectId)}
+            >
+              <SquarePen size={15} aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <div className="sidebar-scroll">
-          {sidebarProjects.length === 0 ? (
+          {showRecentSearches ? (
+            <SidebarSearchPanel
+              mode="recents"
+              recents={searchHistory}
+              activeKey={activeKey}
+              keyboardHighlight={keyboardHighlight}
+              clearHistoryRef={clearHistoryRef}
+              onHighlight={highlightSearchKey}
+              onSelectRecent={selectRecent}
+              onClearHistory={() => {
+                onClearSearchHistory?.();
+                searchInputRef.current?.focus();
+              }}
+            />
+          ) : isSearching ? (
+            <SidebarSearchPanel
+              mode="results"
+              status={searchStatus}
+              rows={rows}
+              activeKey={activeKey}
+              keyboardHighlight={keyboardHighlight}
+              busy={busy}
+              onHighlight={highlightSearchKey}
+              onOpenResult={openSearchResult}
+            />
+          ) : sidebarProjects.length === 0 ? (
             <div className="sidebar-empty">
               {allProjects.length > 0 ? (
                 <>

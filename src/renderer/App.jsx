@@ -36,7 +36,7 @@ import { useGridState } from './hooks/useGridState.js';
 import { useRightPanelState } from './hooks/useRightPanelState.js';
 import { useSidebarState } from './hooks/useSidebarState.js';
 import { useVoiceInput } from './hooks/useVoiceInput.js';
-import { resolveComposerDispatch } from './lib/composerDispatch.js';
+import { composerSubmitRoute, resolveComposerDispatch } from './lib/composerDispatch.js';
 import { insertDictation } from './lib/dictation.js';
 import { dictationSubmitCopy, dictationSubmitMode } from './lib/voiceUi.js';
 import {
@@ -73,6 +73,7 @@ export function App() {
   const sidebarRevealProject = sidebar.revealProject;
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
+  const [spawnMode, setSpawnMode] = useState(false);
   const [localError, setLocalError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
@@ -123,6 +124,7 @@ export function App() {
     clearTimeout(scrollToEndTimer.current);
     scrollToEndTimer.current = setTimeout(() => setShowScrollToEnd(true), 150);
   }, []);
+  const searchChats = useCallback((query, projectIds) => api.searchChats({ query, projectIds }), []);
   const voice = useVoiceInput({
     onTranscript: (transcript) => {
       const area = editor.current;
@@ -171,7 +173,6 @@ export function App() {
     },
   });
   const dictationSendMode = dictationSubmitMode({ phase: voice.phase, pendingSend: voice.sendPending });
-  const dictationCopy = dictationSubmitCopy({ mode: dictationSendMode, phase: voice.phase });
   const dictationShortcut = modLabel === '⌘' ? '⌘⇧D' : 'Ctrl+Shift+D';
   const thread = state.current;
   const activeAgent = state.activeAgent ?? null;
@@ -187,6 +188,9 @@ export function App() {
     : null;
   const activeQuestion = questionProgress?.activeQuestion ?? null;
   const questionActive = Boolean(activeQuestion);
+  const spawnDisabled = viewingAgent || editingQueuedId !== null || sending || voice.sendPending;
+  const spawnActive = spawnMode && !viewingAgent && editingQueuedId === null && !questionActive;
+  const dictationCopy = dictationSubmitCopy({ mode: dictationSendMode, phase: voice.phase, spawnMode: spawnActive });
   const questionResponding = answering || Boolean(pendingForm?.replying);
   const questionChoiceOnly = Boolean(questionActive && activeQuestion.allowCustomAnswer === false);
   const displayedText = questionActive ? (questionProgress.customAnswer ?? '') : text;
@@ -198,7 +202,9 @@ export function App() {
         : 'Type your own answer, or leave this blank to use the selected option'
     : dragging
       ? 'Drop files to attach'
-      : 'Ask anything. @ files, $ skills, / commands';
+      : spawnActive
+        ? 'Tell an agent what to do'
+        : 'Ask anything. @ files, $ skills, / commands';
   const questionActionLabel = !questionActive
     ? ''
     : questionResponding
@@ -281,17 +287,26 @@ export function App() {
     running,
     canSteer: Boolean(state.canSteer),
     followUpBehavior: state.followUpBehavior ?? 'steer',
+    spawnMode: spawnActive,
   });
   const actionLabel =
-    primaryAction === 'steer' ? 'Steer message' : primaryAction === 'queue' ? 'Queue message' : 'Send message';
+    primaryAction === 'spawn'
+      ? 'Spawn agent'
+      : primaryAction === 'steer'
+        ? 'Steer message'
+        : primaryAction === 'queue'
+          ? 'Queue message'
+          : 'Send message';
   const actionTitle =
-    primaryAction === 'steer'
-      ? `Steer message · ${modLabel}+Enter to queue`
-      : primaryAction === 'queue'
-        ? running && state.canSteer
-          ? `Queue message · ${modLabel}+Enter to steer`
-          : 'Queue message'
-        : 'Send message';
+    primaryAction === 'spawn'
+      ? 'Spawn agent'
+      : primaryAction === 'steer'
+        ? `Steer message · ${modLabel}+Enter to queue`
+        : primaryAction === 'queue'
+          ? running && state.canSteer
+            ? `Queue message · ${modLabel}+Enter to steer`
+            : 'Queue message'
+          : 'Send message';
   const hasContent = Boolean(text.trim() || attachments.length);
   const voiceSendVisible = dictationSendMode === 'queue' || dictationSendMode === 'pending';
   const sendDisabled =
@@ -1050,6 +1065,10 @@ export function App() {
             onReorderChats={sidebar.setChatOrder}
             onOpenSettings={() => openSettings('general')}
             settingsButtonRef={settingsButton}
+            onSearchChats={searchChats}
+            searchHistory={sidebar.searchHistory}
+            onRememberSearch={sidebar.rememberSearch}
+            onClearSearchHistory={sidebar.clearSearchHistory}
           />
         )}
         <div className={'chat-pane' + (grid.gridMode ? ' workspace-mode' : '')}>
