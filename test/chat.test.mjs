@@ -208,6 +208,7 @@ test('turns route events, preserve receipts, and restore sessions from records',
     listener({ type, id, created, data: { sessionID: 'native', ...data } });
   await chat.init();
   await chat.refresh();
+  assert.equal(chat.snapshot().current.titleSource, 'initial');
   shouldReject = true;
   await assert.rejects(chat.send({ text: 'keep this', model }), /rejected/);
   assert.equal(chat.snapshot().current.turns.length, 0);
@@ -420,6 +421,7 @@ test('rename and remove manage chat records', async (t) => {
 
   chat.rename('a', '  Alpha   One  ');
   assert.equal(chat.snapshot().current.title, 'Alpha One');
+  assert.equal(chat.records.find((record) => record.id === 'a').titleSource, 'manual');
   assert.throws(() => chat.rename('a', '   '), /80 characters/);
   assert.throws(() => chat.rename('missing', 'x'), /unavailable/);
 

@@ -50,7 +50,7 @@ export class Store {
   listProjects() {
     return this.db
       .prepare(
-        'SELECT id, title, workspace_root, created, updated FROM projects WHERE deleted_at IS NULL ORDER BY updated DESC, rowid DESC',
+        'SELECT id, title, workspace_root, created, updated FROM projects WHERE deleted_at IS NULL ORDER BY created DESC, rowid DESC',
       )
       .all()
       .map(hydrateProject);
@@ -108,7 +108,7 @@ export class Store {
   load() {
     const projects = this.listProjects();
     const projectsById = new Map(projects.map((project) => [project.id, project]));
-    const rows = this.db.prepare('SELECT * FROM chats ORDER BY updated DESC, rowid DESC').all();
+    const rows = this.db.prepare('SELECT * FROM chats ORDER BY created DESC, rowid DESC').all();
     const items = this.db.prepare('SELECT data FROM items WHERE turn_id = ? ORDER BY position');
     const turns = this.db.prepare('SELECT * FROM turns WHERE chat_id = ? ORDER BY position');
     const queued = this.db.prepare(
@@ -123,6 +123,7 @@ export class Store {
         title: row.title,
         summary: row.summary ?? '',
         summaryUpdated: row.summary_updated ?? null,
+        titleSource: row.title_source ?? 'manual',
         updated: row.updated,
         created: row.created ?? row.updated,
         turns: [],
@@ -201,14 +202,17 @@ export class Store {
     const project = this.getProject(chat.projectId);
     if (!project) throw new Error('Chat requires a project.');
     const directory = project.workspaceRoot;
+    const titleSource =
+      chat.titleSource === 'initial' || chat.titleSource === 'generated' ? chat.titleSource : 'manual';
     this.db
       .prepare(
-        `INSERT INTO chats (id, project_id, directory, title, summary, summary_updated, updated, created, parent_chat_id, session, selection, permission, queue_held)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chats (id, project_id, directory, title, title_source, summary, summary_updated, updated, created, parent_chat_id, session, selection, permission, queue_held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            project_id = excluded.project_id,
            directory = excluded.directory,
            title = excluded.title,
+           title_source = excluded.title_source,
            summary = excluded.summary,
            summary_updated = excluded.summary_updated,
            updated = excluded.updated,
@@ -224,6 +228,7 @@ export class Store {
         project.id,
         directory,
         chat.title,
+        titleSource,
         typeof chat.summary === 'string' && chat.summary ? chat.summary : null,
         Number.isFinite(chat.summaryUpdated) ? chat.summaryUpdated : null,
         chat.updated,

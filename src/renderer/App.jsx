@@ -1126,6 +1126,7 @@ export function App() {
             onAddProject={addProject}
             onDeleteProject={deleteProject}
             onRenameChat={renameChat}
+            onRegenerateTitle={regenerateThreadTitle}
             onRemoveChat={removeChat}
             onSetScope={sidebar.setScopeProjectIds}
             onToggleScope={sidebar.toggleScopeProject}

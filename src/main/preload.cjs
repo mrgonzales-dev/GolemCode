@@ -43,6 +43,9 @@ contextBridge.exposeInMainWorld('golem', {
   app: {
     info: () => call('app:info'),
   },
+  usage: {
+    summary: (input) => call('usage:summary', input),
+  },
   voice: {
     status: () => call('voice:status'),
     update: (input) => call('voice:update', input),

@@ -174,10 +174,6 @@ function removeSessions(chat, records) {
   }
 }
 
-export function sortProjects(chat) {
-  chat.projects.sort((left, right) => right.updated - left.updated || right.created - left.created);
-}
-
 export function listProjects(chat) {
   return chat.projects;
 }
@@ -233,6 +229,7 @@ export function deleteProject(chat, id, { force = false } = {}) {
     chat.releaseMcp?.(entry.id);
     chat.cancelIdleSummary?.(entry.id);
     chat.summaryRegenerations?.delete(entry.id);
+    chat.titleRegenerations?.delete(entry.id);
   }
   chat.records = chat.records.filter((entry) => entry.projectId !== id);
   chat.agents = (chat.agents ?? []).filter((agent) => !chatIds.has(agent.parentId));
@@ -333,6 +330,8 @@ export function removeChat(chat, id) {
     chat.cancelIdleSummary?.(id);
     chat.summaryRegenerations?.delete(id);
     for (const agent of agents) chat.releaseMcp?.(agent.id);
+    chat.titleRegenerations?.delete(id);
+    for (const agent of agents) chat.titleRegenerations?.delete(agent.id);
     const [removed] = chat.records.splice(index, 1);
     chat.agents = (chat.agents ?? []).filter((agent) => agent.parentId !== id);
     removeSessions(chat, agents);

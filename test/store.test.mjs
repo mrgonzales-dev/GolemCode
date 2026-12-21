@@ -28,7 +28,7 @@ function addProject(store, workspaceRoot = '/w', title = 'Workspace', overrides 
   return project;
 }
 
-test('store creates schema v6, is private, and round-trips project and chat metadata', async (t) => {
+test('store creates schema v7, is private, and round-trips project and chat metadata', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
   const one = addProject(store, '/work/one', 'One', { updated: 10 });
@@ -38,6 +38,7 @@ test('store creates schema v6, is private, and round-trips project and chat meta
     projectId: one.id,
     directory: one.workspaceRoot,
     title: 'Alpha',
+    titleSource: 'initial',
     summary: 'The user is fixing login.',
     summaryUpdated: 350,
     updated: 200,
@@ -50,6 +51,7 @@ test('store creates schema v6, is private, and round-trips project and chat meta
     projectId: two.id,
     directory: two.workspaceRoot,
     title: 'Beta',
+    titleSource: 'bogus',
     updated: 100,
   });
   assert.throws(() => store.saveChat({ id: 'orphan', directory: '/w', title: 'O', updated: 1 }), /requires a project/);
@@ -60,7 +62,7 @@ test('store creates schema v6, is private, and round-trips project and chat meta
   const mode = (await stat(path)).mode & 0o777;
   assert.equal(mode, 0o600);
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 7);
   raw.close();
 
   store = new Store(path);
@@ -84,6 +86,8 @@ test('store creates schema v6, is private, and round-trips project and chat meta
   assert.deepEqual(loaded.records[0].selection, { providerID: 'p', id: 'm', variant: 'high' });
   assert.equal(loaded.records[0].session, 'ses_1');
   assert.equal(loaded.records[0].permission, 'supervised');
+  assert.equal(loaded.records[0].titleSource, 'initial');
+  assert.equal(loaded.records[1].titleSource, 'manual');
   assert.equal(loaded.records[0].summary, 'The user is fixing login.');
   assert.equal(loaded.records[0].summaryUpdated, 350);
   assert.equal(loaded.records[1].summary, '');
@@ -91,6 +95,11 @@ test('store creates schema v6, is private, and round-trips project and chat meta
   assert.equal(loaded.records[1].session, undefined);
   assert.equal(loaded.records[1].selection, undefined);
   assert.equal(loaded.records[1].permission, undefined);
+  store.saveChat({ ...loaded.records[0], titleSource: 'generated' });
+  store.close();
+
+  store = new Store(path);
+  assert.equal(store.load().records.find((record) => record.id === 'a').titleSource, 'generated');
   store.close();
 });
 
@@ -353,6 +362,55 @@ test('queue items round-trip with attachments and cascade with the chat', async 
   store.close();
 });
 
+test('store keeps projects and chats in creation order when updated changes', async (t) => {
+  const { path } = await tempDb(t);
+  const store = new Store(path);
+  const older = addProject(store, '/older', 'Older', { created: 10, updated: 500 });
+  const newer = addProject(store, '/newer', 'Newer', { created: 20, updated: 20 });
+  store.saveChat({
+    id: 'old-chat',
+    projectId: older.id,
+    directory: older.workspaceRoot,
+    title: 'Old',
+    created: 10,
+    updated: 500,
+  });
+  store.saveChat({
+    id: 'new-chat',
+    projectId: older.id,
+    directory: older.workspaceRoot,
+    title: 'New',
+    created: 20,
+    updated: 20,
+  });
+  assert.deepEqual(
+    store.listProjects().map((project) => project.id),
+    [newer.id, older.id],
+  );
+  assert.deepEqual(
+    store.load().records.map((record) => record.id),
+    ['new-chat', 'old-chat'],
+  );
+  store.saveChat({
+    id: 'old-chat',
+    projectId: older.id,
+    directory: older.workspaceRoot,
+    title: 'Old',
+    created: 10,
+    updated: 999,
+  });
+  store.saveProject({ ...older, updated: 999 });
+  assert.deepEqual(
+    store.listProjects().map((project) => project.id),
+    [newer.id, older.id],
+  );
+  assert.deepEqual(
+    store.load().records.map((record) => record.id),
+    ['new-chat', 'old-chat'],
+  );
+  store.close();
+});
+
 test('project store supports upsert, soft delete, and active-root uniqueness', async (t) => {
   const { path } = await tempDb(t);
   const store = new Store(path);
@@ -364,7 +422,10 @@ test('project store supports upsert, soft delete, and active-root uniqueness', a
   );
   store.saveProject({ ...first, title: 'A2', updated: 30 });
   assert.equal(store.getProject(first.id).title, 'A2');
-  assert.equal(store.listProjects()[0].id, first.id);
+  assert.deepEqual(
+    store.listProjects().map((project) => project.id),
+    [second.id, first.id],
+  );
   assert.throws(() => addProject(store, '/b', 'Duplicate'), /UNIQUE/i);
   assert.equal(store.deleteProject(second.id, 99), true);
   assert.equal(store.deleteProject(second.id, 100), false);
@@ -395,7 +456,7 @@ test('project store supports upsert, soft delete, and active-root uniqueness', a
   reopened.close();
 });
 
-test('opening a v1 database upgrades to v6 without losing transcript', async (t) => {
+test('opening a v1 database upgrades to v7 without losing transcript', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -433,7 +494,7 @@ test('opening a v1 database upgrades to v6 without losing transcript', async (t)
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 7);
   check.close();
   const loaded = store.load();
   const record = loaded.records[0];
@@ -447,6 +508,7 @@ test('opening a v1 database upgrades to v6 without losing transcript', async (t)
   assert.deepEqual(record.queue, []);
   assert.equal(record.summary, '');
   assert.equal(record.summaryUpdated, null);
+  assert.equal(record.titleSource, 'manual');
   assert.equal(record.turns[0].items[0].text, 'reply');
   assert.equal(record.turns[0].resumeAttempts, 0);
   store.saveQueue({
@@ -657,7 +719,7 @@ test('schema v4 saves agents as child chats and cascades parent delete', async (
   raw.close();
 });
 
-test('v3 database upgrades to v6 with parent, summary, and image columns', async (t) => {
+test('v3 database upgrades to v7 with parent, summary, image, and title source columns', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -702,7 +764,7 @@ test('v3 database upgrades to v6 with parent, summary, and image columns', async
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 7);
   const columns = check
     .prepare('PRAGMA table_info(chats)')
     .all()
@@ -711,6 +773,7 @@ test('v3 database upgrades to v6 with parent, summary, and image columns', async
   assert.ok(columns.includes('created'));
   assert.ok(columns.includes('summary'));
   assert.ok(columns.includes('summary_updated'));
+  assert.ok(columns.includes('title_source'));
   check.close();
   const loaded = store.load();
   assert.equal(loaded.records.length, 1);

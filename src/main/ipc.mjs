@@ -2,7 +2,7 @@ import { app, dialog, ipcMain, shell } from 'electron';
 import { externalUrl } from './links.mjs';
 import { pickFiles } from './files.mjs';
 
-export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, trustedUrl }) {
+export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsage, trustedUrl }) {
   const handle = (name, action) => {
     ipcMain.handle(name, async (event, value) => {
       if (event.sender !== getWindow()?.webContents || event.senderFrame?.url !== trustedUrl) {
@@ -70,6 +70,9 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, trusted
     electronVersion: process.versions.electron,
     opencodeVersion: getChat().version ?? null,
   }));
+  handle('usage:summary', (input) =>
+    getUsage().summary(input && typeof input === 'object' && !Array.isArray(input) ? input : {}),
+  );
   handle('voice:status', () => getSpeech().status());
   handle('voice:update', (input) => getSpeech().update(input));
   handle('voice:download', (modelId) => getSpeech().startDownload(modelId));
