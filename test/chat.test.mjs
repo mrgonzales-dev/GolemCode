@@ -423,3 +423,70 @@ test('storage write failures set storageError and clear on the next success', as
   assert.equal(chat.snapshot().storageError, undefined);
   chat.close();
 });
+
+test('persists completed items mid-turn and restores them stopped after an abrupt close', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const model = { providerID: 'test', id: 'demo' };
+  const chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  await chat.refresh();
+  let listener;
+  chat.adapter.connectEvents = async (fn) => {
+    listener = fn;
+    return { close() {} };
+  };
+  await chat.send({ text: 'work', model });
+  const event = (type, data) => listener({ type, id: crypto.randomUUID(), data: { sessionID: 'native', ...data } });
+  event('session.execution.started', {});
+  event('session.text.ended', { assistantMessageID: 'a', ordinal: 0, text: 'partial answer' });
+  event('session.tool.input.started', { id: 'c1', name: 'bash' });
+  event('session.tool.called', { id: 'c1', input: { command: 'ls' } });
+  event('session.tool.success', { id: 'c1', content: [{ type: 'text', text: 'file.js\n' }] });
+  event('permission.asked', { id: 'p1', action: 'shell', resources: ['ls'], save: [] });
+  chat.close();
+
+  const restored = new Chat(adapterStub, path, dir);
+  await restored.init();
+  const turn = restored.snapshot().current.turns[0];
+  assert.equal(turn.status, 'stopped');
+  assert.equal(turn.error, 'GolemCode closed before this turn finished.');
+  assert.deepEqual(
+    turn.items.map((item) => item.id),
+    ['a:0', 'tool:native:c1', 'p1'],
+  );
+  assert.equal(turn.items[0].text, 'partial answer');
+  assert.equal(turn.items[1].output, 'file.js\n');
+  assert.equal(turn.items[2].status, 'stopped');
+  restored.close();
+});
+
+test('streaming text deltas are not persisted before they end', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const model = { providerID: 'test', id: 'demo' };
+  const chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  await chat.refresh();
+  let listener;
+  chat.adapter.connectEvents = async (fn) => {
+    listener = fn;
+    return { close() {} };
+  };
+  await chat.send({ text: 'work', model });
+  listener({ type: 'session.execution.started', id: 'e1', data: { sessionID: 'native' } });
+  listener({
+    type: 'session.text.delta',
+    id: 'e2',
+    data: { sessionID: 'native', assistantMessageID: 'b', ordinal: 0, delta: 'typing' },
+  });
+  chat.close();
+  const restored = new Chat(adapterStub, path, dir);
+  await restored.init();
+  const turn = restored.snapshot().current.turns[0];
+  assert.equal(turn.status, 'stopped');
+  assert.equal(turn.items.length, 0);
+  restored.close();
+});

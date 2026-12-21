@@ -414,6 +414,7 @@ export class Chat {
       }
       if (type.endsWith('.ended') && typeof data.text === 'string') item.text = data.text;
       else if (typeof data.delta === 'string') item.text += data.delta;
+      if (type === 'session.text.ended' && run.accepted) this.persistItem(run.turn, item);
     } else if (root && type.startsWith('session.reasoning.') && typeof data.assistantMessageID === 'string') {
       const id = 'reasoning:' + data.assistantMessageID + ':' + data.ordinal;
       let item = items.find((item) => item.id === id);
@@ -425,6 +426,7 @@ export class Chat {
         if (typeof data.text === 'string') item.text = data.text;
         item.status = 'completed';
         item.finished = event.created ?? Date.now();
+        if (run.accepted) this.persistItem(run.turn, item);
       } else if (type === 'session.reasoning.delta' && typeof data.delta === 'string') item.text += data.delta;
     } else if (type.startsWith('session.tool.') && data.id) {
       const id = 'tool:' + session + ':' + data.id;
@@ -433,23 +435,26 @@ export class Chat {
         if (data.name === 'question') return;
         item = { id, kind: 'tool', name: data.name || 'Tool', status: 'running' };
         items.push(item);
+        if (run.accepted) this.persistItem(run.turn, item);
+      } else {
+        if (!item) return;
+        if (type === 'session.tool.called') {
+          if (data.input !== undefined) item.input = data.input;
+        } else if (type === 'session.tool.input.ended') {
+          if (item.input === undefined) item.input = data.text;
+        } else if (type === 'session.tool.success') {
+          item.status = 'completed';
+          item.output = toolOutput(data.content);
+        } else if (type === 'session.tool.failed') {
+          item.status = 'failed';
+          item.error = typeof data.error?.message === 'string' ? data.error.message : 'Tool failed';
+          const partial = toolOutput(data.content);
+          if (partial) item.output = partial;
+        } else return;
+        if (run.accepted) this.persistItem(run.turn, item);
       }
-      if (!item) return;
-      if (type === 'session.tool.called') {
-        if (data.input !== undefined) item.input = data.input;
-      } else if (type === 'session.tool.input.ended') {
-        if (item.input === undefined) item.input = data.text;
-      } else if (type === 'session.tool.success') {
-        item.status = 'completed';
-        item.output = toolOutput(data.content);
-      } else if (type === 'session.tool.failed') {
-        item.status = 'failed';
-        item.error = typeof data.error?.message === 'string' ? data.error.message : 'Tool failed';
-        const partial = toolOutput(data.content);
-        if (partial) item.output = partial;
-      } else return;
     } else if (type === 'permission.asked') {
-      items.push({
+      const item = {
         id: data.id,
         kind: 'permission',
         session,
@@ -457,13 +462,20 @@ export class Chat {
         resources: data.resources ?? [],
         save: data.save ?? [],
         status: 'pending',
-      });
+      };
+      items.push(item);
+      if (run.accepted) this.persistItem(run.turn, item);
     } else if (type === 'form.created') {
       const form = data.form;
-      items.push({ id: form.id, kind: 'form', session, fields: form.fields, name: form.title, status: 'pending' });
+      const item = { id: form.id, kind: 'form', session, fields: form.fields, name: form.title, status: 'pending' };
+      items.push(item);
+      if (run.accepted) this.persistItem(run.turn, item);
     } else if (['permission.replied', 'form.replied', 'form.cancelled'].includes(type)) {
       const item = items.find((item) => item.id === (data.requestID ?? data.id));
-      if (item) item.status = type === 'form.cancelled' || data.reply === 'reject' ? 'declined' : 'completed';
+      if (item) {
+        item.status = type === 'form.cancelled' || data.reply === 'reject' ? 'declined' : 'completed';
+        if (run.accepted) this.persistItem(run.turn, item);
+      }
     } else return;
     // Deltas are frequent. Renderer updates are coalesced by the window transport.
     if (run.accepted) this.emit();
