@@ -2,7 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, MoreHorizontal, Plus } from 'lucide-react';
 import { projectMonogram } from '../../lib/projectSidebar.js';
 
-export function ProjectFolderRow({ project, expanded, chatCount, busy, onToggle, onNewChat, onRename, onDelete }) {
+export function ProjectFolderRow({
+  project,
+  expanded,
+  active,
+  chatCount,
+  busy,
+  onToggle,
+  onNewChat,
+  onRename,
+  onDelete,
+}) {
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(project.title);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -35,7 +45,7 @@ export function ProjectFolderRow({ project, expanded, chatCount, busy, onToggle,
   };
 
   return (
-    <div className="project-header" ref={headerRef}>
+    <div className={'project-header' + (active ? ' active' : '')} ref={headerRef}>
       {editing ? (
         <div className="project-edit-row">
           <span className="project-monogram" aria-hidden="true">

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { isProjectDraft } from './projects.mjs';
 
 export function persistQueue(chat, chatRecord = chat.current) {
+  if (isProjectDraft(chat, chatRecord.id)) return;
   chat.persist((store) => store.saveQueue(chatRecord));
 }
 

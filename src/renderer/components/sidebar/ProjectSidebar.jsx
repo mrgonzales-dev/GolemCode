@@ -138,6 +138,7 @@ export function ProjectSidebar({
                 <ProjectFolderRow
                   project={project}
                   expanded={expanded}
+                  active={project.id === currentProjectId}
                   chatCount={chats.length + (draft ? 1 : 0)}
                   busy={busy}
                   onToggle={() => onToggleProject(project.id)}
@@ -217,6 +218,7 @@ export function ProjectSidebar({
       {deleteTarget && (
         <ConfirmDialog
           title="Delete project?"
+          busy={busy}
           message={
             deleteTarget.chatCount > 0
               ? `This removes the project and ${deleteTarget.chatCount === 1 ? '1 chat' : deleteTarget.chatCount + ' chats'} from GolemCode. The folder on disk is not changed.`

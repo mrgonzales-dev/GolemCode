@@ -401,9 +401,17 @@ export function App() {
     }
     setSending(true);
     await run(async () => {
-      if (id === 'clear') await startNewChat(state.currentProjectId);
-      else await api.compact({ id: selected.id, providerID: selected.providerID, variant });
-      if (!palette) draft('', []);
+      if (id === 'clear') {
+        const previousId = state.current?.id;
+        const nextId = await startNewChat(state.currentProjectId);
+        if (previousId) drafts.current.delete(previousId);
+        if (nextId) drafts.current.delete(nextId);
+        setText('');
+        setAttachments([]);
+      } else {
+        await api.compact({ id: selected.id, providerID: selected.providerID, variant });
+        if (!palette) draft('', []);
+      }
       dismissCommands(true);
     });
     setSending(false);
@@ -433,11 +441,13 @@ export function App() {
   }
 
   async function startNewChat(projectId) {
-    if (!projectId) return;
+    if (!projectId) return null;
     sidebar.revealProject(projectId);
     sidebar.expandProject(projectId);
     if (sidebar.isNarrow) sidebar.closeOverlay();
     await api.projects.newChat(projectId);
+    const next = await api.snapshot();
+    return next.current?.id ?? null;
   }
 
   function startSidebarNewChat(projectId) {
@@ -457,12 +467,14 @@ export function App() {
     void run(async () => {
       const path = await api.projects.pickFolder();
       if (!path) return;
+      if ((await api.snapshot()).busy) return;
       const result = await api.projects.create({ workspaceRoot: path });
       const projectId = result.project.id;
-      sidebar.expandProject(projectId);
-      sidebar.revealProject(projectId);
+      if ((await api.snapshot()).busy) return;
       if (result.created) await api.projects.newChat(projectId);
       else await api.projects.open(projectId);
+      sidebar.expandProject(projectId);
+      sidebar.revealProject(projectId);
       if (sidebar.isNarrow) sidebar.closeOverlay();
     });
   }
@@ -473,10 +485,16 @@ export function App() {
 
   function deleteProject(id, chatCount) {
     return run(async () => {
+      const wasCurrentProject = state.currentProjectId === id;
+      const removedChatIds = [
+        ...(state.history ?? []).filter((chatRecord) => chatRecord.projectId === id).map((chatRecord) => chatRecord.id),
+        ...(state.drafts ?? []).filter((draft) => draft.projectId === id).map((draft) => draft.id),
+      ];
       await api.projects.remove({ id, force: chatCount > 0 });
+      for (const chatId of removedChatIds) drafts.current.delete(chatId);
       sidebar.forgetProject(id);
       const next = await api.snapshot();
-      sidebar.revealProject(next.currentProjectId);
+      if (wasCurrentProject) sidebar.revealProject(next.currentProjectId);
     });
   }
 
@@ -486,10 +504,11 @@ export function App() {
 
   function removeChat(id) {
     return run(async () => {
-      drafts.current.delete(id);
+      const wasCurrent = state.current?.id === id;
       await api.remove(id);
+      drafts.current.delete(id);
       const next = await api.snapshot();
-      sidebar.revealProject(next.currentProjectId);
+      if (wasCurrent) sidebar.revealProject(next.currentProjectId);
     });
   }
 
@@ -507,12 +526,15 @@ export function App() {
     <div
       className={'shell' + (!current?.turns.length ? ' shell-empty' : '')}
       onKeyDown={(event) => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b' && !event.altKey) {
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b') {
+          if (event.repeat) return;
           event.preventDefault();
           sidebar.toggleSidebar();
           return;
         }
-        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === '/' && !event.nativeEvent.isComposing) {
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === '/') {
+          if (event.repeat) return;
           event.preventDefault();
           setPickerOpen(false);
           setMenuOpen(false);
@@ -530,9 +552,9 @@ export function App() {
             menuButton.current?.querySelector('button')?.focus();
           }
         }
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'n') {
           event.preventDefault();
-          if (!busy) void run(() => startNewChat(state.currentProjectId));
+          if (!event.repeat && !busy) void run(() => startNewChat(state.currentProjectId));
         }
       }}
     >

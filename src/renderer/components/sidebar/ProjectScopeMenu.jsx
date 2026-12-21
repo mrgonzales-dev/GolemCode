@@ -61,6 +61,7 @@ export function ProjectScopeMenu({
         className="sidebar-scope-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-label={'Project scope: ' + label}
         title={label}
         onClick={() => setOpen((value) => !value)}
       >

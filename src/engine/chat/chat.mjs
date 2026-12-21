@@ -11,6 +11,7 @@ import {
   deleteProject,
   forgetProjectDraft,
   hydrateLoaded,
+  isProjectDraft,
   listProjects,
   newChat,
   openChat,
@@ -166,6 +167,7 @@ export class Chat {
   }
 
   persistChat(chat = this.current) {
+    if (isProjectDraft(this, chat.id)) return;
     this.persist((store) => store.saveChat(chat));
   }
 

@@ -173,6 +173,13 @@
   background: var(--hover);
   color: var(--primary);
 }
+.project-header.active .project-name {
+  color: var(--primary);
+}
+.project-header.active .project-monogram {
+  border-color: var(--accent);
+  color: var(--primary);
+}
 .project-chevron {
   color: var(--soft);
   transition: transform 0.12s ease;
@@ -543,4 +550,11 @@
   border-color: var(--accent);
   background: var(--hover);
   color: var(--primary);
+}
+
+@media (hover: none) {
+  .project-actions,
+  .sidebar-row-actions {
+    opacity: 1;
+  }
 }

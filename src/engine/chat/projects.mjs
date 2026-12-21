@@ -96,6 +96,14 @@ export function forgetProjectDraft(chat, chatId) {
   }
 }
 
+export function isProjectDraft(chat, chatId) {
+  if (!chat.projectDrafts) return false;
+  for (const draft of chat.projectDrafts.values()) {
+    if (draft.id === chatId) return true;
+  }
+  return false;
+}
+
 export function projectDraftsForSnapshot(chat) {
   if (!chat.projectDrafts) return [];
   const activeProjects = new Set(chat.projects.map((project) => project.id));
@@ -108,19 +116,34 @@ export function projectDraftsForSnapshot(chat) {
 export function hydrateLoaded(chat, data) {
   chat.projectDrafts = new Map();
   chat.projects = Array.isArray(data.projects) ? data.projects : [];
-  chat.records = data.records ?? [];
+  const loadedRecords = data.records ?? [];
+  const staleDraftRecords = [];
+  chat.records = loadedRecords.filter((record) => {
+    if (record.title === 'New chat' && (record.turns?.length ?? 0) === 0) {
+      staleDraftRecords.push(record);
+      return false;
+    }
+    return true;
+  });
   if (chat.projects.length === 0) {
     if (data.defaultDirectory) chat.defaultDirectory = data.defaultDirectory;
     const project = ensureDefaultProject(chat);
     chat.currentProjectId = project.id;
   } else {
     if (data.defaultDirectory) chat.defaultDirectory = data.defaultDirectory;
-    const currentChat = chat.records.find((entry) => entry.id === data.currentId);
+    const currentRecord = loadedRecords.find((entry) => entry.id === data.currentId);
     const project =
       chat.projects.find((entry) => entry.id === data.currentProjectId) ??
-      chat.projects.find((entry) => entry.id === currentChat?.projectId) ??
+      chat.projects.find((entry) => entry.id === currentRecord?.projectId) ??
       chat.projects[0];
     chat.currentProjectId = project.id;
+  }
+  for (const record of staleDraftRecords) {
+    const project = chat.projects.find((entry) => entry.id === record.projectId);
+    if (!project) continue;
+    record.directory = project.workspaceRoot;
+    if (!chat.projectDrafts.has(project.id)) chat.projectDrafts.set(project.id, record);
+    chat.persist((store) => store.deleteChat(record.id));
   }
   const persistedCurrent = chat.records.find((entry) => entry.id === data.currentId);
   if (persistedCurrent) {
@@ -308,6 +331,7 @@ export function removeChat(chat, id) {
   if (!draftEntry) throw new Error('Chat is unavailable.');
   const [projectId] = draftEntry;
   chat.projectDrafts.delete(projectId);
+  chat.persist((store) => store.deleteChat(id));
   if (!isCurrent) {
     chat.emit();
     return;

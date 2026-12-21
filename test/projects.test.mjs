@@ -519,3 +519,85 @@ test('newChat refuses while a run or recovery is pending', async (t) => {
   chat.run = undefined;
   chat.close();
 });
+
+test('changing model or permission on a draft does not persist it into history', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const chat = new Chat(projectAdapter().adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  const draftId = chat.snapshot().current.id;
+  chat.pick(model);
+  await chat.setPermission('supervised');
+  assert.equal(chat.snapshot().current.id, draftId);
+  chat.close();
+
+  const raw = new Store(path);
+  assert.equal(raw.load().records.length, 0);
+  raw.close();
+
+  const reopened = new Chat(projectAdapter().adapter, path, dir);
+  await reopened.init();
+  const snapshot = reopened.snapshot();
+  assert.equal(snapshot.history.length, 0);
+  assert.equal(snapshot.drafts.length, 1);
+  assert.equal(snapshot.current.id, snapshot.drafts[0].id);
+  reopened.close();
+});
+
+test('hydrate turns stale persisted New chat rows into drafts and removes history rows', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const store = new Store(path);
+  const project = {
+    id: crypto.randomUUID(),
+    title: 'Work',
+    workspaceRoot: dir,
+    created: 1,
+    updated: 1,
+  };
+  store.saveProject(project);
+  store.saveChat({
+    id: 'stale-draft',
+    projectId: project.id,
+    directory: dir,
+    title: 'New chat',
+    updated: 5,
+    turns: [],
+  });
+  store.setCurrent('stale-draft');
+  store.setCurrentProject(project.id);
+  store.close();
+
+  const chat = new Chat(projectAdapter().adapter, path, dir);
+  await chat.init();
+  const snapshot = chat.snapshot();
+  assert.equal(snapshot.history.length, 0);
+  assert.equal(snapshot.drafts.length, 1);
+  assert.equal(snapshot.drafts[0].id, 'stale-draft');
+  assert.equal(snapshot.current.id, 'stale-draft');
+  const check = new Store(path);
+  assert.equal(check.load().records.length, 0);
+  check.close();
+  chat.close();
+});
+
+test('removing a draft deletes any backing chat row', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const chat = new Chat(projectAdapter().adapter, path, dir);
+  await chat.init();
+  const draftId = chat.snapshot().current.id;
+  chat.store.saveChat(chat.current);
+  chat.remove(draftId);
+  assert.notEqual(chat.snapshot().current.id, draftId);
+  const check = new Store(path);
+  assert.equal(check.load().records.length, 0);
+  check.close();
+  assert.equal(chat.snapshot().drafts.length, 1);
+  assert.notEqual(chat.snapshot().drafts[0].id, draftId);
+  chat.close();
+});
