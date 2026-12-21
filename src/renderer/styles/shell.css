@@ -56,17 +56,32 @@
 .icon-button:disabled {
   color: var(--soft);
 }
+.titlebar-end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  padding-right: 4px;
+}
 .window-controls {
   display: flex;
   align-items: center;
   justify-content: end;
   height: 100%;
-  padding-right: 4px;
+  padding-right: 0;
   gap: 1px;
 }
 .window-controls button {
   width: 32px;
   height: 27px;
+}
+.titlebar-end .right-panel-toggle {
+  width: 32px;
+  height: 27px;
+}
+.right-panel-toggle[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--primary);
 }
 .window-controls .close-window:hover {
   background: var(--secondary);

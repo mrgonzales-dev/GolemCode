@@ -15,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import { AgentBar } from './components/AgentBar.jsx';
-import { AgentsCard } from './components/AgentsCard.jsx';
 import { BrailleSpinner } from './components/BrailleSpinner.jsx';
 import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './components/ComposerVoice.jsx';
 import { IconButton } from './components/IconButton.jsx';
@@ -27,10 +26,12 @@ import { SettingsDialog } from './components/settings/SettingsDialog.jsx';
 import { VoiceSettings } from './components/settings/VoiceSettings.jsx';
 import { QueuedMessages } from './components/QueuedMessages.jsx';
 import { QuestionPanel } from './components/QuestionPanel.jsx';
+import { RightPanel } from './components/RightPanel.jsx';
 import { SlashCommandMenu } from './components/SlashCommandMenu.jsx';
 import { TimelineMinimap } from './components/TimelineMinimap.jsx';
 import { TitleBar } from './components/TitleBar.jsx';
 import { TurnView } from './components/TurnView.jsx';
+import { useRightPanelState } from './hooks/useRightPanelState.js';
 import { useSidebarState } from './hooks/useSidebarState.js';
 import { useVoiceInput } from './hooks/useVoiceInput.js';
 import { resolveComposerDispatch } from './lib/composerDispatch.js';
@@ -64,6 +65,7 @@ export function App() {
     agentPoke: { enabled: true, autoStart: true },
   });
   const sidebar = useSidebarState();
+  const rightPanel = useRightPanelState();
   const sidebarRevealProject = sidebar.revealProject;
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -704,6 +706,7 @@ export function App() {
           query,
           model: { id: selected.id, providerID: selected.providerID, variant },
         });
+        rightPanel.setRightPanelOpen(true);
         if (draftId) drafts.current.delete(draftId);
         setText('');
         setAttachments([]);
@@ -928,6 +931,8 @@ export function App() {
         onToggleSidebar={sidebar.toggleSidebar}
         onOpenSettings={() => openSettings('general')}
         settingsButtonRef={settingsButton}
+        rightPanelOpen={rightPanel.rightPanelOpen}
+        onToggleRightPanel={rightPanel.toggleRightPanel}
         onMinimize={() => void api.window('minimize')}
         onMaximize={() => void api.window('maximize')}
         onClose={() => void api.window('close')}
@@ -1471,16 +1476,17 @@ export function App() {
               )}
             </div>
           </footer>
-          <AgentsCard
-            agents={state.agents ?? []}
-            selectedAgentId={state.selectedAgentId ?? null}
-            handoffAgentId={handoffAgentId}
-            onSelect={(id) => void run(() => api.agents.select(id))}
-            onStop={(id) => void run(() => api.agents.stop(id))}
-            onHandoff={(id) => void handoffAgent(id)}
-            onRemove={(id) => void run(() => api.agents.remove(id))}
-          />
         </div>
+        <RightPanel
+          open={rightPanel.rightPanelOpen}
+          agents={state.agents ?? []}
+          selectedAgentId={state.selectedAgentId ?? null}
+          handoffAgentId={handoffAgentId}
+          onSelect={(id) => void run(() => api.agents.select(id))}
+          onStop={(id) => void run(() => api.agents.stop(id))}
+          onHandoff={(id) => handoffAgent(id)}
+          onRemove={(id) => void run(() => api.agents.remove(id))}
+        />
       </div>
     </div>
   );

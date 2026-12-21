@@ -1,4 +1,4 @@
-import { Minus, PanelLeft, Square, X } from 'lucide-react';
+import { Minus, PanelLeft, PanelRight, Square, X } from 'lucide-react';
 import { IconButton } from './IconButton.jsx';
 
 export function TitleBar({
@@ -6,6 +6,8 @@ export function TitleBar({
   onToggleSidebar,
   onOpenSettings,
   settingsButtonRef,
+  rightPanelOpen,
+  onToggleRightPanel,
   onMinimize,
   onMaximize,
   onClose,
@@ -36,16 +38,27 @@ export function TitleBar({
           GOLEM CODE
         </button>
       </div>
-      <div className="window-controls">
-        <IconButton label="Minimize" onClick={onMinimize}>
-          <Minus size={15} />
+      <div className="titlebar-end">
+        <IconButton
+          label="Toggle right panel"
+          className="right-panel-toggle"
+          aria-pressed={rightPanelOpen}
+          data-right-panel-toggle="true"
+          onClick={onToggleRightPanel}
+        >
+          <PanelRight size={15} aria-hidden="true" />
         </IconButton>
-        <IconButton label="Maximize or restore" onClick={onMaximize}>
-          <Square size={11} />
-        </IconButton>
-        <IconButton label="Close window" className="close-window" onClick={onClose}>
-          <X size={15} />
-        </IconButton>
+        <div className="window-controls">
+          <IconButton label="Minimize" onClick={onMinimize}>
+            <Minus size={15} />
+          </IconButton>
+          <IconButton label="Maximize or restore" onClick={onMaximize}>
+            <Square size={11} />
+          </IconButton>
+          <IconButton label="Close window" className="close-window" onClick={onClose}>
+            <X size={15} />
+          </IconButton>
+        </div>
       </div>
     </header>
   );
