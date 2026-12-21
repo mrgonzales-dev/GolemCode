@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Folder, FolderPlus, ListFilter } from 'lucide-react';
-import { projectMonogram } from '../../lib/projectSidebar.js';
 
 export function ProjectScopeMenu({
   projects,
@@ -102,9 +101,6 @@ export function ProjectScopeMenu({
                   }
                 }}
               >
-                <span className="project-monogram scope-monogram" aria-hidden="true">
-                  {projectMonogram(project.title)}
-                </span>
                 <span className="scope-item-label">{project.title}</span>
                 {checked && <Check size={14} className="scope-check" aria-hidden="true" />}
               </button>

@@ -11,12 +11,7 @@ import {
   toggleCollapsedProject,
   toggleScopeProject,
 } from '../src/renderer/lib/sidebarPreferences.js';
-import {
-  buildProjectSidebar,
-  draftPreviewText,
-  normalizeScopeProjectIds,
-  projectMonogram,
-} from '../src/renderer/lib/projectSidebar.js';
+import { buildProjectSidebar, draftPreviewText, normalizeScopeProjectIds } from '../src/renderer/lib/projectSidebar.js';
 
 test('sidebar width clamps and defaults safely', () => {
   assert.equal(clampSidebarWidth(150), 200);
@@ -174,10 +169,4 @@ test('draftPreviewText prefers live current draft, then cached draft, then attac
   );
   assert.equal(draftPreviewText(draft, { currentId: 'other', cachedDrafts: new Map() }), 'New chat');
   assert.equal(draftPreviewText(null), 'New chat');
-});
-
-test('projectMonogram derives short uppercase initials', () => {
-  assert.equal(projectMonogram('My App'), 'MA');
-  assert.equal(projectMonogram('GolemCode'), 'GO');
-  assert.equal(projectMonogram('  '), 'P');
 });

@@ -1,5 +1,4 @@
 import { ChevronDown, Plus, Trash2 } from 'lucide-react';
-import { projectMonogram } from '../../lib/projectSidebar.js';
 
 export function ProjectFolderRow({ project, expanded, active, chatCount, busy, onToggle, onNewChat, onDelete }) {
   return (
@@ -12,9 +11,6 @@ export function ProjectFolderRow({ project, expanded, active, chatCount, busy, o
         onClick={onToggle}
       >
         <ChevronDown size={13} className={'project-chevron' + (expanded ? '' : ' collapsed')} aria-hidden="true" />
-        <span className="project-monogram" aria-hidden="true">
-          {projectMonogram(project.title)}
-        </span>
         <span className="project-name">{project.title}</span>
         {!expanded && chatCount > 0 && <span className="project-count">{chatCount}</span>}
       </button>

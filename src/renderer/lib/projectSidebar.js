@@ -5,17 +5,6 @@ export function normalizeScopeProjectIds(projects, scopeProjectIds) {
   return valid.length > 0 ? valid : [];
 }
 
-export function projectMonogram(title) {
-  const words = String(title ?? '')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return 'P';
-  const letters =
-    words.length > 1 ? [Array.from(words[0])[0], Array.from(words[1])[0]] : Array.from(words[0]).slice(0, 2);
-  return letters.join('').toUpperCase() || 'P';
-}
-
 export function draftPreviewText(draft, { currentId, currentDraft, cachedDrafts } = {}) {
   if (!draft) return 'New chat';
   const source = draft.id === currentId ? currentDraft : cachedDrafts?.get?.(draft.id);
