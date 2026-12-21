@@ -430,7 +430,12 @@ export function rootRecordFor(chat, rootId) {
   return null;
 }
 
-async function spawnAgentRecord(chat, parent, { query, model, attachments = [], title } = {}, { origin, inheritModel } = {}) {
+async function spawnAgentRecord(
+  chat,
+  parent,
+  { query, model, attachments = [], title } = {},
+  { origin, inheritModel } = {},
+) {
   const cleanQuery = String(query ?? '').trim();
   if (!cleanQuery && !(Array.isArray(attachments) && attachments.length)) {
     throw new Error('Write what the agent should do after /spawn.');

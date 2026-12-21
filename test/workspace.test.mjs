@@ -529,9 +529,7 @@ test('workspace card order follows stable sidebar order when a thread finishes',
     { id: 'newer', projectId: 'p1', title: 'Newer', created: 20, updated: 20, busy: false },
   ];
   const sidebarOrder = (rows) => {
-    const group = buildProjectSidebar({ projects, history: rows }).projects.find(
-      (entry) => entry.project.id === 'p1',
-    );
+    const group = buildProjectSidebar({ projects, history: rows }).projects.find((entry) => entry.project.id === 'p1');
     return group.chats.map((chat) => chat.id);
   };
   const threads = [

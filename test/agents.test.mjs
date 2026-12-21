@@ -1566,9 +1566,7 @@ test('agentStatusForRoot reports status, latest visible result, error, and enfor
       },
     ],
     {
-      extraRoots: [
-        { id: 'other-root', title: 'Other thread', session: 'other-root-session', selection: model },
-      ],
+      extraRoots: [{ id: 'other-root', title: 'Other thread', session: 'other-root-session', selection: model }],
     },
   );
   const harness = makeHarness();
@@ -1592,14 +1590,8 @@ test('agentStatusForRoot reports status, latest visible result, error, and enfor
   assert.equal(failed.latestError, 'boom');
   assert.equal(failed.latestResult, '');
 
-  assert.throws(
-    () => chat.agentStatusForRoot({ parentId: 'root', agentId: 'missing' }),
-    /Agent is unavailable/,
-  );
-  assert.throws(
-    () => chat.agentStatusForRoot({ parentId: 'root', agentId: 'agent-other' }),
-    /Agent is unavailable/,
-  );
+  assert.throws(() => chat.agentStatusForRoot({ parentId: 'root', agentId: 'missing' }), /Agent is unavailable/);
+  assert.throws(() => chat.agentStatusForRoot({ parentId: 'root', agentId: 'agent-other' }), /Agent is unavailable/);
   chat.close();
 });
 
@@ -1630,10 +1622,7 @@ test('cancelAgentForRoot stops only the scoped agent run', async (t) => {
   const again = await chat.cancelAgentForRoot({ parentId: 'root', agentId: 'agent-1' });
   assert.equal(again.status, 'stopped');
   assert.equal(again.cancelled, false);
-  await assert.rejects(
-    chat.cancelAgentForRoot({ parentId: 'other-root', agentId: 'agent-1' }),
-    /Agent is unavailable/,
-  );
+  await assert.rejects(chat.cancelAgentForRoot({ parentId: 'other-root', agentId: 'agent-1' }), /Agent is unavailable/);
   chat.close();
 });
 
