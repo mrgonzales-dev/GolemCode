@@ -43,19 +43,20 @@ export function registerIpc({ getWindow, getChat, getAdapter, trustedUrl }) {
   handle('chat:recover-storage', () => getChat().recoverStorage());
   handle('chat:pick-files', (limit) => pickFiles(getWindow(), limit));
   handle('projects:list', () => getChat().listProjects());
-  handle('projects:create', (input) => getChat().createProject(input));
-  handle('projects:rename', (input) => getChat().renameProject(input?.id, input?.title));
-  handle('projects:delete', (input) => getChat().deleteProject(input?.id, { force: input?.force === true }));
-  handle('projects:open', (id) => getChat().openProject(id));
-  handle('chat:folder', async () => {
+  handle('projects:pick-folder', async () => {
     const chat = getChat();
     if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing workspaces.');
     const result = await dialog.showOpenDialog(getWindow(), {
       defaultPath: chat.current.directory,
       properties: ['openDirectory'],
     });
-    if (!result.canceled && result.filePaths[0] !== chat.current.directory) chat.open(null, result.filePaths[0]);
+    return result.canceled ? null : (result.filePaths[0] ?? null);
   });
+  handle('projects:create', (input) => getChat().createProject(input));
+  handle('projects:new-chat', (projectId) => getChat().newChat(projectId));
+  handle('projects:rename', (input) => getChat().renameProject(input?.id, input?.title));
+  handle('projects:delete', (input) => getChat().deleteProject(input?.id, { force: input?.force === true }));
+  handle('projects:open', (id) => getChat().openProject(id));
   handle('window:control', (action) => {
     const window = getWindow();
     if (action === 'minimize') window.minimize();

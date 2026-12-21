@@ -28,10 +28,11 @@ contextBridge.exposeInMainWorld('golem', {
   rename: (id, title) => call('chat:rename', { id, title }),
   recoverStorage: () => call('chat:recover-storage'),
   pickFiles: (limit) => call('chat:pick-files', limit),
-  folder: () => call('chat:folder'),
   projects: {
     list: () => call('projects:list'),
+    pickFolder: () => call('projects:pick-folder'),
     create: (input) => call('projects:create', input),
+    newChat: (projectId) => call('projects:new-chat', projectId),
     rename: (input) => call('projects:rename', input),
     remove: (input) => call('projects:delete', input),
     open: (id) => call('projects:open', id),
