@@ -11,8 +11,15 @@ export function SidebarDraftRow({ draft, preview, isCurrent, busy, onOpen }) {
         title={busy ? 'Stop the running turn before switching chats' : preview}
         onClick={() => onOpen(draft.id)}
       >
-        <Pencil size={11} className="draft-icon" aria-hidden="true" />
-        <span className="chat-title">{preview}</span>
+        <span className="chat-badge chat-badge-draft" aria-hidden="true">
+          <Pencil size={9} />
+        </span>
+        <span className="chat-row-body">
+          <span className="chat-title">{preview}</span>
+          <span className="chat-meta">
+            <span className="chat-draft-label">Draft</span>
+          </span>
+        </span>
       </button>
     </div>
   );

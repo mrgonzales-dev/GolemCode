@@ -1,6 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
-import { formatDate } from '../../lib/format.js';
+import { formatCreatedAge, formatDate, formatTime, formatWorkingDuration } from '../../lib/format.js';
+
+function CreatedAge({ created }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [created]);
+  return formatCreatedAge(created, now);
+}
+
+function WorkingDuration({ startedAt }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+  return formatWorkingDuration(now - startedAt);
+}
 
 export function SidebarChatRow({
   chat,
@@ -77,6 +95,11 @@ export function SidebarChatRow({
   }
 
   const removeDisabled = busy && isCurrent;
+  const createdAt = chat.created ?? chat.updated;
+  const workingSince = Number.isFinite(chat.workingSince) ? chat.workingSince : chat.updated;
+  const createdTitle = Number.isFinite(Number(createdAt))
+    ? `Created ${formatDate(createdAt)} at ${formatTime(createdAt)}`
+    : undefined;
 
   return (
     <div
@@ -109,8 +132,31 @@ export function SidebarChatRow({
         onDragEnd={onDragEnd}
         onClick={() => onOpen(chat.id)}
       >
-        <span className="chat-title">{chat.title}</span>
-        <time className="chat-time">{formatDate(chat.updated)}</time>
+        <span className={'chat-badge ' + (chat.busy ? 'chat-badge-working' : 'chat-badge-idle')} aria-hidden="true" />
+        <span className="chat-row-body">
+          <span className="chat-title">{chat.title}</span>
+          <span className="chat-meta">
+            {chat.busy ? (
+              <span className="chat-working">
+                <span className="chat-working-label shimmer-text" role="status">
+                  Working
+                </span>
+                {Number.isFinite(workingSince) && (
+                  <span className="chat-working-duration" aria-hidden="true">
+                    <WorkingDuration startedAt={workingSince} />
+                  </span>
+                )}
+              </span>
+            ) : (
+              <>
+                <span className="chat-idle-label">Idle</span>
+                <span className="chat-created" title={createdTitle}>
+                  Created <CreatedAge created={createdAt} />
+                </span>
+              </>
+            )}
+          </span>
+        </span>
       </button>
       <span className="sidebar-row-actions">
         <button

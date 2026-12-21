@@ -273,13 +273,16 @@ export class Chat {
         const run = this.runs.get(id);
         const resuming = Boolean(this.pendingResumes?.has(id));
         const turn = run?.turn;
-        const workingSince = run
-          ? (turn
-              ? (run.resume ? (turn.items?.at(-1)?.created ?? turn.created) : turn.created)
-              : run.startedAt)
-          : resuming
-            ? (record.turns?.at(-1)?.created ?? updated)
-            : null;
+        let workingSince = null;
+        if (run) {
+          workingSince = turn
+            ? run.resume
+              ? (turn.items?.at(-1)?.created ?? turn.created)
+              : turn.created
+            : run.startedAt;
+        } else if (resuming) {
+          workingSince = record.turns?.at(-1)?.created ?? updated ?? null;
+        }
         return {
           id,
           projectId,

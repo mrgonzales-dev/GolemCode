@@ -13,6 +13,7 @@ import {
   toggleScopeProject,
 } from '../src/renderer/lib/sidebarPreferences.js';
 import { buildProjectSidebar, draftPreviewText, normalizeScopeProjectIds } from '../src/renderer/lib/projectSidebar.js';
+import { formatCreatedAge, formatWorkingDuration } from '../src/renderer/lib/format.js';
 
 test('sidebar width clamps and defaults safely', () => {
   assert.equal(clampSidebarWidth(150), 200);
@@ -203,6 +204,46 @@ test('buildProjectSidebar applies saved project and chat order with new items fi
     scoped.projects.map((entry) => entry.project.id),
     ['p1', 'p3'],
   );
+});
+
+test('formatWorkingDuration formats compact working durations', () => {
+  assert.equal(formatWorkingDuration(0), '0s');
+  assert.equal(formatWorkingDuration(-5000), '0s');
+  assert.equal(formatWorkingDuration(Number.NaN), '0s');
+  assert.equal(formatWorkingDuration(42_000), '42s');
+  assert.equal(formatWorkingDuration(5 * 60_000), '5m');
+  assert.equal(formatWorkingDuration(90 * 60_000), '1h 30m');
+});
+
+test('formatCreatedAge shows relative age and date for old chats', () => {
+  const now = Date.UTC(2026, 11, 21, 12, 0, 0);
+  assert.equal(formatCreatedAge(now - 10_000, now), 'just now');
+  assert.equal(formatCreatedAge(now - 5 * 60_000, now), '5m ago');
+  assert.equal(formatCreatedAge(now - 2 * 3600_000, now), '2h ago');
+  assert.equal(formatCreatedAge(now - 3 * 86400_000, now), '3d ago');
+  assert.equal(formatCreatedAge('not-a-date', now), '');
+  assert.notEqual(formatCreatedAge(now - 30 * 86400_000, now), formatCreatedAge(now - 3 * 86400_000, now));
+});
+
+test('buildProjectSidebar preserves working and created metadata for thread rows', () => {
+  const model = buildProjectSidebar({
+    projects: [{ id: 'p1', title: 'Alpha', updated: 100 }],
+    history: [
+      {
+        id: 'c1',
+        projectId: 'p1',
+        title: 'Working chat',
+        created: 50,
+        updated: 400,
+        busy: true,
+        workingSince: 300,
+      },
+    ],
+  });
+  const [chat] = model.projects[0].chats;
+  assert.equal(chat.created, 50);
+  assert.equal(chat.busy, true);
+  assert.equal(chat.workingSince, 300);
 });
 
 test('draftPreviewText prefers live current draft, then cached draft, then attachment/New chat fallback', () => {
