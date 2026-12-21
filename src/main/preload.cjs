@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('golem', {
   pick: (selection) => call('chat:pick', selection),
   permission: (level) => call('chat:permission', level),
   open: (id) => call('chat:open', id),
+  searchChats: (input) => call('chat:search', input),
   remove: (id) => call('chat:remove', id),
   rename: (id, title) => call('chat:rename', { id, title }),
   recoverStorage: () => call('chat:recover-storage'),

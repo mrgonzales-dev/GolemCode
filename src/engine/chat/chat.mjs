@@ -48,6 +48,7 @@ import {
   steerMessage,
 } from './queue.mjs';
 import { blankChat } from './state.mjs';
+import { searchChats as searchRecords } from './search.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
 
 export { MAX_FILE_BYTES, MAX_FILES, prepareAttachments } from './attachments.mjs';
@@ -235,6 +236,10 @@ export class Chat {
       !run.stopping &&
       this.compactionOf()?.status !== 'running',
     );
+  }
+
+  searchChats(input = {}) {
+    return searchRecords({ records: this.records, projects: this.projects }, input);
   }
 
   snapshot() {

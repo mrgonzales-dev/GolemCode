@@ -39,6 +39,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, trusted
   handle('chat:pick', (selection) => getChat().pick(selection));
   handle('chat:permission', (level) => getChat().setPermission(level));
   handle('chat:open', (id) => getChat().open(id));
+  handle('chat:search', (input) => getChat().searchChats(input));
   handle('chat:remove', (id) => getChat().remove(id));
   handle('chat:rename', (input) => getChat().rename(input.id, input.title));
   handle('chat:recover-storage', () => getChat().recoverStorage());
