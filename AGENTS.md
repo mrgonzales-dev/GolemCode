@@ -41,4 +41,4 @@ Optional saved workflows, templates, and examples from completed projects live i
 
 ## Interface palette
 
-Use `#060606` for the desktop background surface, `#535353` for borders and darker accents, `#898989` for muted text and icons, `#BEBEBE` for secondary text, and `#F3F3F3` for primary text and active controls. Keep the empty desktop view focused on “What should Golem do?”, the composer, and the slim custom title bar.
+Use `#000000` for the desktop background surface, `#535353` for borders and darker accents, `#898989` for muted text and icons, `#BEBEBE` for secondary text, and `#F3F3F3` for primary text and active controls. Keep the empty desktop view focused on “What should Golem do?”, the composer, and the slim custom title bar.
