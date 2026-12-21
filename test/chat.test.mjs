@@ -1960,3 +1960,63 @@ test('forms store normalized questions, serialize answers, and decline unsupport
   assert.deepEqual(stored.answer, { q0: 'Blue', q1: ['A', 'B'] });
   store.close();
 });
+
+test('tool events persist normalized file changes without leaking metadata', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const model = { providerID: 'test', id: 'demo' };
+  let listener;
+  const adapter = {
+    ...adapterStub,
+    async connectEvents(fn) {
+      listener = fn;
+      return { close() {} };
+    },
+  };
+  const chat = new Chat(adapter, path, dir);
+  const event = (type, data, id = crypto.randomUUID()) =>
+    listener({ type, id, data: { sessionID: 'native', ...data } });
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'edit a file', model, attachments: [] });
+  event('session.execution.started', {});
+  event('session.tool.input.started', { id: 'e1', name: 'edit' });
+  event('session.tool.called', {
+    id: 'e1',
+    input: { filePath: 'sample.txt', oldString: 'old', newString: 'new' },
+  });
+  const entry = {
+    file: 'sample.txt',
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    patch: '@@ -1 +1 @@\n-old\n+new\n',
+  };
+  event('session.tool.success', {
+    id: 'e1',
+    content: [{ type: 'text', text: 'Updated sample.txt' }],
+    metadata: { secret: 'do-not-store', files: [entry], truncated: false },
+  });
+  const item = chat.snapshot().current.turns[0].items.find((tool) => tool.id === 'tool:native:e1');
+  assert.deepEqual(item.fileChanges, [
+    {
+      path: 'sample.txt',
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      patch: '@@ -1 +1 @@\n-old\n+new\n',
+    },
+  ]);
+  assert.equal(JSON.stringify(item).includes('secret'), false);
+  assert.equal(JSON.stringify(item).includes('truncated'), false);
+  event('session.text.ended', { assistantMessageID: 'a', ordinal: 0, text: 'done' });
+  event('session.execution.succeeded', {});
+  chat.close();
+
+  const restored = new Chat(adapter, path, dir);
+  await restored.init();
+  const restoredItem = restored.snapshot().current.turns[0].items.find((tool) => tool.id === 'tool:native:e1');
+  assert.deepEqual(restoredItem.fileChanges, item.fileChanges);
+  restored.close();
+});

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { formQuestions } from './questions.mjs';
+import { extractToolFileChanges } from './toolChanges.mjs';
 
 export const MAX_CHILD_DEPTH = 5;
 export const MAX_PENDING_CHILD_EVENTS = 500;
@@ -144,11 +145,15 @@ export function applyRunEvent(chat, run, event) {
       } else if (type === 'session.tool.success') {
         item.status = 'completed';
         item.output = toolOutput(data.content);
+        const fileChanges = extractToolFileChanges(data.metadata);
+        if (fileChanges.length) item.fileChanges = fileChanges;
       } else if (type === 'session.tool.failed') {
         item.status = 'failed';
         item.error = typeof data.error?.message === 'string' ? data.error.message : 'Tool failed';
         const partial = toolOutput(data.content);
         if (partial) item.output = partial;
+        const fileChanges = extractToolFileChanges(data.metadata);
+        if (fileChanges.length) item.fileChanges = fileChanges;
       } else return;
       if (run.accepted) chat.persistItem(run.turn, item);
     }
