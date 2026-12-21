@@ -459,6 +459,43 @@ test('updateNode makes one combined call and updates title and summary atomicall
   assert.equal(chat.snapshot().titleRegenerating, false);
 });
 
+test('updateNode works from the user request before an assistant reply', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, {
+    selection,
+    turns: [
+      {
+        id: 'turn-user',
+        text: 'Fix the login retry queue',
+        attachments: [],
+        status: 'stopped',
+        model: 'Demo',
+        created: 1,
+        finished: 2,
+        items: [],
+      },
+    ],
+    title: 'New chat',
+  });
+  const harness = makeHarness({
+    generateText: async () =>
+      JSON.stringify({ title: 'Login retry fix', summary: 'Fixing the login retry queue.' }),
+  });
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const result = await chat.updateNode('root');
+  assert.equal(result.status, 'updated');
+  assert.equal(result.title, 'Login retry fix');
+  assert.equal(result.summary, 'Fixing the login retry queue.');
+  assert.equal(harness.calls.generated.length, 1);
+  assert.match(harness.calls.generated[0].prompt, /Fix the login retry queue/);
+  assert.doesNotMatch(harness.calls.generated[0].prompt, /Assistant:/);
+});
+
 test('updateNode malformed response leaves old title and summary untouched', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');

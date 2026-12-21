@@ -1053,12 +1053,12 @@ export class Chat {
         message: 'This thread needs some conversation before it can be updated.',
       };
     }
-    if (!hasEnoughTitleContext(record)) {
+    if (!hasTitleContext(record)) {
       return {
         status: 'failed',
         title: currentTitle,
         summary: currentSummary,
-        message: 'This chat needs a completed assistant reply before it can update the node.',
+        message: 'This chat needs a message before it can update the node.',
       };
     }
     let selection;
