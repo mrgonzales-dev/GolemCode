@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Check,
@@ -14,23 +14,28 @@ import {
 import { BrailleSpinner } from './components/BrailleSpinner.jsx';
 import { IconButton } from './components/IconButton.jsx';
 import { ModelPicker, modelKey } from './components/ModelPicker.jsx';
+import { ProjectSidebar } from './components/sidebar/ProjectSidebar.jsx';
 import { QueuedMessages } from './components/QueuedMessages.jsx';
 import { SlashCommandMenu } from './components/SlashCommandMenu.jsx';
 import { TimelineMinimap } from './components/TimelineMinimap.jsx';
 import { TitleBar } from './components/TitleBar.jsx';
 import { TurnView } from './components/TurnView.jsx';
+import { useSidebarState } from './hooks/useSidebarState.js';
 import { resolveComposerDispatch } from './lib/composerDispatch.js';
+import { buildProjectSidebar } from './lib/projectSidebar.js';
 import { matchSlashCommands, parseSlashCommand } from './lib/slashCommands.js';
 
 const api = window.golem;
 const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
 export function App() {
-  const [state, setState] = useState({ history: [], models: [], connection: 'connecting' });
+  const [state, setState] = useState({ history: [], drafts: [], projects: [], models: [], connection: 'connecting' });
+  const sidebar = useSidebarState();
+  const sidebarRevealProject = sidebar.revealProject;
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
   const [localError, setLocalError] = useState('');
-  const [history, setHistory] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [currentTurn, setCurrentTurn] = useState(-1);
   const [sending, setSending] = useState(false);
@@ -53,7 +58,8 @@ export function App() {
   const lastChat = useRef();
   const stateRef = useRef(null);
   const pickingFiles = useRef(false);
-  const historyButton = useRef(null);
+  const menuButton = useRef(null);
+  const revealedInitial = useRef(false);
   const pinToBottom = useCallback(() => {
     const area = scroll.current;
     if (!area || !atBottom.current) return;
@@ -62,6 +68,18 @@ export function App() {
   }, []);
   const current = state.current;
   const hasTurns = Boolean(current?.turns.length);
+  const sidebarModel = useMemo(
+    () =>
+      buildProjectSidebar({
+        projects: state.projects ?? [],
+        history: state.history ?? [],
+        drafts: state.drafts ?? [],
+        scopeProjectIds: sidebar.scopeProjectIds,
+        collapsedProjectIds: sidebar.collapsedProjectIds,
+        currentId: current?.id ?? null,
+      }),
+    [state.projects, state.history, state.drafts, sidebar.scopeProjectIds, sidebar.collapsedProjectIds, current?.id],
+  );
   if (!state.busy && stopping) setStopping(false);
   const busy = state.busy || sending;
   const selection = current?.selection;
@@ -125,13 +143,19 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!history) return;
+    if (!menuOpen) return;
     const dismiss = (event) => {
-      if (!historyButton.current?.contains(event.target)) setHistory(false);
+      if (!menuButton.current?.contains(event.target)) setMenuOpen(false);
     };
     document.addEventListener('pointerdown', dismiss);
     return () => document.removeEventListener('pointerdown', dismiss);
-  }, [history]);
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (revealedInitial.current || !state.currentProjectId || !(state.projects?.length > 0)) return;
+    revealedInitial.current = true;
+    sidebarRevealProject(state.currentProjectId);
+  }, [state.currentProjectId, state.projects, sidebarRevealProject]);
 
   useEffect(() => {
     if (!current || current.id === lastChat.current) return;
@@ -150,7 +174,7 @@ export function App() {
     setText(draft?.text ?? '');
     setAttachments(draft?.attachments ?? []);
     setLocalError('');
-    setHistory(false);
+    setMenuOpen(false);
     setCommandQuery(null);
     setCommandDismissed(false);
     setCommandActive(0);
@@ -314,7 +338,7 @@ export function App() {
     });
     const submitted = { text, attachments };
     setSending(true);
-    setHistory(false);
+    setMenuOpen(false);
     setLocalError('');
     atBottom.current = true;
     setCurrentTurn(-1);
@@ -377,7 +401,7 @@ export function App() {
     }
     setSending(true);
     await run(async () => {
-      if (id === 'clear') await api.open(null);
+      if (id === 'clear') await startNewChat(state.currentProjectId);
       else await api.compact({ id: selected.id, providerID: selected.providerID, variant });
       if (!palette) draft('', []);
       dismissCommands(true);
@@ -408,6 +432,67 @@ export function App() {
     return false;
   }
 
+  async function startNewChat(projectId) {
+    if (!projectId) return;
+    sidebar.revealProject(projectId);
+    sidebar.expandProject(projectId);
+    if (sidebar.isNarrow) sidebar.closeOverlay();
+    await api.projects.newChat(projectId);
+  }
+
+  function startSidebarNewChat(projectId) {
+    if (busy || !projectId) return;
+    void run(() => startNewChat(projectId));
+  }
+
+  function openSidebarChat(chatId, projectId) {
+    if (busy) return;
+    sidebar.revealProject(projectId);
+    if (sidebar.isNarrow) sidebar.closeOverlay();
+    void run(() => api.open(chatId));
+  }
+
+  function addProject() {
+    if (busy) return;
+    void run(async () => {
+      const path = await api.projects.pickFolder();
+      if (!path) return;
+      const result = await api.projects.create({ workspaceRoot: path });
+      const projectId = result.project.id;
+      sidebar.expandProject(projectId);
+      sidebar.revealProject(projectId);
+      if (result.created) await api.projects.newChat(projectId);
+      else await api.projects.open(projectId);
+      if (sidebar.isNarrow) sidebar.closeOverlay();
+    });
+  }
+
+  function renameProject(id, title) {
+    return run(() => api.projects.rename({ id, title }));
+  }
+
+  function deleteProject(id, chatCount) {
+    return run(async () => {
+      await api.projects.remove({ id, force: chatCount > 0 });
+      sidebar.forgetProject(id);
+      const next = await api.snapshot();
+      sidebar.revealProject(next.currentProjectId);
+    });
+  }
+
+  function renameChat(id, title) {
+    return run(() => api.rename(id, title));
+  }
+
+  function removeChat(id) {
+    return run(async () => {
+      drafts.current.delete(id);
+      await api.remove(id);
+      const next = await api.snapshot();
+      sidebar.revealProject(next.currentProjectId);
+    });
+  }
+
   function jumpToTurn(index) {
     const area = scroll.current;
     const target = area?.querySelectorAll('[data-turn]')[index];
@@ -422,365 +507,405 @@ export function App() {
     <div
       className={'shell' + (!current?.turns.length ? ' shell-empty' : '')}
       onKeyDown={(event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b' && !event.altKey) {
+          event.preventDefault();
+          sidebar.toggleSidebar();
+          return;
+        }
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === '/' && !event.nativeEvent.isComposing) {
           event.preventDefault();
           setPickerOpen(false);
-          setHistory(false);
+          setMenuOpen(false);
           setCommandQuery('/');
           setCommandActive(busy ? 2 : 0);
           return;
         }
-        if (event.key === 'Escape' && history) {
-          setHistory(false);
-          historyButton.current?.querySelector('button')?.focus();
+        if (event.key === 'Escape') {
+          if (sidebar.isNarrow && sidebar.overlayOpen) {
+            sidebar.closeOverlay();
+            return;
+          }
+          if (menuOpen) {
+            setMenuOpen(false);
+            menuButton.current?.querySelector('button')?.focus();
+          }
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
           event.preventDefault();
-          if (!busy) void run(() => api.open(null));
+          if (!busy) void run(() => startNewChat(state.currentProjectId));
         }
       }}
     >
       <TitleBar
-        menuOpen={history}
-        menuRef={historyButton}
-        onToggleMenu={() => setHistory(!history)}
-        onCloseMenu={() => setHistory(false)}
-        busy={busy}
-        current={current}
-        chats={state.history}
+        sidebarVisible={sidebar.visible}
+        onToggleSidebar={sidebar.toggleSidebar}
+        menuOpen={menuOpen}
+        menuRef={menuButton}
+        onToggleMenu={() => setMenuOpen(!menuOpen)}
         backgroundCompaction={state.backgroundCompaction}
         followUpBehavior={state.followUpBehavior ?? 'steer'}
-        onNewChat={() => void run(() => api.open(null))}
-        onChooseWorkspace={() => void run(() => api.folder())}
         onToggleBackgroundCompaction={() =>
           void run(() => api.backgroundCompaction(!state.backgroundCompaction.enabled))
         }
         onToggleFollowUps={() =>
           void run(() => api.setFollowUpBehavior((state.followUpBehavior ?? 'steer') === 'steer' ? 'queue' : 'steer'))
         }
-        onOpenChat={(id) => void run(() => api.open(id))}
-        onRenameChat={(id, title) => void run(() => api.rename(id, title))}
-        onRemoveChat={(id) => void run(() => api.remove(id))}
         onMinimize={() => void api.window('minimize')}
         onMaximize={() => void api.window('maximize')}
         onClose={() => void api.window('close')}
       />
 
-      <main className="main" style={{ '--composer-space': `${composerSpace}px` }}>
-        <div
-          ref={scroll}
-          className="scroll"
-          onScroll={() => {
-            const area = scroll.current;
-            if (!area) return;
-            const position = area.scrollTop;
-            const atEnd = area.scrollHeight - position - area.clientHeight < 30;
-            if (atEnd) atBottom.current = true;
-            else if (Math.abs(position - pinnedTop.current) > 1) atBottom.current = false;
-            else if (atBottom.current) pinToBottom();
-            const top = area.getBoundingClientRect().top + 20;
-            const turns = [...area.querySelectorAll('[data-turn]')];
-            const firstVisible = turns.findIndex((turn) => turn.getBoundingClientRect().bottom > top);
-            setCurrentTurn(atEnd ? turns.length - 1 : Math.max(0, firstVisible));
-          }}
-        >
-          {current?.turns.length > 0 && (
-            <section className="thread" aria-label="Conversation">
-              {current.turns.map((turn) => (
-                <TurnView
-                  key={turn.id}
-                  turn={turn}
-                  onReply={(input) => void run(() => api.reply(input))}
-                  onError={setLocalError}
-                />
-              ))}
-              <div aria-hidden="true" style={{ height: composerSpace }} />
-            </section>
-          )}
-        </div>
-        {current?.turns.length > 1 && (
-          <TimelineMinimap key={current.id} turns={current.turns} current={currentTurn} onJump={jumpToTurn} />
-        )}
-      </main>
-
-      <footer className="footer" ref={footer}>
-        <div className="composer-region">
-          {!current?.turns.length && <h1 className="composer-heading">What should Golem do?</h1>}
-          {error && (
-            <div className="notice" role="alert">
-              <CircleAlert size={15} />
-              <span>{error}</span>
-              {state.connection === 'offline' && (
-                <button className="notice-action" type="button" onClick={() => void run(() => api.refresh())}>
-                  Retry
-                </button>
-              )}
-              {state.storageRecoverable && (
-                <button
-                  className="notice-action"
-                  type="button"
-                  onClick={() => void run(() => api.recoverStorage())}
-                  title="The unreadable file is kept as a backup"
-                >
-                  Start fresh
-                </button>
-              )}
-              {localError && (
-                <IconButton label="Dismiss notice" onClick={() => setLocalError('')}>
-                  <X size={14} />
-                </IconButton>
-              )}
-            </div>
-          )}
-          {!error && state.connection === 'ready' && !state.models.length && (
-            <div className="notice" role="status">
-              <CircleAlert size={15} />
-              <span>
-                No models available. Run <code>opencode</code> and use <code>/connect</code> to connect a provider.
-              </span>
-              <button className="notice-action" type="button" onClick={() => void run(() => api.refresh())}>
-                Refresh
-              </button>
-            </div>
-          )}
-          <QueuedMessages
-            queue={current?.queue ?? []}
-            queueHeld={Boolean(current?.queueHeld)}
+      <div className="workspace">
+        {sidebar.visible && (
+          <ProjectSidebar
+            sidebarProjects={sidebarModel.projects}
+            allProjects={state.projects ?? []}
+            currentProjectId={state.currentProjectId}
+            scopeProjectIds={sidebarModel.scopeProjectIds}
             busy={busy}
-            canSteer={Boolean(state.canSteer)}
-            editingId={editingQueuedId}
-            onSendNow={(id) => void run(() => api.sendQueuedNow(id))}
-            onEdit={startQueuedEdit}
-            onRemove={(id) => void run(() => api.removeQueued(id))}
-            onReorder={(id, beforeId) => void run(() => api.reorderQueued(id, beforeId))}
-            onCancelEdit={cancelQueuedEdit}
+            width={sidebar.sidebarWidth}
+            isNarrow={sidebar.isNarrow}
+            overlayOpen={sidebar.overlayOpen}
+            draftPreviews={{
+              currentId: current?.id ?? null,
+              currentDraft: { text, attachments },
+              cachedDrafts: drafts.current,
+            }}
+            onSetWidth={sidebar.setSidebarWidth}
+            onResetWidth={sidebar.resetSidebarWidth}
+            onCloseOverlay={sidebar.closeOverlay}
+            onToggleProject={sidebar.toggleProjectCollapsed}
+            onNewChat={startSidebarNewChat}
+            onOpenChat={openSidebarChat}
+            onAddProject={addProject}
+            onRenameProject={renameProject}
+            onDeleteProject={deleteProject}
+            onRenameChat={renameChat}
+            onRemoveChat={removeChat}
+            onSetScope={sidebar.setScopeProjectIds}
+            onToggleScope={sidebar.toggleScopeProject}
           />
-          {editingQueuedId && (
-            <div className="queue-edit-status">
-              <Pencil size={12} aria-hidden="true" />
-              <span>Editing queued message</span>
-              <button type="button" className="notice-action" onClick={cancelQueuedEdit}>
-                Cancel
-              </button>
-            </div>
-          )}
-          {!error && compaction && compactionMessage && (
-            <div className="compaction-widget" role="status">
-              {compaction.status === 'running' ? (
-                <BrailleSpinner />
-              ) : compaction.status === 'failed' ? (
-                <CircleAlert size={13} />
-              ) : (
-                <Square size={10} fill="currentColor" />
+        )}
+        <div className="chat-pane">
+          <main className="main" style={{ '--composer-space': `${composerSpace}px` }}>
+            <div
+              ref={scroll}
+              className="scroll"
+              onScroll={() => {
+                const area = scroll.current;
+                if (!area) return;
+                const position = area.scrollTop;
+                const atEnd = area.scrollHeight - position - area.clientHeight < 30;
+                if (atEnd) atBottom.current = true;
+                else if (Math.abs(position - pinnedTop.current) > 1) atBottom.current = false;
+                else if (atBottom.current) pinToBottom();
+                const top = area.getBoundingClientRect().top + 20;
+                const turns = [...area.querySelectorAll('[data-turn]')];
+                const firstVisible = turns.findIndex((turn) => turn.getBoundingClientRect().bottom > top);
+                setCurrentTurn(atEnd ? turns.length - 1 : Math.max(0, firstVisible));
+              }}
+            >
+              {current?.turns.length > 0 && (
+                <section className="thread" aria-label="Conversation">
+                  {current.turns.map((turn) => (
+                    <TurnView
+                      key={turn.id}
+                      turn={turn}
+                      onReply={(input) => void run(() => api.reply(input))}
+                      onError={setLocalError}
+                    />
+                  ))}
+                  <div aria-hidden="true" style={{ height: composerSpace }} />
+                </section>
               )}
-              <span className={compaction.status === 'running' ? 'shimmer-text' : undefined}>{compactionMessage}</span>
             </div>
-          )}
-          <form
-            ref={composer}
-            className={'composer' + (dragging ? ' dragging' : '')}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void send();
-            }}
-            onDragEnter={(event) => {
-              if (!event.dataTransfer.types.includes('Files')) return;
-              event.preventDefault();
-              dragDepth.current++;
-              setDragging(true);
-            }}
-            onDragOver={(event) => {
-              if (event.dataTransfer.types.includes('Files')) event.preventDefault();
-            }}
-            onDragLeave={() => {
-              dragDepth.current = Math.max(0, dragDepth.current - 1);
-              if (!dragDepth.current) setDragging(false);
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              dragDepth.current = 0;
-              setDragging(false);
-              importFiles([...event.dataTransfer.files]);
-            }}
-          >
-            {attachments.length > 0 && (
-              <div className="attachment-list">
-                {attachments.map((file) => (
-                  <span className="attachment" key={file.id}>
-                    <FileText size={14} />
-                    <span title={file.name}>{file.name}</span>
-                    <IconButton
-                      label={'Remove ' + file.name}
-                      disabled={sending}
-                      onClick={() =>
-                        draft(
-                          text,
-                          attachments.filter((entry) => entry !== file),
-                          editingQueuedId === null,
-                        )
-                      }
-                    >
-                      <X size={13} />
-                    </IconButton>
-                  </span>
-                ))}
-              </div>
+            {current?.turns.length > 1 && (
+              <TimelineMinimap key={current.id} turns={current.turns} current={currentTurn} onJump={jumpToTurn} />
             )}
-            <textarea
-              ref={editor}
-              rows={2}
-              maxLength={64000}
-              spellCheck={false}
-              aria-label="Message"
-              aria-controls={showCommands && !commandPalette ? 'slash-command-options' : undefined}
-              aria-activedescendant={
-                showCommands && !commandPalette ? 'slash-command-' + commandMatches[commandIndex].id : undefined
-              }
-              value={text}
-              placeholder={dragging ? 'Drop files to attach' : 'Ask anything · / for commands'}
-              onChange={(event) => {
-                setCommandActive(0);
-                setCommandDismissed(false);
-                draft(event.target.value, attachments, editingQueuedId === null);
-              }}
-              onPaste={(event) => {
-                const files = [...event.clipboardData.files];
-                if (!files.length) return;
-                event.preventDefault();
-                importFiles(files);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && editingQueuedId) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  cancelQueuedEdit();
-                  return;
-                }
-                if (showCommands && !commandPalette && commandKeys(event, false)) return;
-                if (
-                  event.key === 'Enter' &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing &&
-                  event.keyCode !== 229
-                ) {
-                  event.preventDefault();
-                  void send(event.ctrlKey || event.metaKey);
-                }
-              }}
-            />
-            <div className="composer-toolbar">
-              <IconButton
-                label="Attach files"
-                disabled={!current}
-                onClick={() => void addFiles((limit) => api.pickFiles(limit), 0)}
-              >
-                <Paperclip size={17} />
-              </IconButton>
-              <div className="toolbar-spacer"></div>
-              <ModelPicker
-                models={state.models}
-                selected={selected}
-                variant={variant}
-                permission={current?.permission}
-                permissions={state.permissions}
-                open={pickerOpen}
-                onOpenChange={setPickerOpen}
-                disabled={busy || !state.models.length || editingQueuedId !== null}
-                onPick={(model, effort) =>
-                  void run(() => api.pick({ providerID: model.providerID, id: model.id, variant: effort }))
-                }
-                onPermission={(level) => void run(() => api.permission(level))}
-              />
-              {editingQueuedId ? (
-                <>
-                  <button
-                    type="submit"
-                    className="send-button"
-                    aria-label="Update queued message"
-                    title="Update queued message"
-                    disabled={sending || !hasContent}
-                  >
-                    <Check size={17} strokeWidth={2.4} />
-                  </button>
-                  {busy && (
-                    <IconButton
-                      label="Stop generation"
-                      className="stop-button"
-                      disabled={stopping}
-                      onClick={() => void stop()}
+          </main>
+
+          <footer className="footer" ref={footer}>
+            <div className="composer-region">
+              {!current?.turns.length && <h1 className="composer-heading">What should Golem do?</h1>}
+              {error && (
+                <div className="notice" role="alert">
+                  <CircleAlert size={15} />
+                  <span>{error}</span>
+                  {state.connection === 'offline' && (
+                    <button className="notice-action" type="button" onClick={() => void run(() => api.refresh())}>
+                      Retry
+                    </button>
+                  )}
+                  {state.storageRecoverable && (
+                    <button
+                      className="notice-action"
+                      type="button"
+                      onClick={() => void run(() => api.recoverStorage())}
+                      title="The unreadable file is kept as a backup"
                     >
-                      <Square size={13} fill="currentColor" />
+                      Start fresh
+                    </button>
+                  )}
+                  {localError && (
+                    <IconButton label="Dismiss notice" onClick={() => setLocalError('')}>
+                      <X size={14} />
                     </IconButton>
                   )}
-                </>
-              ) : busy ? (
-                <>
-                  {hasContent && (
+                </div>
+              )}
+              {!error && state.connection === 'ready' && !state.models.length && (
+                <div className="notice" role="status">
+                  <CircleAlert size={15} />
+                  <span>
+                    No models available. Run <code>opencode</code> and use <code>/connect</code> to connect a provider.
+                  </span>
+                  <button className="notice-action" type="button" onClick={() => void run(() => api.refresh())}>
+                    Refresh
+                  </button>
+                </div>
+              )}
+              <QueuedMessages
+                queue={current?.queue ?? []}
+                queueHeld={Boolean(current?.queueHeld)}
+                busy={busy}
+                canSteer={Boolean(state.canSteer)}
+                editingId={editingQueuedId}
+                onSendNow={(id) => void run(() => api.sendQueuedNow(id))}
+                onEdit={startQueuedEdit}
+                onRemove={(id) => void run(() => api.removeQueued(id))}
+                onReorder={(id, beforeId) => void run(() => api.reorderQueued(id, beforeId))}
+                onCancelEdit={cancelQueuedEdit}
+              />
+              {editingQueuedId && (
+                <div className="queue-edit-status">
+                  <Pencil size={12} aria-hidden="true" />
+                  <span>Editing queued message</span>
+                  <button type="button" className="notice-action" onClick={cancelQueuedEdit}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+              {!error && compaction && compactionMessage && (
+                <div className="compaction-widget" role="status">
+                  {compaction.status === 'running' ? (
+                    <BrailleSpinner />
+                  ) : compaction.status === 'failed' ? (
+                    <CircleAlert size={13} />
+                  ) : (
+                    <Square size={10} fill="currentColor" />
+                  )}
+                  <span className={compaction.status === 'running' ? 'shimmer-text' : undefined}>
+                    {compactionMessage}
+                  </span>
+                </div>
+              )}
+              <form
+                ref={composer}
+                className={'composer' + (dragging ? ' dragging' : '')}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void send();
+                }}
+                onDragEnter={(event) => {
+                  if (!event.dataTransfer.types.includes('Files')) return;
+                  event.preventDefault();
+                  dragDepth.current++;
+                  setDragging(true);
+                }}
+                onDragOver={(event) => {
+                  if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+                }}
+                onDragLeave={() => {
+                  dragDepth.current = Math.max(0, dragDepth.current - 1);
+                  if (!dragDepth.current) setDragging(false);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  dragDepth.current = 0;
+                  setDragging(false);
+                  importFiles([...event.dataTransfer.files]);
+                }}
+              >
+                {attachments.length > 0 && (
+                  <div className="attachment-list">
+                    {attachments.map((file) => (
+                      <span className="attachment" key={file.id}>
+                        <FileText size={14} />
+                        <span title={file.name}>{file.name}</span>
+                        <IconButton
+                          label={'Remove ' + file.name}
+                          disabled={sending}
+                          onClick={() =>
+                            draft(
+                              text,
+                              attachments.filter((entry) => entry !== file),
+                              editingQueuedId === null,
+                            )
+                          }
+                        >
+                          <X size={13} />
+                        </IconButton>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <textarea
+                  ref={editor}
+                  rows={2}
+                  maxLength={64000}
+                  spellCheck={false}
+                  aria-label="Message"
+                  aria-controls={showCommands && !commandPalette ? 'slash-command-options' : undefined}
+                  aria-activedescendant={
+                    showCommands && !commandPalette ? 'slash-command-' + commandMatches[commandIndex].id : undefined
+                  }
+                  value={text}
+                  placeholder={dragging ? 'Drop files to attach' : 'Ask anything · / for commands'}
+                  onChange={(event) => {
+                    setCommandActive(0);
+                    setCommandDismissed(false);
+                    draft(event.target.value, attachments, editingQueuedId === null);
+                  }}
+                  onPaste={(event) => {
+                    const files = [...event.clipboardData.files];
+                    if (!files.length) return;
+                    event.preventDefault();
+                    importFiles(files);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && editingQueuedId) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      cancelQueuedEdit();
+                      return;
+                    }
+                    if (showCommands && !commandPalette && commandKeys(event, false)) return;
+                    if (
+                      event.key === 'Enter' &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    ) {
+                      event.preventDefault();
+                      void send(event.ctrlKey || event.metaKey);
+                    }
+                  }}
+                />
+                <div className="composer-toolbar">
+                  <IconButton
+                    label="Attach files"
+                    disabled={!current}
+                    onClick={() => void addFiles((limit) => api.pickFiles(limit), 0)}
+                  >
+                    <Paperclip size={17} />
+                  </IconButton>
+                  <div className="toolbar-spacer"></div>
+                  <ModelPicker
+                    models={state.models}
+                    selected={selected}
+                    variant={variant}
+                    permission={current?.permission}
+                    permissions={state.permissions}
+                    open={pickerOpen}
+                    onOpenChange={setPickerOpen}
+                    disabled={busy || !state.models.length || editingQueuedId !== null}
+                    onPick={(model, effort) =>
+                      void run(() => api.pick({ providerID: model.providerID, id: model.id, variant: effort }))
+                    }
+                    onPermission={(level) => void run(() => api.permission(level))}
+                  />
+                  {editingQueuedId ? (
+                    <>
+                      <button
+                        type="submit"
+                        className="send-button"
+                        aria-label="Update queued message"
+                        title="Update queued message"
+                        disabled={sending || !hasContent}
+                      >
+                        <Check size={17} strokeWidth={2.4} />
+                      </button>
+                      {busy && (
+                        <IconButton
+                          label="Stop generation"
+                          className="stop-button"
+                          disabled={stopping}
+                          onClick={() => void stop()}
+                        >
+                          <Square size={13} fill="currentColor" />
+                        </IconButton>
+                      )}
+                    </>
+                  ) : busy ? (
+                    <>
+                      {hasContent && (
+                        <button
+                          type="submit"
+                          className="send-button"
+                          aria-label={actionLabel}
+                          title={actionTitle}
+                          disabled={sendDisabled}
+                          onClick={(event) => {
+                            if ((event.ctrlKey || event.metaKey) && running && state.canSteer) {
+                              event.preventDefault();
+                              void send(true);
+                            }
+                          }}
+                        >
+                          {primaryAction === 'steer' ? (
+                            <CornerUpRight size={18} strokeWidth={2.2} />
+                          ) : primaryAction === 'queue' ? (
+                            <ListPlus size={18} strokeWidth={2.2} />
+                          ) : (
+                            <ArrowUp size={19} strokeWidth={2.3} />
+                          )}
+                        </button>
+                      )}
+                      <IconButton
+                        label="Stop generation"
+                        className={hasContent ? 'stop-button' : 'send-button'}
+                        disabled={stopping}
+                        onClick={() => void stop()}
+                      >
+                        <Square size={13} fill="currentColor" />
+                      </IconButton>
+                    </>
+                  ) : (
                     <button
                       type="submit"
                       className="send-button"
-                      aria-label={actionLabel}
-                      title={actionTitle}
+                      aria-label="Send message"
+                      title="Send message"
                       disabled={sendDisabled}
-                      onClick={(event) => {
-                        if ((event.ctrlKey || event.metaKey) && running && state.canSteer) {
-                          event.preventDefault();
-                          void send(true);
-                        }
-                      }}
                     >
-                      {primaryAction === 'steer' ? (
-                        <CornerUpRight size={18} strokeWidth={2.2} />
-                      ) : primaryAction === 'queue' ? (
-                        <ListPlus size={18} strokeWidth={2.2} />
-                      ) : (
-                        <ArrowUp size={19} strokeWidth={2.3} />
-                      )}
+                      <ArrowUp size={19} strokeWidth={2.3} />
                     </button>
                   )}
-                  <IconButton
-                    label="Stop generation"
-                    className={hasContent ? 'stop-button' : 'send-button'}
-                    disabled={stopping}
-                    onClick={() => void stop()}
-                  >
-                    <Square size={13} fill="currentColor" />
-                  </IconButton>
-                </>
-              ) : (
-                <button
-                  type="submit"
-                  className="send-button"
-                  aria-label="Send message"
-                  title="Send message"
-                  disabled={sendDisabled}
-                >
-                  <ArrowUp size={19} strokeWidth={2.3} />
-                </button>
+                </div>
+              </form>
+              {showCommands && (
+                <SlashCommandMenu
+                  anchor={composer}
+                  palette={commandPalette}
+                  value={commandQuery ?? ''}
+                  commands={commandMatches.map((command) => ({
+                    ...command,
+                    unavailable: commandUnavailable(command.id),
+                  }))}
+                  active={commandIndex}
+                  onChange={(value) => {
+                    setCommandQuery(value);
+                    setCommandActive(0);
+                  }}
+                  onKeyDown={(event) => commandKeys(event, true)}
+                  onDismiss={() => dismissCommands()}
+                  onSelect={(id) => void executeCommand(id, commandPalette)}
+                />
               )}
             </div>
-          </form>
-          {showCommands && (
-            <SlashCommandMenu
-              anchor={composer}
-              palette={commandPalette}
-              value={commandQuery ?? ''}
-              commands={commandMatches.map((command) => ({
-                ...command,
-                unavailable: commandUnavailable(command.id),
-              }))}
-              active={commandIndex}
-              onChange={(value) => {
-                setCommandQuery(value);
-                setCommandActive(0);
-              }}
-              onKeyDown={(event) => commandKeys(event, true)}
-              onDismiss={() => dismissCommands()}
-              onSelect={(id) => void executeCommand(id, commandPalette)}
-            />
-          )}
+          </footer>
         </div>
-      </footer>
+      </div>
     </div>
   );
 }

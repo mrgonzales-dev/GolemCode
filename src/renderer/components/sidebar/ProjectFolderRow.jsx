@@ -35,100 +35,98 @@ export function ProjectFolderRow({ project, expanded, chatCount, busy, onToggle,
   };
 
   return (
-    <div className={'project-group' + (expanded ? ' expanded' : '')}>
-      <div className="project-header" ref={headerRef}>
-        {editing ? (
-          <div className="project-edit-row">
-            <span className="project-monogram" aria-hidden="true">
-              {projectMonogram(project.title)}
-            </span>
-            <input
-              autoFocus
-              className="sidebar-edit-input"
-              aria-label="Project name"
-              value={draftTitle}
-              onChange={(event) => setDraftTitle(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') commitRename();
-                if (event.key === 'Escape') {
-                  setDraftTitle(project.title);
-                  setEditing(false);
-                }
-              }}
-              onBlur={commitRename}
-            />
-          </div>
-        ) : (
+    <div className="project-header" ref={headerRef}>
+      {editing ? (
+        <div className="project-edit-row">
+          <span className="project-monogram" aria-hidden="true">
+            {projectMonogram(project.title)}
+          </span>
+          <input
+            autoFocus
+            className="sidebar-edit-input"
+            aria-label="Project name"
+            value={draftTitle}
+            onChange={(event) => setDraftTitle(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') commitRename();
+              if (event.key === 'Escape') {
+                setDraftTitle(project.title);
+                setEditing(false);
+              }
+            }}
+            onBlur={commitRename}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="project-toggle"
+          aria-expanded={expanded}
+          title={project.title}
+          onClick={onToggle}
+        >
+          <ChevronDown size={13} className={'project-chevron' + (expanded ? '' : ' collapsed')} aria-hidden="true" />
+          <span className="project-monogram" aria-hidden="true">
+            {projectMonogram(project.title)}
+          </span>
+          <span className="project-name">{project.title}</span>
+          {!expanded && chatCount > 0 && <span className="project-count">{chatCount}</span>}
+        </button>
+      )}
+      {!editing && (
+        <span className="project-actions">
           <button
             type="button"
-            className="project-toggle"
-            aria-expanded={expanded}
-            title={project.title}
-            onClick={onToggle}
+            className="sidebar-icon-button"
+            aria-label={'New chat in ' + project.title}
+            title={busy ? 'Stop the running turn before changing chats' : 'New chat in ' + project.title}
+            disabled={busy}
+            onClick={onNewChat}
           >
-            <ChevronDown size={13} className={'project-chevron' + (expanded ? '' : ' collapsed')} aria-hidden="true" />
-            <span className="project-monogram" aria-hidden="true">
-              {projectMonogram(project.title)}
-            </span>
-            <span className="project-name">{project.title}</span>
-            {!expanded && chatCount > 0 && <span className="project-count">{chatCount}</span>}
+            <Plus size={14} aria-hidden="true" />
           </button>
-        )}
-        {!editing && (
-          <span className="project-actions">
-            <button
-              type="button"
-              className="sidebar-icon-button"
-              aria-label={'New chat in ' + project.title}
-              title={busy ? 'Stop the running turn before changing chats' : 'New chat in ' + project.title}
-              disabled={busy}
-              onClick={onNewChat}
-            >
-              <Plus size={14} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="sidebar-icon-button"
-              aria-label={'Project actions for ' + project.title}
-              title="Project actions"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((value) => !value)}
-            >
-              <MoreHorizontal size={14} aria-hidden="true" />
-            </button>
-          </span>
-        )}
-        {menuOpen && (
-          <div className="project-menu" role="menu" aria-label={'Actions for ' + project.title}>
-            <button
-              type="button"
-              role="menuitem"
-              className="project-menu-item"
-              onClick={() => {
-                setMenuOpen(false);
-                setDraftTitle(project.title);
-                setEditing(true);
-              }}
-            >
-              Rename
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="project-menu-item"
-              disabled={busy}
-              title={busy ? 'Stop the running turn before deleting a project' : undefined}
-              onClick={() => {
-                setMenuOpen(false);
-                onDelete();
-              }}
-            >
-              Delete project
-            </button>
-          </div>
-        )}
-      </div>
+          <button
+            type="button"
+            className="sidebar-icon-button"
+            aria-label={'Project actions for ' + project.title}
+            title="Project actions"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((value) => !value)}
+          >
+            <MoreHorizontal size={14} aria-hidden="true" />
+          </button>
+        </span>
+      )}
+      {menuOpen && (
+        <div className="project-menu" role="menu" aria-label={'Actions for ' + project.title}>
+          <button
+            type="button"
+            role="menuitem"
+            className="project-menu-item"
+            onClick={() => {
+              setMenuOpen(false);
+              setDraftTitle(project.title);
+              setEditing(true);
+            }}
+          >
+            Rename
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="project-menu-item"
+            disabled={busy}
+            title={busy ? 'Stop the running turn before deleting a project' : undefined}
+            onClick={() => {
+              setMenuOpen(false);
+              onDelete();
+            }}
+          >
+            Delete project
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -134,7 +134,7 @@ export function ProjectSidebar({
             </div>
           ) : (
             sidebarProjects.map(({ project, expanded, chats, draft }) => (
-              <div key={project.id} className="project-group">
+              <div key={project.id} className={'project-group' + (expanded ? ' expanded' : '')}>
                 <ProjectFolderRow
                   project={project}
                   expanded={expanded}

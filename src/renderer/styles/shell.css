@@ -17,6 +17,12 @@
   z-index: 5;
   user-select: none;
 }
+.titlebar-start {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
 .wordmark {
   height: 30px;
   padding: 0 9px;
@@ -66,11 +72,14 @@
   background: var(--secondary);
   color: var(--canvas);
 }
-.history-wrap {
-  position: relative;
-  margin-left: 7px;
+.sidebar-toggle {
+  margin-left: 4px;
 }
-.history-popover,
+.menu-wrap {
+  position: relative;
+  margin-left: 2px;
+}
+.app-popover,
 .model-popover {
   position: absolute;
   overflow: hidden;
@@ -80,26 +89,15 @@
   border-radius: 12px;
   z-index: 8;
 }
-.history-popover {
+.app-popover {
   top: 39px;
   left: 0;
-  width: min(310px, calc(100vw - 110px));
+  width: min(260px, calc(100vw - 110px));
   max-height: 60vh;
   overflow-y: auto;
   padding: 7px;
 }
-.history-popover strong {
-  display: block;
-  padding: 8px;
-  font-size: 12px;
-}
-.history-popover p {
-  color: var(--muted);
-  font-size: 13px;
-  padding: 0 8px 6px;
-}
-.history-popover .history-open,
-.history-popover .history-link {
+.app-menu-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -112,37 +110,36 @@
   text-align: left;
   font-size: 13px;
 }
-.history-popover .history-link span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.history-popover .history-open:hover,
-.history-popover .history-link:hover,
-.history-popover .history-open[aria-current='true'] {
+.app-menu-item:hover {
   background: var(--border);
 }
-.history-popover .history-open:disabled,
-.history-popover .history-link:disabled {
+.app-menu-item:disabled {
   opacity: 0.6;
 }
-.history-popover .history-open span,
-.history-popover .history-link > span {
+.app-menu-item > span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.history-popover small,
-.history-popover time {
+.app-menu-item small {
   color: var(--muted);
   font-size: 11px;
-}
-.history-popover small {
-  display: block;
-  margin-top: 2px;
-}
-.history-popover time {
   flex: none;
+}
+
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.chat-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
 }
 
 .main {

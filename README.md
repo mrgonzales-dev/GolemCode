@@ -24,19 +24,19 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 - **Attachments** — attach UTF-8 text files, or paste, drop, or select images for a model that supports them.
 - **Folder projects** — folders you open are saved as projects, and each chat belongs to one project. Existing chats are grouped into projects by folder automatically. Project operations are available to the desktop backend and preload API.
 - **Resume after reopen** — if GolemCode closes while a turn is still running, reopening GolemCode continues that turn in the same saved OpenCode session with a continuation prompt. Pressing Stop cancels the automatic resume.
-- **Chat history** — click **GOLEM CODE** to change the workspace, start a new chat, or reopen a previous conversation. Each chat uses its project's folder and keeps its own model, effort, and permission mode.
+- **Project sidebar** — the left sidebar lists projects and their chats. Add a project from a local folder, start a new chat in any project, switch between projects/chats, rename or delete projects (the folder on disk is untouched), collapse folders, resize or hide the sidebar (`Ctrl/Cmd+B`), and use the project scope menu to view all, one, or Shift-click multiple projects. Unsent drafts stay per project during the session. Each chat keeps its own model, effort, and permission mode.
 - **Conversation minimap** — appears when a chat has at least two turns, with hover previews and keyboard navigation.
 
-Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat.
+Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat in the current project. Click **GOLEM CODE** for app settings (Background compaction, Follow-ups).
 
 Type `/` to open the command menu. `Ctrl+/` or `Cmd+/` opens it while a reply is running.
 
-| Command    | Action                                                                          |
-| ---------- | ------------------------------------------------------------------------------- |
-| `/model`   | Open the provider, model, and effort picker.                                    |
-| `/clear`   | Start a fresh chat in the same workspace and keep the previous chat in History. |
-| `/stop`    | Interrupt the current reply or context compaction.                              |
-| `/compact` | Compact the current OpenCode session and keep the visible transcript.           |
+| Command    | Action                                                                               |
+| ---------- | ------------------------------------------------------------------------------------ |
+| `/model`   | Open the provider, model, and effort picker.                                         |
+| `/clear`   | Start a fresh chat in the current project and keep the previous chat in the sidebar. |
+| `/stop`    | Interrupt the current reply or context compaction.                                   |
+| `/compact` | Compact the current OpenCode session and keep the visible transcript.                |
 
 OpenCode 2.3.1 and later can prepare automatic compaction summaries in the background. GolemCode follows OpenCode’s configuration by default. Choose **Background compaction** under **GOLEM CODE** to turn this off the next time GolemCode starts OpenCode. The switch controls background preparation. OpenCode’s own `compaction.auto` setting controls automatic compaction.
 
@@ -59,7 +59,7 @@ src/
       opencode/ OpenCode adapter — process/HTTP client, model catalog, SSE event parsing
     storage/  SQLite store, schema migrations and row encoding
     projects/ Workspace path normalization and project title helpers
-  renderer/   React renderer — App controller, components, pure UI helpers and split stylesheets
+  renderer/   React renderer — App controller, components (including components/sidebar), hooks, pure UI helpers and split stylesheets
 test/         Node test suite
 ```
 

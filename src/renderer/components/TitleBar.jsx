@@ -1,25 +1,16 @@
-import { Folder, Minus, Plus, Square, X } from 'lucide-react';
-import { formatDirectory } from '../lib/format.js';
-import { HistoryRow } from './HistoryRow.jsx';
+import { Minus, PanelLeft, Square, X } from 'lucide-react';
 import { IconButton } from './IconButton.jsx';
 
 export function TitleBar({
+  sidebarVisible,
+  onToggleSidebar,
   menuOpen,
   menuRef,
   onToggleMenu,
-  onCloseMenu,
-  busy,
-  current,
-  chats,
   backgroundCompaction,
   followUpBehavior,
-  onNewChat,
-  onChooseWorkspace,
   onToggleBackgroundCompaction,
   onToggleFollowUps,
-  onOpenChat,
-  onRenameChat,
-  onRemoveChat,
   onMinimize,
   onMaximize,
   onClose,
@@ -31,84 +22,51 @@ export function TitleBar({
         if (!event.target.closest('button')) onMaximize();
       }}
     >
-      <div className="history-wrap" ref={menuRef}>
-        <button
-          type="button"
-          className="wordmark"
-          aria-expanded={menuOpen}
-          aria-label="GOLEM CODE"
-          onClick={onToggleMenu}
+      <div className="titlebar-start">
+        <IconButton
+          label="Toggle sidebar"
+          className="sidebar-toggle"
+          aria-pressed={sidebarVisible}
+          onClick={onToggleSidebar}
         >
-          GOLEM CODE
-        </button>
-        {menuOpen && (
-          <div className="history-popover" aria-label="Chat actions">
-            <button
-              type="button"
-              className="history-link"
-              disabled={busy}
-              onClick={() => {
-                onCloseMenu();
-                onNewChat();
-              }}
-            >
-              <span>
-                <Plus size={14} /> New chat
-              </span>
-            </button>
-            <button
-              type="button"
-              className="history-link"
-              disabled={busy}
-              onClick={() => {
-                onCloseMenu();
-                onChooseWorkspace();
-              }}
-            >
-              <span>
-                <Folder size={14} /> Choose workspace
-              </span>
-              <small>{formatDirectory(current?.directory)}</small>
-            </button>
-            {backgroundCompaction?.supported && (
+          <PanelLeft size={15} />
+        </IconButton>
+        <div className="menu-wrap" ref={menuRef}>
+          <button
+            type="button"
+            className="wordmark"
+            aria-expanded={menuOpen}
+            aria-label="GOLEM CODE"
+            onClick={onToggleMenu}
+          >
+            GOLEM CODE
+          </button>
+          {menuOpen && (
+            <div className="app-popover" aria-label="App settings">
+              {backgroundCompaction?.supported && (
+                <button
+                  className="app-menu-item"
+                  type="button"
+                  aria-pressed={backgroundCompaction.enabled}
+                  onClick={onToggleBackgroundCompaction}
+                  title="Applies the next time GolemCode starts OpenCode"
+                >
+                  <span>Background compaction</span>
+                  <small>{backgroundCompaction.enabled ? 'Allowed' : 'Off'}</small>
+                </button>
+              )}
               <button
-                className="history-link"
+                className="app-menu-item"
                 type="button"
-                aria-pressed={backgroundCompaction.enabled}
-                onClick={onToggleBackgroundCompaction}
-                title="Applies the next time GolemCode starts OpenCode"
+                onClick={onToggleFollowUps}
+                title="Messages sent while a turn is running: steer the current turn or queue behind it"
               >
-                <span>Background compaction</span>
-                <small>{backgroundCompaction.enabled ? 'Allowed' : 'Off'}</small>
+                <span>Follow-ups</span>
+                <small>{followUpBehavior === 'queue' ? 'Queue' : 'Steer'}</small>
               </button>
-            )}
-            <button
-              className="history-link"
-              type="button"
-              onClick={onToggleFollowUps}
-              title="Messages sent while a turn is running: steer the current turn or queue behind it"
-            >
-              <span>Follow-ups</span>
-              <small>{followUpBehavior === 'queue' ? 'Queue' : 'Steer'}</small>
-            </button>
-            <strong>Chat history</strong>
-            {!chats.length && <p>No conversations yet.</p>}
-            {chats.map((chat) => (
-              <HistoryRow
-                key={chat.id}
-                chat={chat}
-                isCurrent={current?.id === chat.id}
-                disabled={busy}
-                onOpen={() => {
-                  onCloseMenu();
-                  onOpenChat(chat.id);
-                }}
-                onRename={onRenameChat}
-                onRemove={onRemoveChat}
-              />
-            ))}
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </div>
       <div className="window-controls">
         <IconButton label="Minimize" onClick={onMinimize}>
