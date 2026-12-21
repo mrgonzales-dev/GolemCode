@@ -222,6 +222,7 @@ svg {
 .scroll {
   height: 100%;
   overflow: auto;
+  overflow-anchor: none;
   scrollbar-color: var(--accent) transparent;
   overscroll-behavior: contain;
 }
@@ -433,22 +434,26 @@ svg {
 .thinking-body .markdown table {
   margin: 0 0 0.6em;
 }
-.spin {
-  animation: spin 1.2s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+.braille-spinner {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: inherit;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0;
+  font-variant-ligatures: none;
+  user-select: none;
 }
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation: none !important;
-  }
-  .spin {
-    animation: spin 2.4s linear infinite !important;
   }
 }
 .approval {
@@ -1390,11 +1395,6 @@ kbd {
   display: block;
   margin: 4px 0 2px auto;
   width: fit-content;
-  color: var(--soft);
-  font-size: 11px;
-}
-.turn-model {
-  margin-top: 6px;
   color: var(--soft);
   font-size: 11px;
 }

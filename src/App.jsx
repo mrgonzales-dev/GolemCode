@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { markdownHtml } from './markdown.js';
 import {
   ArrowUp,
@@ -13,7 +13,6 @@ import {
   FolderOpen,
   Globe,
   ListPlus,
-  LoaderCircle,
   Minimize2,
   Minus,
   Paperclip,
@@ -36,6 +35,20 @@ import { matchSlashCommands, parseSlashCommand } from './slashCommands.js';
 
 const api = window.golem;
 const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+const BRAILLE_FRAMES = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
+
+function BrailleSpinner() {
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setFrame((value) => (value + 1) % BRAILLE_FRAMES.length), 85);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <span className="braille-spinner" aria-hidden="true">
+      {BRAILLE_FRAMES[frame]}
+    </span>
+  );
+}
 const formatDirectory = (directory) => directory?.split(/[\\/]/).filter(Boolean).at(-1) || 'Workspace';
 const formatDate = (value) => {
   const date = value instanceof Date ? value : new Date(value);
@@ -542,7 +555,7 @@ function Activity({ item, reply, onError }) {
   }
   return (
     <div className="activity-row">
-      {item.status === 'running' ? <LoaderCircle className="spin" size={14} /> : <CodeXml size={14} />}
+      {item.status === 'running' ? <BrailleSpinner /> : <CodeXml size={14} />}
       {item.kind === 'permission' ? 'Permission · ' + item.name : item.name}
       <span>{item.status}</span>
     </div>
@@ -571,13 +584,21 @@ export function App() {
   const [commandDismissed, setCommandDismissed] = useState(false);
   const composer = useRef(null);
   const atBottom = useRef(true);
+  const pinnedTop = useRef(0);
   const drafts = useRef(new Map());
   const dragDepth = useRef(0);
   const lastChat = useRef();
   const stateRef = useRef(null);
   const pickingFiles = useRef(false);
   const historyButton = useRef(null);
+  const pinToBottom = useCallback(() => {
+    const area = scroll.current;
+    if (!area || !atBottom.current) return;
+    area.scrollTop = area.scrollHeight;
+    pinnedTop.current = area.scrollTop;
+  }, []);
   const current = state.current;
+  const hasTurns = Boolean(current?.turns.length);
   if (!state.busy && stopping) setStopping(false);
   const busy = state.busy || sending;
   const selection = current?.selection;
@@ -676,13 +697,12 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the chat id changes, not on every turn update
   }, [current?.id]);
 
-  useEffect(() => {
-    const area = scroll.current;
-    if (area && atBottom.current) {
-      area.scrollTop = area.scrollHeight;
+  useLayoutEffect(() => {
+    if (atBottom.current) {
+      pinToBottom();
       setCurrentTurn((state.current?.turns.length ?? 0) - 1);
     }
-  }, [state, current]);
+  }, [state, current, composerSpace, pinToBottom]);
 
   useEffect(() => {
     const area = footer.current;
@@ -693,6 +713,14 @@ export function App() {
     observer.observe(area);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    const thread = scroll.current?.querySelector('.thread');
+    if (!thread) return;
+    const observer = new ResizeObserver(pinToBottom);
+    observer.observe(thread);
+    return () => observer.disconnect();
+  }, [current?.id, hasTurns, pinToBottom]);
 
   useEffect(() => {
     const area = editor.current;
@@ -1057,8 +1085,12 @@ export function App() {
           className="scroll"
           onScroll={() => {
             const area = scroll.current;
-            const atEnd = area.scrollHeight - area.scrollTop - area.clientHeight < 30;
-            atBottom.current = atEnd;
+            if (!area) return;
+            const position = area.scrollTop;
+            const atEnd = area.scrollHeight - position - area.clientHeight < 30;
+            if (atEnd) atBottom.current = true;
+            else if (Math.abs(position - pinnedTop.current) > 1) atBottom.current = false;
+            else if (atBottom.current) pinToBottom();
             const top = area.getBoundingClientRect().top + 20;
             const turns = [...area.querySelectorAll('[data-turn]')];
             const firstVisible = turns.findIndex((turn) => turn.getBoundingClientRect().bottom > top);
@@ -1098,7 +1130,7 @@ export function App() {
                       !turn.items.some((item) => item.status === 'pending') &&
                       !(turn.items.at(-1)?.kind === 'reasoning' && turn.items.at(-1).status === 'running') && (
                         <div className="activity-row" role="status">
-                          <LoaderCircle className="spin" size={14} />
+                          <BrailleSpinner />
                           <span className="shimmer-text">{turn.items.length ? 'Working' : 'Thinking'}</span>
                           <span className="activity-dots">…</span>
                         </div>
@@ -1116,7 +1148,6 @@ export function App() {
                       </div>
                     )}
                   </div>
-                  {turn.model && <div className="turn-model">{turn.model}</div>}
                   {turn.items
                     .filter((item) => item.kind === 'compaction' && item.source === 'manual')
                     .map((item) => (
@@ -1197,7 +1228,7 @@ export function App() {
           {!error && compaction && compactionMessage && (
             <div className="compaction-widget" role="status">
               {compaction.status === 'running' ? (
-                <LoaderCircle className="spin" size={13} />
+                <BrailleSpinner />
               ) : compaction.status === 'failed' ? (
                 <CircleAlert size={13} />
               ) : (
