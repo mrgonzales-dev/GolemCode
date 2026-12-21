@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createLevelHistory, formatModelSize, voiceUiState } from '../src/renderer/lib/voiceUi.js';
+import {
+  createLevelHistory,
+  createPendingSubmission,
+  dictationSubmitCopy,
+  dictationSubmitMode,
+  formatModelSize,
+  voiceUiState,
+} from '../src/renderer/lib/voiceUi.js';
 
 const ready = {
   enabled: true,
@@ -58,4 +65,55 @@ test('formatModelSize prints MB and GB', () => {
   assert.equal(formatModelSize(731357568), '697 MB');
   assert.equal(formatModelSize(218447648), '208 MB');
   assert.equal(formatModelSize(2 * 1024 ** 3), '2.0 GB');
+});
+
+test('dictationSubmitMode maps voice phases to send behavior', () => {
+  assert.equal(dictationSubmitMode({ phase: 'idle', pendingSend: false }), 'normal');
+  assert.equal(dictationSubmitMode({ phase: 'error', pendingSend: false }), 'normal');
+  assert.equal(dictationSubmitMode({ phase: 'starting', pendingSend: false }), 'blocked');
+  assert.equal(dictationSubmitMode({ phase: 'recording', pendingSend: false }), 'queue');
+  assert.equal(dictationSubmitMode({ phase: 'transcribing', pendingSend: false }), 'queue');
+  assert.equal(dictationSubmitMode({ phase: 'recording', pendingSend: true }), 'pending');
+  assert.equal(dictationSubmitMode({ phase: 'transcribing', pendingSend: true }), 'pending');
+});
+
+test('dictationSubmitCopy names the queue and pending send states', () => {
+  assert.deepEqual(dictationSubmitCopy({ mode: 'queue', phase: 'recording' }), {
+    label: 'Stop dictating and send',
+    title: 'Stop dictating and send',
+  });
+  assert.deepEqual(dictationSubmitCopy({ mode: 'queue', phase: 'transcribing' }), {
+    label: 'Send when dictation finishes',
+    title: 'Send when dictation finishes',
+  });
+  assert.deepEqual(dictationSubmitCopy({ mode: 'pending', phase: 'transcribing' }), {
+    label: 'Sending after dictation…',
+    title: 'Sending after dictation…',
+  });
+  assert.equal(dictationSubmitCopy({ mode: 'normal', phase: 'idle' }), null);
+  assert.equal(dictationSubmitCopy({ mode: 'blocked', phase: 'starting' }), null);
+});
+
+test('createPendingSubmission queues one callback and flushes once', () => {
+  const pending = createPendingSubmission();
+  const seen = [];
+  assert.equal(pending.pending, false);
+  assert.equal(
+    pending.queue((value) => seen.push(value)),
+    true,
+  );
+  assert.equal(pending.pending, true);
+  assert.equal(
+    pending.queue(() => seen.push('second')),
+    false,
+  );
+  assert.equal(pending.flush({ inserted: true }), true);
+  assert.deepEqual(seen, [{ inserted: true }]);
+  assert.equal(pending.pending, false);
+  assert.equal(pending.flush({ inserted: true }), false);
+  assert.equal(pending.queue('nope'), false);
+  pending.queue((value) => seen.push(value));
+  pending.clear();
+  assert.equal(pending.pending, false);
+  assert.equal(pending.flush('ignored'), false);
 });
