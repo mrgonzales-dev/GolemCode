@@ -39,14 +39,21 @@ export function RightPanel({
                     title={agent.title}
                     onClick={() => onSelect?.(agent.id)}
                   >
-                    <span className="agent-row-status" aria-hidden="true">
-                      <span className={'agent-dot status-' + status} />
+                    <span className="agent-row-avatar" aria-hidden="true">
+                      <Bot size={16} strokeWidth={1.9} />
+                      <span className="agent-row-status">
+                        <span className={'agent-dot status-' + status} />
+                      </span>
                     </span>
                     <span className="agent-row-text">
                       <span className={'agent-row-title' + (view.shimmer ? ' agent-poke-shimmer' : '')}>
                         {agent.title}
                       </span>
-                      {showState && <span className="agent-row-state">{view.label}</span>}
+                      {showState && (
+                        <span className={'agent-row-state state-' + (view.shimmer ? 'done' : status)}>
+                          {view.label}
+                        </span>
+                      )}
                     </span>
                   </button>
                   <span className="agent-row-actions">
