@@ -1841,3 +1841,25 @@ test('failed direct send keeps a held queue paused', async (t) => {
   check.close();
   chat.close();
 });
+
+test('permission and form items record their creation timestamps', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const chat = new Chat(adapterStub, path, dir);
+  let listener;
+  chat.adapter.connectEvents = async (fn) => {
+    listener = fn;
+    return { close() {} };
+  };
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'ask me', model: stubModel });
+  const event = (type, data, id, created) => listener({ type, id, created, data: { sessionID: 'native', ...data } });
+  event('permission.asked', { id: 'p1', action: 'shell', resources: ['ls'], save: [] }, 'p1e', 1200);
+  event('form.created', { form: { id: 'f1', sessionID: 'native', title: 'Question', fields: [] } }, 'f1e', 1300);
+  const items = chat.snapshot().current.turns[0].items;
+  assert.equal(items.find((item) => item.id === 'p1').created, 1200);
+  assert.equal(items.find((item) => item.id === 'f1').created, 1300);
+  chat.close();
+});

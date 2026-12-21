@@ -160,12 +160,21 @@ export function applyRunEvent(chat, run, event) {
       resources: data.resources ?? [],
       save: data.save ?? [],
       status: 'pending',
+      created: event.created ?? Date.now(),
     };
     items.push(item);
     if (run.accepted) chat.persistItem(run.turn, item);
   } else if (type === 'form.created') {
     const form = data.form;
-    const item = { id: form.id, kind: 'form', session, fields: form.fields, name: form.title, status: 'pending' };
+    const item = {
+      id: form.id,
+      kind: 'form',
+      session,
+      fields: form.fields,
+      name: form.title,
+      status: 'pending',
+      created: event.created ?? Date.now(),
+    };
     items.push(item);
     if (run.accepted) chat.persistItem(run.turn, item);
   } else if (['permission.replied', 'form.replied', 'form.cancelled'].includes(type)) {
