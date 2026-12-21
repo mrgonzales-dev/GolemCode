@@ -109,7 +109,11 @@ export class Store {
       return record;
     });
     const current = this.db.prepare("SELECT value FROM meta WHERE key = 'current_chat'").get();
-    return { currentId: current?.value ?? null, records };
+    return {
+      currentId: current?.value ?? null,
+      defaultDirectory: this.getMeta('default_directory'),
+      records,
+    };
   }
 
   writeItem(turnId, item, position) {
@@ -180,6 +184,11 @@ export class Store {
   setCurrent(id) {
     if (id == null) this.db.prepare("DELETE FROM meta WHERE key = 'current_chat'").run();
     else this.writeMeta('current_chat', String(id));
+  }
+
+  setDefaultDirectory(directory) {
+    if (directory == null) this.db.prepare("DELETE FROM meta WHERE key = 'default_directory'").run();
+    else this.writeMeta('default_directory', String(directory));
   }
 
   writeTurn(chatId, turn, position) {

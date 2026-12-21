@@ -601,3 +601,47 @@ test('stopping while prompt dispatch is pending stops once accepted', async (t) 
   assert.equal(chat.snapshot().current.turns[0].status, 'stopped');
   chat.close();
 });
+
+test('default workspace persists across restarts', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const first = new Chat(adapterStub, path, '/fallback');
+  await first.init();
+  assert.equal(first.snapshot().current.directory, '/fallback');
+  first.open(null, '/chosen');
+  first.close();
+  const store = new Store(path);
+  assert.equal(store.load().defaultDirectory, '/chosen');
+  store.close();
+  const second = new Chat(adapterStub, path, '/other');
+  await second.init();
+  assert.equal(second.snapshot().current.directory, '/chosen');
+  second.close();
+});
+
+test('opening an existing chat does not overwrite the persisted workspace', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'a',
+    records: [{ id: 'a', directory: '/work', title: 'Alpha', updated: 1, turns: [] }],
+  });
+  const store = new Store(path);
+  store.setDefaultDirectory('/persisted');
+  store.close();
+  const chat = new Chat(adapterStub, path, '/fallback');
+  await chat.init();
+  assert.equal(chat.snapshot().current.directory, '/work');
+  chat.open('a');
+  const check = new Store(path);
+  assert.equal(check.load().defaultDirectory, '/persisted');
+  check.close();
+  chat.open(null);
+  assert.equal(chat.snapshot().current.directory, '/work');
+  const updated = new Store(path);
+  assert.equal(updated.load().defaultDirectory, '/work');
+  updated.close();
+  chat.close();
+});

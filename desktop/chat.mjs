@@ -107,6 +107,7 @@ export class Chat {
     this.adapter = adapter;
     this.path = path;
     this.publish = publish;
+    this.defaultDirectory = directory;
     this.current = blank(directory);
     this.records = [];
     this.models = [];
@@ -119,7 +120,8 @@ export class Chat {
       this.store.importLegacy(join(dirname(this.path), 'chats.json'));
       const data = this.store.load();
       this.records = data.records;
-      this.current = this.records.find((chat) => chat.id === data.currentId) ?? blank(this.current.directory);
+      this.defaultDirectory = data.defaultDirectory ?? this.defaultDirectory;
+      this.current = this.records.find((chat) => chat.id === data.currentId) ?? blank(this.defaultDirectory);
       for (const chat of this.records) {
         if (chat.permission) chat.permission = permissionLevel(chat.permission);
         for (const turn of chat.turns) {
@@ -208,7 +210,15 @@ export class Chat {
 
   open(id, directory) {
     if (this.run) throw new Error('Stop the running turn before changing chats.');
-    const chat = id ? this.records.find((record) => record.id === id) : blank(directory || this.current.directory);
+    let chat;
+    if (id) {
+      chat = this.records.find((record) => record.id === id);
+    } else {
+      const workspace = directory || this.current.directory || this.defaultDirectory;
+      chat = blank(workspace);
+      this.defaultDirectory = workspace;
+      this.persist((store) => store.setDefaultDirectory(workspace));
+    }
     if (!chat) throw new Error('Chat is unavailable.');
     const changed = chat.directory !== this.current.directory;
     this.current = chat;
