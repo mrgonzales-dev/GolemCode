@@ -9,10 +9,13 @@ import { PERMISSION_LEVELS, normalizePermissionLevel, permissionLevel, permissio
 import {
   createProject,
   deleteProject,
+  forgetProjectDraft,
   hydrateLoaded,
   listProjects,
+  newChat,
   openChat,
   openProject,
+  projectDraftsForSnapshot,
   removeChat,
   renameProject,
 } from './projects.mjs';
@@ -47,6 +50,7 @@ export class Chat {
     this.publish = publish;
     this.defaultDirectory = directory;
     this.projects = [];
+    this.projectDrafts = new Map();
     this.currentProjectId = null;
     this.current = blankChat(directory);
     this.records = [];
@@ -119,6 +123,7 @@ export class Chat {
     return {
       current: this.current,
       projects: this.projects,
+      drafts: projectDraftsForSnapshot(this),
       currentProjectId: this.currentProjectId,
       models: this.models,
       version: this.version,
@@ -308,6 +313,10 @@ export class Chat {
     openProject(this, id);
   }
 
+  newChat(projectId = this.currentProjectId) {
+    newChat(this, projectId);
+  }
+
   open(id, directory) {
     openChat(this, id, directory);
   }
@@ -491,6 +500,7 @@ export class Chat {
       if (chat.turns.length === 1) chat.title = (prompt || names[0]).replace(/\s+/g, ' ').slice(0, 58);
       chat.updated = Date.now();
       this.records = [chat, ...this.records.filter((record) => record !== chat)];
+      forgetProjectDraft(this, chat.id);
       this.persist((store) => store.setCurrent(chat.id));
       this.persistChat(chat);
       this.persistTurn(chat, turn);

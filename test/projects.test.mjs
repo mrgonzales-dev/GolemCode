@@ -267,3 +267,255 @@ test('choosing a missing folder fails without changing current project', async (
   assert.equal(chat.snapshot().currentProjectId, before);
   chat.close();
 });
+
+async function waitReady(chat) {
+  for (let index = 0; index < 100 && chat.snapshot().connection !== 'ready'; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+test('startup registers the active draft and newChat reuses one draft per project', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const other = join(dir, 'other');
+  await mkdir(other);
+  const { adapter } = projectAdapter();
+  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  const initial = chat.snapshot();
+  assert.equal(initial.drafts.length, 1);
+  assert.equal(initial.drafts[0].id, initial.current.id);
+  assert.equal(initial.drafts[0].projectId, initial.currentProjectId);
+  const firstProjectId = initial.currentProjectId;
+
+  chat.newChat(firstProjectId);
+  assert.equal(chat.snapshot().current.id, initial.current.id);
+  chat.newChat(firstProjectId);
+  assert.equal(chat.snapshot().current.id, initial.current.id);
+
+  const created = chat.createProject({ workspaceRoot: other });
+  chat.newChat(created.project.id);
+  const afterOther = chat.snapshot();
+  assert.equal(afterOther.current.projectId, created.project.id);
+  assert.notEqual(afterOther.current.id, initial.current.id);
+  assert.equal(afterOther.drafts.length, 2);
+  assert.equal(afterOther.drafts.find((draft) => draft.id === afterOther.current.id).projectId, created.project.id);
+
+  chat.newChat(firstProjectId);
+  assert.equal(chat.snapshot().current.id, initial.current.id);
+  chat.open(afterOther.current.id);
+  assert.equal(chat.snapshot().current.id, afterOther.current.id);
+  assert.equal(chat.snapshot().currentProjectId, created.project.id);
+  chat.close();
+});
+
+test('sending from a draft promotes it into history and removes the draft row', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { adapter, emit } = projectAdapter();
+  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  const draftId = chat.snapshot().current.id;
+  assert.equal(
+    chat.snapshot().drafts.some((draft) => draft.id === draftId),
+    true,
+  );
+  await chat.send({ text: 'hello', model });
+  emit('session.execution.succeeded');
+  const snapshot = chat.snapshot();
+  assert.equal(snapshot.current.id, draftId);
+  assert.equal(
+    snapshot.history.some((chatRecord) => chatRecord.id === draftId),
+    true,
+  );
+  assert.equal(
+    snapshot.drafts.some((draft) => draft.id === draftId),
+    false,
+  );
+  assert.equal(snapshot.current.turns[0].status, 'completed');
+  chat.close();
+});
+
+test('openProject opens latest persisted chat when present and otherwise reuses its draft', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const work = join(dir, 'work');
+  const empty = join(dir, 'empty');
+  await mkdir(work);
+  await mkdir(empty);
+  const { adapter, emit } = projectAdapter();
+  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  const workProject = chat.createProject({ workspaceRoot: work }).project;
+  chat.newChat(workProject.id);
+  await waitReady(chat);
+  await chat.send({ text: 'first', model });
+  emit('session.execution.succeeded');
+  const firstChatId = chat.snapshot().current.id;
+  chat.newChat(workProject.id);
+  await chat.send({ text: 'second', model });
+  emit('session.execution.succeeded');
+  const secondChatId = chat.snapshot().current.id;
+  assert.notEqual(firstChatId, secondChatId);
+  chat.newChat(workProject.id);
+  const draft = chat.snapshot().current.id;
+  assert.notEqual(draft, secondChatId);
+
+  chat.openProject(workProject.id);
+  assert.equal(chat.snapshot().current.id, secondChatId);
+  assert.equal(
+    chat.snapshot().drafts.some((entry) => entry.id === draft),
+    true,
+  );
+
+  const emptyProject = chat.createProject({ workspaceRoot: empty }).project;
+  chat.openProject(emptyProject.id);
+  const snapshot = chat.snapshot();
+  assert.equal(snapshot.current.projectId, emptyProject.id);
+  assert.equal(snapshot.current.id, snapshot.drafts.find((entry) => entry.projectId === emptyProject.id).id);
+  chat.close();
+});
+
+test('removing the current persisted chat activates an existing draft or registers a new one', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { adapter, emit } = projectAdapter();
+  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  const projectId = chat.snapshot().currentProjectId;
+  await chat.send({ text: 'persist me', model });
+  emit('session.execution.succeeded');
+  const persistedId = chat.snapshot().current.id;
+  chat.newChat(projectId);
+  const draftId = chat.snapshot().current.id;
+  chat.open(persistedId);
+  chat.remove(persistedId);
+  assert.equal(chat.snapshot().current.id, draftId);
+  assert.equal(chat.snapshot().currentProjectId, projectId);
+  assert.equal(chat.snapshot().history.length, 0);
+  assert.equal(
+    chat.snapshot().drafts.some((draft) => draft.id === draftId),
+    true,
+  );
+
+  await chat.send({ text: 'persist again', model });
+  emit('session.execution.succeeded');
+  const secondPersistedId = chat.snapshot().current.id;
+  assert.equal(chat.snapshot().drafts.length, 0);
+  chat.remove(secondPersistedId);
+  const snapshot = chat.snapshot();
+  assert.equal(snapshot.history.length, 0);
+  assert.equal(snapshot.drafts.length, 1);
+  assert.equal(snapshot.current.id, snapshot.drafts[0].id);
+  assert.equal(snapshot.current.projectId, projectId);
+  chat.close();
+});
+
+test('deleting the current project falls back to a persisted chat or registered draft and cleans drafts', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const later = join(dir, 'later');
+  await mkdir(later);
+  const { adapter, emit } = projectAdapter();
+  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  const firstProjectId = chat.snapshot().currentProjectId;
+  await chat.send({ text: 'first project chat', model });
+  emit('session.execution.succeeded');
+  chat.newChat(firstProjectId);
+  const firstDraftId = chat.snapshot().current.id;
+  assert.equal(
+    chat.snapshot().drafts.some((draft) => draft.id === firstDraftId),
+    true,
+  );
+
+  const laterProject = chat.createProject({ workspaceRoot: later }).project;
+  chat.newChat(laterProject.id);
+  await waitReady(chat);
+  await chat.send({ text: 'later project chat', model });
+  emit('session.execution.succeeded');
+  const laterChatId = chat.snapshot().current.id;
+
+  chat.newChat(firstProjectId);
+  const removed = chat.deleteProject(firstProjectId, { force: true });
+  assert.equal(removed.deletedChatIds.length, 1);
+  const snapshot = chat.snapshot();
+  assert.equal(
+    snapshot.projects.some((project) => project.id === firstProjectId),
+    false,
+  );
+  assert.equal(snapshot.currentProjectId, laterProject.id);
+  assert.equal(snapshot.current.id, laterChatId);
+  assert.equal(
+    snapshot.drafts.some((draft) => draft.projectId === firstProjectId),
+    false,
+  );
+
+  chat.newChat(laterProject.id);
+  const laterDraftId = chat.snapshot().current.id;
+  assert.equal(
+    chat.snapshot().drafts.some((draft) => draft.id === laterDraftId),
+    true,
+  );
+  chat.deleteProject(laterProject.id, { force: true });
+  const finalSnapshot = chat.snapshot();
+  assert.equal(finalSnapshot.projects.length, 1);
+  assert.equal(finalSnapshot.drafts.length, 1);
+  assert.equal(finalSnapshot.current.id, finalSnapshot.drafts[0].id);
+  assert.equal(finalSnapshot.current.projectId, finalSnapshot.projects[0].id);
+  chat.close();
+});
+
+test('hydrate registers a startup blank as the current project draft and preserves persisted current', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const first = new Chat(projectAdapter().adapter, path, dir);
+  await first.init();
+  first.close();
+
+  const second = new Chat(projectAdapter().adapter, path, dir);
+  await second.init();
+  const blankSnapshot = second.snapshot();
+  assert.equal(blankSnapshot.history.length, 0);
+  assert.equal(blankSnapshot.drafts.length, 1);
+  assert.equal(blankSnapshot.current.id, blankSnapshot.drafts[0].id);
+  assert.equal(blankSnapshot.current.projectId, blankSnapshot.drafts[0].projectId);
+  await second.refresh();
+  const secondAdapter = projectAdapter();
+  second.adapter = secondAdapter.adapter;
+  await second.send({ text: 'persisted', model });
+  secondAdapter.emit('session.execution.succeeded');
+  const persistedId = second.snapshot().current.id;
+  second.close();
+
+  const third = new Chat(projectAdapter().adapter, path, dir);
+  await third.init();
+  const persistedSnapshot = third.snapshot();
+  assert.equal(persistedSnapshot.current.id, persistedId);
+  assert.equal(
+    persistedSnapshot.history.some((chatRecord) => chatRecord.id === persistedId),
+    true,
+  );
+  assert.equal(persistedSnapshot.drafts.length, 0);
+  third.close();
+});
+
+test('newChat refuses while a run or recovery is pending', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const chat = new Chat(projectAdapter().adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  const projectId = chat.snapshot().currentProjectId;
+  chat.resumePending = true;
+  assert.throws(() => chat.newChat(projectId), /Stop the running turn before changing chats/);
+  chat.resumePending = false;
+  chat.run = { kind: 'prompt' };
+  assert.throws(() => chat.newChat(projectId), /Stop the running turn before changing chats/);
+  chat.run = undefined;
+  chat.close();
+});

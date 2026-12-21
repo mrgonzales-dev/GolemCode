@@ -56,7 +56,57 @@ export function ensureDefaultProject(chat) {
   return ensureProjectForRoot(chat, root).project;
 }
 
+export function mostRecentPersistedChat(chat, projectId) {
+  return chat.records
+    .filter((entry) => entry.projectId === projectId)
+    .reduce((latest, entry) => {
+      if (!latest) return entry;
+      return (entry.updated ?? 0) > (latest.updated ?? 0) ? entry : latest;
+    }, undefined);
+}
+
+export function adoptCurrentBlankDraft(chat) {
+  chat.projectDrafts ??= new Map();
+  const current = chat.current;
+  if (!current || !current.projectId) return null;
+  if ((current.turns?.length ?? 0) > 0) return null;
+  if (chat.records.some((record) => record.id === current.id)) return null;
+  const existing = chat.projectDrafts.get(current.projectId);
+  if (existing) return existing;
+  chat.projectDrafts.set(current.projectId, current);
+  return current;
+}
+
+export function ensureProjectDraft(chat, project) {
+  chat.projectDrafts ??= new Map();
+  const existing = chat.projectDrafts.get(project.id);
+  if (existing) return existing;
+  const draft = blankChat(project.workspaceRoot, project.id);
+  chat.projectDrafts.set(project.id, draft);
+  return draft;
+}
+
+export function forgetProjectDraft(chat, chatId) {
+  if (!chat.projectDrafts) return;
+  for (const [projectId, draft] of chat.projectDrafts) {
+    if (draft.id === chatId) {
+      chat.projectDrafts.delete(projectId);
+      return;
+    }
+  }
+}
+
+export function projectDraftsForSnapshot(chat) {
+  if (!chat.projectDrafts) return [];
+  const activeProjects = new Set(chat.projects.map((project) => project.id));
+  return [...chat.projectDrafts.values()]
+    .filter((draft) => activeProjects.has(draft.projectId))
+    .sort((left, right) => (right.updated ?? 0) - (left.updated ?? 0))
+    .map(({ id, projectId, updated }) => ({ id, projectId, updated }));
+}
+
 export function hydrateLoaded(chat, data) {
+  chat.projectDrafts = new Map();
   chat.projects = Array.isArray(data.projects) ? data.projects : [];
   chat.records = data.records ?? [];
   if (chat.projects.length === 0) {
@@ -72,13 +122,19 @@ export function hydrateLoaded(chat, data) {
       chat.projects[0];
     chat.currentProjectId = project.id;
   }
-  chat.current =
-    chat.records.find((entry) => entry.id === data.currentId) ??
-    blankChat(
-      chat.projects.find((project) => project.id === chat.currentProjectId)?.workspaceRoot ?? fallbackRoot(chat),
-      chat.currentProjectId,
-    );
-  chat.persist((store) => store.setCurrentProject(chat.currentProjectId));
+  const persistedCurrent = chat.records.find((entry) => entry.id === data.currentId);
+  if (persistedCurrent) {
+    const project = chat.projects.find((entry) => entry.id === persistedCurrent.projectId);
+    if (project) chat.currentProjectId = project.id;
+    chat.current = persistedCurrent;
+  } else {
+    const project = chat.projects.find((entry) => entry.id === chat.currentProjectId) ?? chat.projects[0];
+    chat.current = ensureProjectDraft(chat, project);
+  }
+  chat.persist((store) => {
+    store.setCurrent(chat.current.id);
+    store.setCurrentProject(chat.currentProjectId);
+  });
 }
 
 export function sortProjects(chat) {
@@ -133,6 +189,7 @@ export function deleteProject(chat, id, { force = false } = {}) {
     throw new Error('Project still has chats. Delete them first or confirm removing its chats.');
   }
   if (!chat.store || chat.readOnlyRecords) throw new Error('Could not save project records.');
+  adoptCurrentBlankDraft(chat);
   let deletedChatIds;
   try {
     deletedChatIds = chat.store.deleteProjectWithChats(id);
@@ -144,11 +201,20 @@ export function deleteProject(chat, id, { force = false } = {}) {
   }
   chat.records = chat.records.filter((entry) => entry.projectId !== id);
   chat.projects = chat.projects.filter((entry) => entry.id !== id);
+  chat.projectDrafts?.delete(id);
   const deletedCurrent = id === chat.currentProjectId || id === chat.current.projectId;
   if (deletedCurrent) {
-    const nextProject = chat.projects[0] ?? ensureDefaultProject(chat);
-    const nextChat = chat.records.find((entry) => entry.projectId === nextProject.id);
-    const target = nextChat ?? blankChat(nextProject.workspaceRoot, nextProject.id);
+    let nextProject = chat.projects.reduce((latest, entry) => {
+      if (!latest) return entry;
+      const updated = entry.updated ?? 0;
+      const latestUpdated = latest.updated ?? 0;
+      if (updated > latestUpdated) return entry;
+      if (updated === latestUpdated && (entry.created ?? 0) > (latest.created ?? 0)) return entry;
+      return latest;
+    }, undefined);
+    if (!nextProject) nextProject = ensureDefaultProject(chat);
+    const nextChat = mostRecentPersistedChat(chat, nextProject.id);
+    const target = nextChat ?? ensureProjectDraft(chat, nextProject);
     chat.currentProjectId = nextProject.id;
     activateChat(chat, target);
   } else chat.emit();
@@ -159,22 +225,32 @@ export function openProject(chat, id) {
   if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing projects.');
   const project = chat.projects.find((entry) => entry.id === id);
   if (!project) throw new Error('Project is unavailable.');
-  const existing = chat.records.find((entry) => entry.projectId === id);
-  const chatRecord = existing ?? blankChat(project.workspaceRoot, project.id);
+  adoptCurrentBlankDraft(chat);
+  const existing = mostRecentPersistedChat(chat, id);
+  const target = existing ?? ensureProjectDraft(chat, project);
   chat.currentProjectId = project.id;
-  activateChat(chat, chatRecord);
+  activateChat(chat, target);
 }
 
 export function openChat(chat, id, directory) {
   if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing chats.');
   if (id) {
     const chatRecord = chat.records.find((entry) => entry.id === id);
-    if (!chatRecord) throw new Error('Chat is unavailable.');
-    const project = chat.projects.find((entry) => entry.id === chatRecord.projectId);
+    if (chatRecord) {
+      const project = chat.projects.find((entry) => entry.id === chatRecord.projectId);
+      if (!project) throw new Error('Project is unavailable.');
+      chatRecord.directory = project.workspaceRoot;
+      chat.currentProjectId = project.id;
+      activateChat(chat, chatRecord);
+      return;
+    }
+    const draft = [...(chat.projectDrafts?.values() ?? [])].find((entry) => entry.id === id);
+    if (!draft) throw new Error('Chat is unavailable.');
+    const project = chat.projects.find((entry) => entry.id === draft.projectId);
     if (!project) throw new Error('Project is unavailable.');
-    chatRecord.directory = project.workspaceRoot;
+    draft.directory = project.workspaceRoot;
     chat.currentProjectId = project.id;
-    activateChat(chat, chatRecord);
+    activateChat(chat, draft);
     return;
   }
   let project;
@@ -187,29 +263,63 @@ export function openChat(chat, id, directory) {
       chat.projects.find((entry) => entry.id === chat.current.projectId) ??
       ensureDefaultProject(chat);
   }
-  const chatRecord = blankChat(project.workspaceRoot, project.id);
+  adoptCurrentBlankDraft(chat);
+  const draft = ensureProjectDraft(chat, project);
   chat.currentProjectId = project.id;
-  activateChat(chat, chatRecord);
+  activateChat(chat, draft);
+}
+
+export function newChat(chat, projectId = chat.currentProjectId) {
+  if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing chats.');
+  const project = chat.projects.find((entry) => entry.id === projectId);
+  if (!project) throw new Error('Project is unavailable.');
+  adoptCurrentBlankDraft(chat);
+  const draft = ensureProjectDraft(chat, project);
+  chat.currentProjectId = project.id;
+  activateChat(chat, draft);
 }
 
 export function removeChat(chat, id) {
-  if ((chat.run || chat.resumePending) && id === chat.current.id) {
+  const isCurrent = id === chat.current.id;
+  if ((chat.run || chat.resumePending) && isCurrent) {
     throw new Error('Stop the running turn before deleting this chat.');
   }
   const index = chat.records.findIndex((record) => record.id === id);
-  if (index === -1) throw new Error('Chat is unavailable.');
-  const [removed] = chat.records.splice(index, 1);
-  chat.persist((store) => store.deleteChat(id));
-  if (removed.id === chat.current.id) {
+  if (index !== -1) {
+    const [removed] = chat.records.splice(index, 1);
+    chat.persist((store) => store.deleteChat(id));
+    if (!isCurrent) {
+      chat.emit();
+      return;
+    }
     chat.compaction = undefined;
     const project =
       chat.projects.find((entry) => entry.id === removed.projectId) ??
       chat.projects.find((entry) => entry.id === chat.currentProjectId) ??
       chat.projects[0] ??
       ensureDefaultProject(chat);
-    const nextChat = chat.records.find((entry) => entry.projectId === project.id);
-    const target = nextChat ?? blankChat(project.workspaceRoot, project.id);
+    const nextChat = mostRecentPersistedChat(chat, project.id);
+    const target = nextChat ?? ensureProjectDraft(chat, project);
     chat.currentProjectId = project.id;
     activateChat(chat, target);
-  } else chat.emit();
+    return;
+  }
+  const draftEntry = [...(chat.projectDrafts?.entries() ?? [])].find(([, draft]) => draft.id === id);
+  if (!draftEntry) throw new Error('Chat is unavailable.');
+  const [projectId] = draftEntry;
+  chat.projectDrafts.delete(projectId);
+  if (!isCurrent) {
+    chat.emit();
+    return;
+  }
+  chat.compaction = undefined;
+  const project =
+    chat.projects.find((entry) => entry.id === projectId) ??
+    chat.projects.find((entry) => entry.id === chat.currentProjectId) ??
+    chat.projects[0] ??
+    ensureDefaultProject(chat);
+  const nextChat = mostRecentPersistedChat(chat, project.id);
+  const target = nextChat ?? ensureProjectDraft(chat, project);
+  chat.currentProjectId = project.id;
+  activateChat(chat, target);
 }
