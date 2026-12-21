@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -131,50 +131,11 @@ export class Store {
       .run(turnId, item.id, position, item.kind, item.status ?? null, text, JSON.stringify(clean));
   }
 
-  saveTurn(chatId, turn, position) {
-    this.db.exec('BEGIN');
-    try {
-      this.db
-        .prepare(
-          `INSERT INTO turns (id, chat_id, position, text, attachments, status, model, created, finished, error)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             chat_id = excluded.chat_id,
-             position = excluded.position,
-             text = excluded.text,
-             attachments = excluded.attachments,
-             status = excluded.status,
-             model = excluded.model,
-             created = excluded.created,
-             finished = excluded.finished,
-             error = excluded.error`,
-        )
-        .run(
-          turn.id,
-          chatId,
-          position,
-          turn.text ?? '',
-          JSON.stringify(turn.attachments ?? []),
-          turn.status,
-          turn.model ?? null,
-          turn.created,
-          turn.finished ?? null,
-          turn.error ?? null,
-        );
-      this.db.prepare('DELETE FROM items WHERE turn_id = ?').run(turn.id);
-      (turn.items ?? []).forEach((item, index) => this.writeItem(turn.id, item, index));
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
-  }
-
   saveItem(turnId, item, position) {
     this.writeItem(turnId, item, position);
   }
 
-  saveChat(chat) {
+  writeChat(chat) {
     this.db
       .prepare(
         `INSERT INTO chats (id, directory, title, updated, session, selection, permission)
@@ -198,18 +159,97 @@ export class Store {
       );
   }
 
+  saveChat(chat) {
+    this.writeChat(chat);
+  }
+
   deleteChat(id) {
     this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
   }
 
+  getMeta(key) {
+    return this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value ?? null;
+  }
+
+  writeMeta(key, value) {
+    this.db
+      .prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(key, String(value));
+  }
+
   setCurrent(id) {
     if (id == null) this.db.prepare("DELETE FROM meta WHERE key = 'current_chat'").run();
-    else
-      this.db
-        .prepare(
-          "INSERT INTO meta (key, value) VALUES ('current_chat', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        )
-        .run(String(id));
+    else this.writeMeta('current_chat', String(id));
+  }
+
+  writeTurn(chatId, turn, position) {
+    this.db
+      .prepare(
+        `INSERT INTO turns (id, chat_id, position, text, attachments, status, model, created, finished, error)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           chat_id = excluded.chat_id,
+           position = excluded.position,
+           text = excluded.text,
+           attachments = excluded.attachments,
+           status = excluded.status,
+           model = excluded.model,
+           created = excluded.created,
+           finished = excluded.finished,
+           error = excluded.error`,
+      )
+      .run(
+        turn.id,
+        chatId,
+        position,
+        turn.text ?? '',
+        JSON.stringify(turn.attachments ?? []),
+        turn.status,
+        turn.model ?? null,
+        turn.created,
+        turn.finished ?? null,
+        turn.error ?? null,
+      );
+    this.db.prepare('DELETE FROM items WHERE turn_id = ?').run(turn.id);
+    (turn.items ?? []).forEach((item, index) => this.writeItem(turn.id, item, index));
+  }
+
+  saveTurn(chatId, turn, position) {
+    this.db.exec('BEGIN');
+    try {
+      this.writeTurn(chatId, turn, position);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  importLegacy(jsonPath) {
+    if (!existsSync(jsonPath)) return false;
+    if (this.getMeta('legacy_imported') === '1') return false;
+    if (this.db.prepare('SELECT COUNT(*) AS count FROM chats').get().count > 0) return false;
+    const data = JSON.parse(readFileSync(jsonPath, 'utf8'));
+    if (!Array.isArray(data?.records)) throw new Error('Chat records file is not valid.');
+    this.db.exec('BEGIN');
+    try {
+      for (const chat of data.records) {
+        this.writeChat(chat);
+        (chat.turns ?? []).forEach((turn, index) => this.writeTurn(chat.id, turn, index));
+      }
+      this.setCurrent(typeof data.current === 'string' ? data.current : null);
+      this.writeMeta('legacy_imported', '1');
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    try {
+      renameSync(jsonPath, jsonPath + '.imported');
+    } catch {
+      /* The metadata flag prevents a second import if the file cannot be renamed. */
+    }
+    return true;
   }
 
   close() {

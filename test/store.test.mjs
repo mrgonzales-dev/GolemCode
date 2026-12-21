@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -145,5 +146,74 @@ test('saveTurn replaces items, delete cascades, and missing turn rejects saveIte
   assert.throws(() => store.saveItem('missing', { id: 'i', kind: 'text', text: 'x' }, 0));
   store.deleteChat('a');
   assert.deepEqual(store.load().records, []);
+  store.close();
+});
+
+test('importLegacy imports records once and renames the file', async (t) => {
+  const { dir, path } = await tempDb(t);
+  const legacy = join(dir, 'chats.json');
+  const model = { providerID: 'test', id: 'demo' };
+  await writeFile(
+    legacy,
+    JSON.stringify({
+      current: 'a',
+      records: [
+        {
+          id: 'a',
+          directory: '/w',
+          title: 'Alpha',
+          updated: 2,
+          session: 'ses_a',
+          selection: model,
+          permission: 'ask',
+          turns: [
+            {
+              id: 't1',
+              text: 'hello',
+              attachments: [],
+              status: 'completed',
+              model: 'Demo',
+              created: 10,
+              items: [{ id: 'x', kind: 'text', text: 'hi' }],
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  let store = new Store(path);
+  assert.equal(store.importLegacy(legacy), true);
+  assert.equal(store.importLegacy(legacy), false);
+  const loaded = store.load();
+  assert.equal(loaded.currentId, 'a');
+  assert.equal(loaded.records[0].session, 'ses_a');
+  assert.deepEqual(loaded.records[0].selection, model);
+  assert.equal(loaded.records[0].turns[0].items[0].text, 'hi');
+  store.close();
+  assert.equal(existsSync(legacy), false);
+  assert.equal(JSON.parse(await readFile(legacy + '.imported', 'utf8')).current, 'a');
+
+  store = new Store(path);
+  assert.equal(store.importLegacy(legacy), false);
+  assert.equal(store.load().records.length, 1);
+  store.close();
+});
+
+test('importLegacy rolls back on corrupt JSON and skips when db is not empty', async (t) => {
+  const { dir, path } = await tempDb(t);
+  const legacy = join(dir, 'chats.json');
+  await writeFile(legacy, '{ not json');
+  let store = new Store(path);
+  assert.throws(() => store.importLegacy(legacy));
+  assert.deepEqual(store.load().records, []);
+  assert.equal(existsSync(legacy), true);
+  store.close();
+
+  await writeFile(legacy, JSON.stringify({ current: null, records: [] }));
+  store = new Store(path);
+  store.saveChat({ id: 'existing', directory: '/w', title: 'E', updated: 1 });
+  assert.equal(store.importLegacy(legacy), false);
+  assert.equal(existsSync(legacy), true);
+  assert.equal(store.load().records.length, 1);
   store.close();
 });
