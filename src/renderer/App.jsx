@@ -963,6 +963,13 @@ export function App() {
     });
   }
 
+  function updateWorkspaceNode(id) {
+    return run(async () => {
+      const result = await api.updateNode(id);
+      if (result?.status === 'failed') throw new Error(result.message || 'Could not update the node.');
+    });
+  }
+
   function removeChat(id) {
     return run(async () => {
       const wasCurrent = state.current?.id === id;
@@ -1182,7 +1189,7 @@ export function App() {
               registerVoiceInsert={registerWorkspaceVoice}
               onRenameThread={(id, title) => void renameChat(id, title)}
               onRemoveThread={(id) => void removeChat(id)}
-              onRegenerateTitle={(id) => void regenerateThreadTitle(id)}
+              onUpdateNode={(id) => void updateWorkspaceNode(id)}
               onGenerateSummary={(id) => void regenerateThreadSummary(id)}
             />
           )}

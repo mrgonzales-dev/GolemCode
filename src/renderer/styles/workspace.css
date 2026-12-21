@@ -405,8 +405,17 @@
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   gap: 4px;
+}
+.workspace-card-summary-region {
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.workspace-card-summary-region:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
 }
 .workspace-card-summary {
   display: block;
@@ -423,35 +432,15 @@
   scrollbar-width: none;
   overscroll-behavior: contain;
 }
-.workspace-card-summary-action {
-  flex: none;
-  align-self: flex-start;
-  margin-top: 1px;
-}
-.workspace-card-summary-empty {
-  flex: 1;
-  min-height: 0;
+.workspace-card-summary-placeholder {
   display: grid;
   place-items: center;
-}
-.workspace-card-generate {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border: 1px dashed var(--border);
-  border-radius: 999px;
-  background: transparent;
+  flex: 1;
+  min-height: 0;
   color: var(--soft);
   font-size: 11px;
-  line-height: 1.3;
-}
-.workspace-card-generate:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--primary);
-}
-.workspace-card-generate:disabled {
-  opacity: 0.55;
+  line-height: 1.42;
+  text-align: center;
 }
 .workspace-card-summary::-webkit-scrollbar {
   display: none;
@@ -616,6 +605,12 @@
   .workspace-card {
     animation: none;
     transition: none;
+  }
+  .workspace-card .thread-summary-text-reveal,
+  .workspace-card-summary-region .shimmer-text {
+    animation: none;
+    background: none;
+    color: var(--secondary);
   }
 }
 

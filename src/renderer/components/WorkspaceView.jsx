@@ -9,11 +9,11 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { insertDictation } from '../lib/dictation.js';
+import { summaryRevealTransition } from '../lib/threadSummary.js';
 import { dictationSubmitCopy, dictationSubmitMode } from '../lib/voiceUi.js';
 import { workspaceChangesView } from '../lib/workspaceChanges.js';
 import { resolveWorkspaceSendModel } from '../lib/workspaceQuickChat.js';
@@ -39,15 +39,30 @@ function WorkspaceCard({
   onOpenThread,
   onRenameThread,
   onRemoveThread,
-  onRegenerateTitle,
+  onUpdateNode,
   onGenerateSummary,
   onSendMessage,
 }) {
   const title = thread.title || (thread.isDraft ? 'New thread' : 'Untitled thread');
   const summary = thread.summary?.trim() ?? '';
-  const changeView = workspaceChangesView(thread.changes);
+  const summaryText = summary;
+  const summaryIdentity = String(thread.summaryUpdated ?? (summaryText || ''));
   const summaryRegenerating = Boolean(thread.summaryRegenerating);
   const titleRegenerating = Boolean(thread.titleRegenerating);
+  const nodeBusy = titleRegenerating || summaryRegenerating;
+  const nodeCanUpdate = Boolean(thread.titleHasContext) && Boolean(thread.summaryHasContext);
+  const canSummarize = Boolean(thread.summaryHasContext) && !summaryRegenerating;
+  const summaryHint = summaryRegenerating
+    ? 'Regenerating summary…'
+    : !thread.summaryHasContext
+      ? 'Start a conversation before summarizing'
+      : summaryText
+        ? 'Double-click to regenerate summary'
+        : 'Double-click to summarize';
+  const summaryLabel = summaryText
+    ? `Summary for ${title}: ${summaryText}. ${summaryHint}`
+    : `Summary for ${title}: ${summaryRegenerating ? 'Reading this thread…' : thread.summaryHasContext ? 'Double-click to summarize' : 'Summary appears after the first reply.'}`;
+  const changeView = workspaceChangesView(thread.changes);
   const busy = Boolean(thread.busy);
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(title);
@@ -60,6 +75,8 @@ function WorkspaceCard({
   const confirmTimer = useRef(null);
   const cardRef = useRef(null);
   const chatInputRef = useRef(null);
+  const summaryRevealRef = useRef(null);
+  const [summaryRevealing, setSummaryRevealing] = useState(false);
   const agentTitle = thread.agents.length ? thread.agents.map((agent) => agent.title).join('\n') : undefined;
   const sendModel = resolveWorkspaceSendModel({
     selection: thread.selection,
@@ -72,6 +89,15 @@ function WorkspaceCard({
   useEffect(() => {
     if (chatOpen) chatInputRef.current?.focus();
   }, [chatOpen]);
+  useEffect(() => {
+    const next = summaryRevealTransition(summaryRevealRef.current, {
+      regenerating: summaryRegenerating,
+      identity: summaryIdentity,
+      text: summaryText,
+    });
+    summaryRevealRef.current = next.state;
+    setSummaryRevealing(next.revealing);
+  }, [summaryRegenerating, summaryIdentity, summaryText]);
   useEffect(() => {
     if (!confirming) return undefined;
     const onPointerDown = (event) => {
@@ -171,7 +197,7 @@ function WorkspaceCard({
       onClick={(event) => {
         if (
           event.target.closest(
-            '.workspace-card-actions, .workspace-card-title-input, .workspace-card-generate, .workspace-card-summary-action, .workspace-card-send, .workspace-card-chat',
+            '.workspace-card-actions, .workspace-card-title-input, .workspace-card-summary-region, .workspace-card-send, .workspace-card-chat',
           )
         ) {
           return;
@@ -225,12 +251,20 @@ function WorkspaceCard({
           <button
             type="button"
             className="workspace-card-action"
-            aria-label={`Regenerate title for ${title}`}
-            title={titleRegenerating ? 'Regenerating title…' : 'Regenerate title'}
-            disabled={titleRegenerating}
+            aria-label={`Update node ${title}`}
+            title={
+              titleRegenerating
+                ? 'Updating node…'
+                : summaryRegenerating
+                  ? 'Regenerating summary…'
+                  : !nodeCanUpdate
+                    ? 'Start a conversation before updating this node'
+                    : 'Update node'
+            }
+            disabled={nodeBusy || !nodeCanUpdate}
             onClick={(event) => {
               event.stopPropagation();
-              onRegenerateTitle?.(thread.id);
+              onUpdateNode?.(thread.id);
             }}
           >
             {titleRegenerating ? <BrailleSpinner /> : <RefreshCw size={11} aria-hidden="true" />}
@@ -316,52 +350,48 @@ function WorkspaceCard({
             </button>
           </div>
         </form>
-      ) : summary ? (
-        <div className="workspace-card-summary-row">
-          <div className="workspace-card-summary" title={summary}>
-            {summary}
-          </div>
-          <button
-            type="button"
-            className="workspace-card-action workspace-card-summary-action"
-            aria-label={`Regenerate summary for ${title}`}
-            title={
-              !thread.summaryHasContext
-                ? 'Start a conversation before summarizing'
-                : summaryRegenerating
-                  ? 'Regenerating summary…'
-                  : 'Regenerate summary'
-            }
-            disabled={summaryRegenerating || !thread.summaryHasContext}
-            onClick={(event) => {
-              event.stopPropagation();
-              onGenerateSummary?.(thread.id);
-            }}
-          >
-            {summaryRegenerating ? <BrailleSpinner /> : <Sparkles size={11} aria-hidden="true" />}
-          </button>
-        </div>
       ) : (
-        <div className="workspace-card-summary-empty">
-          <button
-            type="button"
-            className="workspace-card-generate"
-            disabled={summaryRegenerating || !thread.summaryHasContext}
-            title={
-              !thread.summaryHasContext
-                ? 'Start a conversation before summarizing'
-                : summaryRegenerating
-                  ? 'Summarizing…'
-                  : 'Generate summary'
-            }
-            onClick={(event) => {
+        <div
+          className="workspace-card-summary-row workspace-card-summary-region"
+          role="button"
+          tabIndex={0}
+          aria-busy={summaryRegenerating || undefined}
+          aria-label={summaryLabel}
+          title={summaryHint}
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (canSummarize) onGenerateSummary?.(thread.id);
+          }}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
               event.stopPropagation();
-              onGenerateSummary?.(thread.id);
-            }}
-          >
-            {summaryRegenerating ? <BrailleSpinner /> : <Sparkles size={12} aria-hidden="true" />}
-            {summaryRegenerating ? 'Summarizing…' : 'Generate summary'}
-          </button>
+              if (canSummarize) onGenerateSummary?.(thread.id);
+            }
+          }}
+        >
+          {summaryText ? (
+            <div
+              key={summaryIdentity}
+              className={
+                'workspace-card-summary' +
+                (summaryRegenerating ? ' shimmer-text' : '') +
+                (summaryRevealing ? ' thread-summary-text-reveal' : '')
+              }
+            >
+              {summaryText}
+            </div>
+          ) : summaryRegenerating ? (
+            <div className="workspace-card-summary-placeholder shimmer-text">Reading this thread…</div>
+          ) : (
+            <div className="workspace-card-summary-placeholder">
+              {thread.summaryHasContext ? 'Double-click to summarize' : 'Summary appears after the first reply.'}
+            </div>
+          )}
         </div>
       )}
       <span className="workspace-card-foot" aria-label={changeView.ariaLabel}>
@@ -408,7 +438,7 @@ export function WorkspaceView({
   registerVoiceInsert,
   onRenameThread,
   onRemoveThread,
-  onRegenerateTitle,
+  onUpdateNode,
   onGenerateSummary,
 }) {
   const [composerOpen, setComposerOpen] = useState(false);
@@ -736,7 +766,7 @@ export function WorkspaceView({
                 onOpenThread={onOpenThread}
                 onRenameThread={onRenameThread}
                 onRemoveThread={onRemoveThread}
-                onRegenerateTitle={onRegenerateTitle}
+                onUpdateNode={onUpdateNode}
                 onGenerateSummary={onGenerateSummary}
                 onSendMessage={onSendMessage}
               />
