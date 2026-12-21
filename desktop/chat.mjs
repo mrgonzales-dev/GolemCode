@@ -105,7 +105,15 @@ export function permissionRules(level) {
 }
 
 function blank(directory) {
-  return { id: randomUUID(), directory, title: 'New chat', updated: Date.now(), turns: [] };
+  return {
+    id: randomUUID(),
+    directory,
+    title: 'New chat',
+    updated: Date.now(),
+    turns: [],
+    queue: [],
+    queueHeld: false,
+  };
 }
 
 export class Chat {
@@ -119,6 +127,7 @@ export class Chat {
     this.models = [];
     this.connection = 'connecting';
     this.backgroundCompactionEnabled = true;
+    this.followUpBehavior = 'steer';
   }
 
   async init() {
@@ -140,10 +149,14 @@ export class Chat {
       const data = this.store.load();
       this.backgroundCompactionEnabled = this.store.getMeta('background_compaction') !== 'off';
       this.adapter.configureBackgroundCompaction?.(this.backgroundCompactionEnabled);
+      const followUp = this.store.getMeta('follow_up_behavior');
+      if (followUp === 'steer' || followUp === 'queue') this.followUpBehavior = followUp;
       this.records = data.records;
       this.defaultDirectory = data.defaultDirectory ?? this.defaultDirectory;
       this.current = this.records.find((chat) => chat.id === data.currentId) ?? blank(this.defaultDirectory);
       for (const chat of this.records) {
+        chat.queue ??= [];
+        chat.queueHeld = Boolean(chat.queueHeld);
         if (chat.permission) chat.permission = permissionLevel(chat.permission);
         for (const turn of chat.turns) {
           if (turn.status === 'running') {
@@ -165,6 +178,10 @@ export class Chat {
     this.emit();
   }
 
+  steerable() {
+    return Boolean(this.run?.kind === 'prompt' && this.run.accepted && !this.run.stopping);
+  }
+
   snapshot() {
     // Electron serializes the snapshot on IPC delivery; main never mutates the returned view.
     return {
@@ -177,6 +194,8 @@ export class Chat {
       storageError: this.storageError,
       storageRecoverable: Boolean(this.readOnlyRecords),
       busy: Boolean(this.run),
+      canSteer: this.steerable(),
+      followUpBehavior: this.followUpBehavior,
       compaction: this.compaction,
       backgroundCompaction: {
         enabled: this.backgroundCompactionEnabled,
@@ -397,13 +416,25 @@ export class Chat {
     this.emit();
   }
 
-  async send({ text, attachments = [], model }) {
-    if (this.run) throw new Error('A turn is already running.');
+  setFollowUpBehavior(value) {
+    if (value !== 'steer' && value !== 'queue') throw new Error('Choose a valid follow-up behavior.');
+    this.followUpBehavior = value;
+    this.persist((store) => store.writeMeta('follow_up_behavior', value));
+    this.emit();
+  }
+
+  resolveMessage({ text, attachments = [], model }) {
     const { entry, selection } = this.resolveModel(model);
     const prompt = String(text ?? '').trim();
     if (prompt.length > 64_000) throw new Error('Keep the message under 64,000 characters.');
     const { files, names, context } = prepareAttachments(attachments, entry.images);
     if (!prompt && !names.length) throw new Error('Enter a message or attach a file.');
+    return { entry, selection, prompt, files, names, context };
+  }
+
+  async send({ text, attachments = [], model }) {
+    if (this.run) throw new Error('A turn is already running.');
+    const { entry, selection, prompt, files, names, context } = this.resolveMessage({ text, attachments, model });
     const chat = this.current;
     const turn = {
       id: randomUUID(),

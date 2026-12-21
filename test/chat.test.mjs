@@ -1078,3 +1078,23 @@ test('completed manual compaction adds a persisted transcript marker', async (t)
   assert.equal(restoredTurn.items[1].source, 'manual');
   assert.equal(restoredTurn.items[1].status, 'completed');
 });
+
+test('follow-up behavior defaults to steer and persists', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  let chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  assert.equal(chat.snapshot().followUpBehavior, 'steer');
+  assert.equal(chat.snapshot().canSteer, false);
+  assert.deepEqual(chat.snapshot().current.queue, []);
+  assert.equal(chat.snapshot().current.queueHeld, false);
+  chat.setFollowUpBehavior('queue');
+  assert.equal(chat.snapshot().followUpBehavior, 'queue');
+  assert.throws(() => chat.setFollowUpBehavior('bogus'), /follow-up/i);
+  chat.close();
+  chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  assert.equal(chat.snapshot().followUpBehavior, 'queue');
+  chat.close();
+});

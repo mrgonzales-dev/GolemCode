@@ -116,6 +116,7 @@ void app
     handle('chat:send', (input) => chat.send(input));
     handle('chat:compact', (input) => chat.compact(input));
     handle('chat:background-compaction', (enabled) => chat.setBackgroundCompaction(enabled));
+    handle('chat:follow-up-behavior', (value) => chat.setFollowUpBehavior(value));
     handle('chat:stop', () => chat.stop());
     handle('chat:reply', (input) => chat.reply(input));
     handle('chat:pick', (selection) => chat.pick(selection));
