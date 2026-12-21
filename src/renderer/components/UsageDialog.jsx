@@ -314,29 +314,43 @@ export function UsageDialog({
                   const used = 100 - remaining;
                   const pace = limitPaceRemainingPercent(window, limitsNow);
                   const reset = formatLimitReset(window, limitsNow);
+                  const at = `clamp(3px, ${pace ?? 0}%, calc(100% - 3px))`;
+                  const paceGap =
+                    pace === null
+                      ? undefined
+                      : {
+                          clipPath: `polygon(-1px -1px, calc(${at} - 3px) -1px, calc(${at} - 3px) calc(100% + 1px), calc(${at} + 3px) calc(100% + 1px), calc(${at} + 3px) -1px, calc(100% + 1px) -1px, calc(100% + 1px) calc(100% + 1px), -1px calc(100% + 1px))`,
+                        };
                   return (
                     <div key={window.id} className="usage-limit">
-                      <div className="usage-limit-top">
+                      <div className="usage-limit-summary">
                         <span className="usage-limit-label">{window.label}</span>
-                        <span className="usage-limit-value">{remaining}% left</span>
+                        <span className="usage-limit-value">
+                          <strong>{remaining}%</strong> left
+                        </span>
                       </div>
-                      <div
-                        className="usage-limit-track"
-                        role="img"
-                        aria-label={`${window.label}: ${remaining}% left, ${used}% used${reset ? `, ${reset}` : ''}`}
-                      >
-                        <span className="usage-limit-fill" style={{ width: `${remaining}%` }} />
-                        {pace !== null ? (
-                          <span
-                            className="usage-limit-pace"
-                            style={{ left: `${pace}%` }}
-                            title={`Even pace: ${pace}% left`}
-                          />
-                        ) : null}
-                      </div>
-                      <div className="usage-limit-meta">
-                        <span>{used}% used</span>
-                        <span>{reset}</span>
+                      <div className="usage-limit-meter">
+                        <div
+                          className="usage-limit-track"
+                          role="img"
+                          aria-label={`${window.label}: ${remaining}% left, ${used}% used${reset ? `, ${reset}` : ''}`}
+                        >
+                          <div className="usage-limit-track-clip" style={paceGap}>
+                            <span className="usage-limit-rail" />
+                            <span className="usage-limit-fill" style={{ width: `${remaining}%` }} />
+                          </div>
+                          {pace !== null ? (
+                            <span
+                              className="usage-limit-pace"
+                              style={{ left: `${pace}%` }}
+                              title={`Even pace: ${pace}% left`}
+                            />
+                          ) : null}
+                        </div>
+                        <div className="usage-limit-meta">
+                          <span>{used}% used</span>
+                          <span>{reset}</span>
+                        </div>
                       </div>
                     </div>
                   );

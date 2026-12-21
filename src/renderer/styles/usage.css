@@ -479,7 +479,7 @@
   background: var(--panel);
 }
 .usage-limits-content {
-  max-width: 44rem;
+  max-width: 60rem;
 }
 .usage-limits-head {
   display: flex;
@@ -495,51 +495,80 @@
 .usage-limits-list {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   margin-top: 4px;
 }
 .usage-limit {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.usage-limit-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.usage-limit-label {
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+.usage-limit-value {
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.usage-limit-value strong {
+  color: var(--primary);
+  font-size: 30px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.usage-limit-meter {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.usage-limit-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-.usage-limit-label {
-  color: var(--secondary);
-  font-size: 13px;
-}
-.usage-limit-value {
-  color: var(--primary);
-  font-size: 13px;
-  font-weight: 550;
-  font-variant-numeric: tabular-nums;
+  min-width: 0;
 }
 .usage-limit-track {
   position: relative;
-  height: 8px;
-  border-radius: 999px;
+  height: 28px;
+  border-radius: 7px;
+}
+.usage-limit-track-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.usage-limit-rail {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: color-mix(in srgb, var(--accent) 28%, var(--canvas));
 }
 .usage-limit-fill {
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: inherit;
-  background: color-mix(in oklab, var(--primary) 72%, var(--canvas));
+  background: color-mix(in oklab, var(--primary) 78%, var(--canvas));
 }
 .usage-limit-pace {
   position: absolute;
-  top: -2px;
-  bottom: -2px;
+  top: 4px;
+  bottom: 4px;
   width: 2px;
   transform: translateX(-50%);
   border-radius: 999px;
   background: var(--primary);
-  box-shadow: 0 0 0 1px var(--canvas);
 }
 .usage-limit-meta {
   display: flex;
@@ -587,6 +616,12 @@
   }
   .usage-col-share {
     display: none;
+  }
+}
+@media (max-width: 560px) {
+  .usage-limit {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
