@@ -978,8 +978,6 @@ export function App() {
       <TitleBar
         sidebarVisible={sidebar.visible}
         onToggleSidebar={sidebar.toggleSidebar}
-        onOpenSettings={() => openSettings('general')}
-        settingsButtonRef={settingsButton}
         rightPanelOpen={rightPanel.rightPanelOpen}
         onToggleRightPanel={rightPanel.toggleRightPanel}
         workspaceMode={grid.gridMode}
@@ -1050,6 +1048,8 @@ export function App() {
             onToggleScope={sidebar.toggleScopeProject}
             onReorderProjects={sidebar.setProjectOrder}
             onReorderChats={sidebar.setChatOrder}
+            onOpenSettings={() => openSettings('general')}
+            settingsButtonRef={settingsButton}
           />
         )}
         <div className={'chat-pane' + (grid.gridMode ? ' workspace-mode' : '')}>

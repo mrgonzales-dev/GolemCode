@@ -24,19 +24,14 @@
   min-width: 0;
 }
 .wordmark {
+  display: inline-flex;
+  align-items: center;
   height: 30px;
   padding: 0 9px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
   font-size: 10px;
   font-weight: 650;
   letter-spacing: 0.16em;
   color: var(--primary);
-}
-.wordmark:hover,
-.wordmark:focus-visible {
-  background: var(--hover);
 }
 .icon-button {
   width: 32px;

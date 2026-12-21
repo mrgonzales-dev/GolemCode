@@ -4,8 +4,6 @@ import { IconButton } from './IconButton.jsx';
 export function TitleBar({
   sidebarVisible,
   onToggleSidebar,
-  onOpenSettings,
-  settingsButtonRef,
   rightPanelOpen,
   onToggleRightPanel,
   workspaceMode = false,
@@ -30,15 +28,7 @@ export function TitleBar({
         >
           <PanelLeft size={15} />
         </IconButton>
-        <button
-          ref={settingsButtonRef}
-          type="button"
-          className="wordmark"
-          aria-label="GOLEM CODE — open settings"
-          onClick={onOpenSettings}
-        >
-          GOLEM CODE
-        </button>
+        <span className="wordmark">GOLEM CODE</span>
       </div>
       <div className="titlebar-end">
         <IconButton

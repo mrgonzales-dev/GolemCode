@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { FolderPlus, SquarePen } from 'lucide-react';
+import { FolderPlus, Settings, SquarePen } from 'lucide-react';
 import { MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH } from '../../lib/sidebarPreferences.js';
 import { draftPreviewText } from '../../lib/projectSidebar.js';
 import { CHAT_DRAG_TYPE, PROJECT_DRAG_TYPE, dropPlacement, moveOrder } from '../../lib/sidebarOrder.js';
@@ -34,6 +34,8 @@ export function ProjectSidebar({
   allProjectIds = [],
   onReorderProjects,
   onReorderChats,
+  onOpenSettings,
+  settingsButtonRef,
 }) {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [drag, setDrag] = useState(null);
@@ -188,6 +190,11 @@ export function ProjectSidebar({
     onOpenChat(chatId, projectId);
   };
 
+  const handleOpenSettings = () => {
+    closeOverlayIfNarrow();
+    onOpenSettings?.();
+  };
+
   const handleResizePointerDown = (event) => {
     if (isNarrow) return;
     event.preventDefault();
@@ -340,6 +347,12 @@ export function ProjectSidebar({
               );
             })
           )}
+        </div>
+        <div className="sidebar-footer">
+          <button ref={settingsButtonRef} type="button" className="sidebar-settings" onClick={handleOpenSettings}>
+            <Settings size={15} aria-hidden="true" />
+            <span>Settings</span>
+          </button>
         </div>
         {!isNarrow && (
           <div

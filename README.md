@@ -34,13 +34,13 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 
 Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat in the current project. Toggle the **workspace overview** from the titlebar (or `Ctrl/Cmd+Shift+G`) to see the current project as an org-chart board: the project node at the top, live read-only previews of its threads below, and a **New thread** composer that starts a thread directly from the board. Cards show what each thread is currently doing; click one to enter its session, and toggle back to return to the overview.
 
-Click **GOLEM CODE** to open **Settings**. Use the left nav to switch sections:
+Open **Settings** from the bottom of the sidebar. Use the left nav to switch sections:
 
 - **General** — background compaction (when supported by OpenCode), whether messages sent during a running turn steer it or queue behind it, and **Agent Poke** / **Auto-start** for finished background agents. Agent Poke injects a short summary from a finished agent into the main thread and auto-starts a main-thread turn (rendered as an `Agent poke` divider without the agent title, not a user bubble, with a markdown summary note of what the agent did directly below it); with Auto-start off, the finished agent shows `Done` and shimmers in the Agents card every 5 seconds until opened, handed off, removed, or given a new turn. Turning Agent Poke off also turns off its Auto-start sub-toggle and disables automatic injection and shimmer while manual Take over / Hand off still works.
 - **Voice** — local dictation on this computer: turn it on, choose a speech model, download it once, and review the `Ctrl/Cmd+Shift+D` shortcut. No cloud service or API key is used; speech models are stored under the app's user data folder and microphone permission is required the first time you record.
 - **About** — GolemCode, Electron, and connected OpenCode versions.
 
-Press `Esc`, click the backdrop, or use the close button to dismiss Settings. While Settings is open, `Tab` and `Shift+Tab` stay inside the dialog, and closing returns focus to the titlebar wordmark.
+Press `Esc`, click the backdrop, or use the close button to dismiss Settings. While Settings is open, `Tab` and `Shift+Tab` stay inside the dialog, and closing returns focus to the sidebar Settings item.
 
 Type `/` to open the command menu. `Ctrl+/` or `Cmd+/` opens it while a reply is running.
 
