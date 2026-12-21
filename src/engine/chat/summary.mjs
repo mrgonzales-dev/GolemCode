@@ -1,4 +1,3 @@
-export const SESSION_SUMMARY_PROMPT = 'What is the user doing here? Summarize it in one to five sentences only.';
 export const SUMMARY_IDLE_DELAY_MS = 60_000;
 export const SUMMARY_CONTEXT_MAX_CHARS = 12_000;
 export const SUMMARY_MAX_CHARS = 2_000;
@@ -191,18 +190,6 @@ export function buildSessionSummaryContext(chatRecord, { agents = [], status } =
   parts.push(...kept);
   const full = parts.join('\n\n');
   return full.length <= SUMMARY_CONTEXT_MAX_CHARS ? full : full.slice(0, SUMMARY_CONTEXT_MAX_CHARS - 1).trimEnd() + '…';
-}
-
-export function buildSessionSummaryPrompt(chatRecord, options = {}) {
-  const context = buildSessionSummaryContext(chatRecord, options);
-  return [
-    SESSION_SUMMARY_PROMPT,
-    '',
-    'Thread context:',
-    context,
-    '',
-    'Use only the thread context above. Do not call tools or modify files. Return only the summary, in one to five sentences.',
-  ].join('\n');
 }
 
 export function sanitizeSessionSummary(raw) {

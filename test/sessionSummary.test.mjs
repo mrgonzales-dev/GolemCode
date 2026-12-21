@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  SESSION_SUMMARY_PROMPT,
   SUMMARY_CONTEXT_MAX_CHARS,
   SUMMARY_MAX_CHARS,
   buildSessionSummaryContext,
-  buildSessionSummaryPrompt,
   hasCompletedSummaryContext,
   hasSessionSummaryContext,
   sanitizeSessionSummary,
@@ -115,12 +113,7 @@ test('summary context keeps the original request and latest turns within budget'
   assert.equal(context.includes('answer 0 '), false);
 });
 
-test('summary prompt starts with exact instruction and sanitizer cleans model output', () => {
-  const prompt = buildSessionSummaryPrompt({ title: 'Demo', turns: [turn({ text: 'Hello' })] });
-  assert.ok(prompt.startsWith(SESSION_SUMMARY_PROMPT));
-  assert.match(prompt, /Thread context:\nThread: Demo/);
-  assert.match(prompt, /Do not call tools or modify files/);
-
+test('sanitizer cleans model output', () => {
   assert.equal(sanitizeSessionSummary('  "Fix the login bug."  '), '"Fix the login bug."');
   assert.equal(sanitizeSessionSummary('Summary: The user is fixing login.'), 'The user is fixing login.');
   assert.equal(sanitizeSessionSummary('```text\nThe user is testing.\n```'), 'The user is testing.');
