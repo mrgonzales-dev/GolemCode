@@ -12,6 +12,8 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-react';
+import { DiffStat, ToolDiff } from './ToolDiff.jsx';
+import { toolDiff } from '../lib/toolDiff.js';
 
 const toolValue = (value) => {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -97,10 +99,11 @@ function ToolBlock({ label, value, error }) {
 export function ToolCall({ item }) {
   const [open, setOpen] = useState(false);
   const running = item.status === 'running';
-  const hasDetail = item.input !== undefined || Boolean(item.output) || Boolean(item.error);
+  const diff = toolDiff(item);
+  const hasDetail = Boolean(diff) || item.input !== undefined || Boolean(item.output) || Boolean(item.error);
   const Icon = TOOL_ICONS[item.name] || Wrench;
   const summary = toolSummary(item);
-  const inputText = item.input !== undefined ? toolInputText(item) : undefined;
+  const inputText = !diff && item.input !== undefined ? toolInputText(item) : undefined;
   const inputLabel =
     item.input && typeof item.input === 'object' && typeof item.input.command === 'string' ? 'Command' : 'Input';
   const statusLabel = item.status === 'completed' ? 'done' : item.status;
@@ -123,6 +126,7 @@ export function ToolCall({ item }) {
             </span>
           )}
         </span>
+        {diff && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
         <span className={'tool-status' + (running ? ' shimmer-text' : '')}>
           {item.status === 'completed' && <Check size={12} strokeWidth={2.4} />}
           {item.status === 'failed' && <CircleAlert size={12} />}
@@ -132,8 +136,12 @@ export function ToolCall({ item }) {
       </button>
       {open && hasDetail && (
         <div className="tool-detail">
-          {inputText !== undefined && <ToolBlock label={inputLabel} value={inputText} />}
-          {item.output && <ToolBlock label="Output" value={item.output} />}
+          {diff ? (
+            <ToolDiff diff={diff} />
+          ) : (
+            inputText !== undefined && <ToolBlock label={inputLabel} value={inputText} />
+          )}
+          {!diff && item.output && <ToolBlock label="Output" value={item.output} />}
           {item.error && <ToolBlock label="Error" value={item.error} error />}
         </div>
       )}

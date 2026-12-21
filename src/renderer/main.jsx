@@ -12,6 +12,7 @@ import './styles/composer.css';
 import './styles/questions.css';
 import './styles/model-picker.css';
 import './styles/tools.css';
+import './styles/diff.css';
 import './styles/history.css';
 import './styles/commands.css';
 import './styles/queue.css';
