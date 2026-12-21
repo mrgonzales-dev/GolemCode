@@ -433,6 +433,9 @@ svg {
   *::after {
     animation: none !important;
   }
+  .spin {
+    animation: spin 2.4s linear infinite !important;
+  }
 }
 .approval {
   border: 1px solid var(--accent);

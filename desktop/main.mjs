@@ -80,7 +80,7 @@ function createWindow() {
     minHeight: 490,
     frame: false,
     show: false,
-    backgroundColor: '#060606',
+    backgroundColor: '#000000',
     webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

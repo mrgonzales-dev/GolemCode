@@ -845,7 +845,7 @@ export function App() {
               aria-label="Message"
               value={text}
               readOnly={busy}
-              placeholder={dragging ? 'Drop files to attach' : 'Ask anything. @ files, $ skills, / commands'}
+              placeholder={dragging ? 'Drop files to attach' : 'Ask anything'}
               onChange={(event) => draft(event.target.value, attachments)}
               onPaste={(event) => {
                 const files = [...event.clipboardData.files];
