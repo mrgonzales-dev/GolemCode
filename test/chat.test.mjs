@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -789,5 +789,84 @@ test('late child sessions are adopted without session.created', async (t) => {
   assert.deepEqual(tools().find((tool) => tool.id === 'tool:ghost:c1').input, { path: 'a.js' });
   assert.equal(lookups.filter((id) => id === 'ghost').length, 1);
   assert.equal(lookups.includes('child-2'), false);
+  chat.close();
+});
+
+test('deleting the last chat keeps the persisted default workspace', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'a',
+    records: [{ id: 'a', directory: '/work', title: 'Alpha', updated: 1, turns: [] }],
+  });
+  const store = new Store(path);
+  store.setDefaultDirectory('/persisted');
+  store.close();
+  const chat = new Chat(adapterStub, path, '/fallback');
+  await chat.init();
+  assert.equal(chat.snapshot().current.directory, '/work');
+  chat.remove('a');
+  assert.equal(chat.snapshot().history.length, 0);
+  assert.equal(chat.snapshot().current.directory, '/persisted');
+  const check = new Store(path);
+  assert.equal(check.load().defaultDirectory, '/persisted');
+  check.close();
+  chat.close();
+});
+
+test('recovery rolls back completed renames when a later artifact cannot be moved', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const wal = path + '-wal';
+  await writeFile(path, 'not a database');
+  const chat = new Chat(adapterStub, path, dir);
+  await chat.init();
+  await writeFile(wal, 'wal bytes');
+  const conflict = wal + '.corrupt-777';
+  await mkdir(conflict);
+  await writeFile(join(conflict, 'keep'), 'x');
+  const realNow = Date.now;
+  Date.now = () => 777;
+  try {
+    await assert.rejects(chat.recoverStorage(), /could not move/i);
+    assert.equal(chat.snapshot().storageRecoverable, true);
+    assert.match(chat.snapshot().storageError, /could not move/i);
+    assert.equal(await readFile(path, 'utf8'), 'not a database');
+    assert.equal(await readFile(wal, 'utf8'), 'wal bytes');
+    assert.deepEqual(
+      (await readdir(dir)).filter((name) => name === 'chats.db.corrupt-777'),
+      [],
+    );
+    await rm(conflict, { recursive: true });
+    await chat.recoverStorage();
+    assert.equal(chat.snapshot().storageRecoverable, false);
+    assert.equal(chat.snapshot().storageError, undefined);
+    assert.equal(await readFile(path + '.corrupt-777', 'utf8'), 'not a database');
+    assert.equal(await readFile(wal + '.corrupt-777', 'utf8'), 'wal bytes');
+    chat.close();
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('legacy JSON recovery preserves the persisted default workspace', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const store = new Store(path);
+  store.setDefaultDirectory('/persisted');
+  store.close();
+  await writeFile(join(dir, 'chats.json'), '{ not json');
+  const chat = new Chat(adapterStub, path, '/fallback');
+  await chat.init();
+  assert.equal(chat.snapshot().storageRecoverable, true);
+  await chat.recoverStorage();
+  assert.equal(chat.snapshot().storageError, undefined);
+  assert.equal(chat.snapshot().current.directory, '/persisted');
+  const check = new Store(path);
+  assert.equal(check.load().defaultDirectory, '/persisted');
+  check.close();
   chat.close();
 });

@@ -129,6 +129,7 @@ export class Chat {
       try {
         this.store.importLegacy(legacy);
       } catch (error) {
+        this.defaultDirectory = this.store.getMeta('default_directory') ?? this.defaultDirectory;
         this.storageFailure = 'legacy';
         throw error;
       }
@@ -205,18 +206,41 @@ export class Chat {
     if (this.run) throw new Error('Stop the running turn before recovering chat history.');
     this.store?.close();
     this.store = undefined;
-    const suffix = '.corrupt-' + Date.now();
-    const failure = this.storageFailure ?? 'db';
-    const targets =
-      failure === 'legacy'
-        ? [join(dirname(this.path), 'chats.json')]
-        : [this.path, ...[this.path + '-wal', this.path + '-shm'].filter((name) => existsSync(name))];
-    try {
-      for (const target of targets) renameSync(target, target + suffix);
-    } catch {
-      this.storageError = 'Could not move the unreadable chat file aside.';
-      this.emit();
-      throw new Error(this.storageError);
+    if (!this.storageMoved) {
+      const suffix = '.corrupt-' + Date.now();
+      const failure = this.storageFailure ?? 'db';
+      const candidates =
+        failure === 'legacy'
+          ? [join(dirname(this.path), 'chats.json')]
+          : [this.path, this.path + '-wal', this.path + '-shm'];
+      const targets = candidates.filter((target) => existsSync(target));
+      if (!targets.length) {
+        this.storageError = 'Could not move the unreadable chat file aside.';
+        this.emit();
+        throw new Error(this.storageError);
+      }
+      const moved = [];
+      try {
+        for (const target of targets) {
+          const backup = target + suffix;
+          renameSync(target, backup);
+          moved.push([target, backup]);
+        }
+        this.storageMoved = true;
+      } catch {
+        let rolledBack = true;
+        for (const [target, backup] of moved.reverse()) {
+          try {
+            renameSync(backup, target);
+          } catch {
+            rolledBack = false;
+          }
+        }
+        if (!rolledBack) this.storageMoved = true;
+        this.storageError = 'Could not move the unreadable chat file aside.';
+        this.emit();
+        throw new Error(this.storageError);
+      }
     }
     try {
       this.store = new Store(this.path);
@@ -225,6 +249,7 @@ export class Chat {
       this.emit();
       throw new Error(this.storageError);
     }
+    this.storageMoved = false;
     this.records = [];
     this.current = blank(this.defaultDirectory);
     this.readOnlyRecords = false;
@@ -287,8 +312,14 @@ export class Chat {
     const wasCurrent = this.records[index].id === this.current.id;
     this.records.splice(index, 1);
     this.persist((store) => store.deleteChat(id));
-    if (wasCurrent) this.open(this.records[0]?.id ?? null, this.current.directory);
-    else this.emit();
+    if (wasCurrent) {
+      if (this.records.length) this.open(this.records[0].id);
+      else {
+        this.current = blank(this.defaultDirectory);
+        this.persist((store) => store.setCurrent(this.current.id));
+        this.emit();
+      }
+    } else this.emit();
   }
 
   rename(id, title) {
