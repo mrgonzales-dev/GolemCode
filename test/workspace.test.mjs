@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { Chat } from '../src/engine/chat/index.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
 import { GRID_MODE_KEY, parseGridMode } from '../src/renderer/lib/gridPreferences.js';
+import { buildProjectSidebar } from '../src/renderer/lib/projectSidebar.js';
 import { orderWorkspaceThreads } from '../src/renderer/lib/workspaceThreads.js';
 
 const model = { providerID: 'test', id: 'demo' };
@@ -349,6 +350,94 @@ test('workspace snapshot rolls up completed file changes and updates live', asyn
     additions: 11,
     deletions: 6,
   });
+});
+
+test('starting and finishing turns keeps history and workspace thread order stable', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  chat.open('root-b');
+  await chat.send({ text: 'follow up in older chat', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-b-session' });
+
+  let snapshot = chat.snapshot();
+  assert.deepEqual(
+    snapshot.history.map((entry) => entry.id),
+    ['root-other', 'root-a', 'root-b'],
+  );
+  assert.deepEqual(
+    snapshot.workspace.threads.map((thread) => thread.id),
+    ['root-a', 'root-b'],
+  );
+  assert.equal(snapshot.workspace.threads.find((thread) => thread.id === 'root-b').status, 'idle');
+
+  chat.open(null);
+  await chat.send({ text: 'new chat first turn', model });
+  harness.emit('session.execution.succeeded', { sessionID: chat.snapshot().current.session });
+  snapshot = chat.snapshot();
+  const newId = snapshot.current.id;
+  assert.deepEqual(
+    snapshot.history.map((entry) => entry.id),
+    [newId, 'root-other', 'root-a', 'root-b'],
+  );
+  assert.deepEqual(
+    snapshot.workspace.threads.map((thread) => thread.id),
+    [newId, 'root-a', 'root-b'],
+  );
+
+  chat.open('root-a');
+  await chat.send({ text: 'older chat second turn', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-a-session' });
+  snapshot = chat.snapshot();
+  assert.deepEqual(
+    snapshot.history.map((entry) => entry.id),
+    [newId, 'root-other', 'root-a', 'root-b'],
+  );
+  assert.deepEqual(
+    snapshot.workspace.threads.map((thread) => thread.id),
+    [newId, 'root-a', 'root-b'],
+  );
+});
+
+test('workspace card order follows stable sidebar order when a thread finishes', () => {
+  const projects = [{ id: 'p1', title: 'Alpha', created: 1, updated: 1 }];
+  const history = [
+    { id: 'older', projectId: 'p1', title: 'Older', created: 10, updated: 999, busy: true },
+    { id: 'newer', projectId: 'p1', title: 'Newer', created: 20, updated: 20, busy: false },
+  ];
+  const sidebarOrder = (rows) => {
+    const group = buildProjectSidebar({ projects, history: rows }).projects.find(
+      (entry) => entry.project.id === 'p1',
+    );
+    return group.chats.map((chat) => chat.id);
+  };
+  const threads = [
+    { id: 'older', status: 'running', busy: true, updated: 999 },
+    { id: 'newer', status: 'idle', busy: false, updated: 20 },
+  ];
+  const before = orderWorkspaceThreads(threads, sidebarOrder(history));
+  assert.deepEqual(
+    before.map((thread) => thread.id),
+    ['newer', 'older'],
+  );
+  const finished = threads.map((thread) =>
+    thread.id === 'older' ? { ...thread, status: 'idle', busy: false, updated: 5000 } : thread,
+  );
+  const after = orderWorkspaceThreads(
+    finished,
+    sidebarOrder(history.map((chat) => (chat.id === 'older' ? { ...chat, busy: false, updated: 5000 } : chat))),
+  );
+  assert.deepEqual(
+    after.map((thread) => thread.id),
+    ['newer', 'older'],
+  );
 });
 
 test('grid preference and workspace thread ordering helpers stay pure', () => {

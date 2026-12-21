@@ -58,30 +58,22 @@ export function buildProjectSidebar({
       const sortedChats = [...(chatsByProject.get(project.id) ?? [])]
         .sort(
           (left, right) =>
-            (right.updated ?? 0) - (left.updated ?? 0) ||
-            String(left.title ?? '').localeCompare(String(right.title ?? '')) ||
+            (Number(right.created) || 0) - (Number(left.created) || 0) ||
             String(left.id).localeCompare(String(right.id)),
         )
         .map((chat) => ({ ...chat, isCurrent: chat.id === currentId }));
       const chats = orderByPreference(sortedChats, chatOrder?.[project.id] ?? []);
       const draft = chats.length === 0 ? (draftByProject.get(project.id) ?? null) : null;
-      const activityAt = Math.max(
-        Number(project.updated) || 0,
-        ...chats.map((chat) => Number(chat.updated) || 0),
-        Number(draft?.updated) || 0,
-      );
       return {
         project,
         expanded: !collapsedSet.has(project.id),
-        activityAt,
         draft,
         chats,
       };
     })
     .sort(
       (left, right) =>
-        right.activityAt - left.activityAt ||
-        String(left.project.title ?? '').localeCompare(String(right.project.title ?? '')) ||
+        (Number(right.project.created) || 0) - (Number(left.project.created) || 0) ||
         String(left.project.id).localeCompare(String(right.project.id)),
     );
 
