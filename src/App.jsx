@@ -658,6 +658,7 @@ export function App() {
         attachments: queuedEditDraft.current.attachments,
       });
     }
+    if (editingQueuedId) void api.cancelQueuedEdit().catch(() => {});
     queuedEditDraft.current = null;
     setEditingQueuedId(null);
     lastChat.current = current.id;
@@ -718,8 +719,15 @@ export function App() {
     }
   }
 
-  function startQueuedEdit(item) {
+  async function startQueuedEdit(item) {
     if (sending || editingQueuedId !== null) return;
+    setLocalError('');
+    try {
+      await api.beginQueuedEdit(item.id);
+    } catch (error) {
+      setLocalError(error.message);
+      return;
+    }
     queuedEditDraft.current = { text, attachments };
     setEditingQueuedId(item.id);
     const files = (item.attachments ?? []).map((file) => ({ ...file, id: crypto.randomUUID() }));
@@ -733,6 +741,7 @@ export function App() {
     queuedEditDraft.current = null;
     setEditingQueuedId(null);
     draft(previous?.text ?? '', previous?.attachments ?? []);
+    void api.cancelQueuedEdit().catch((error) => setLocalError(error.message));
     requestAnimationFrame(() => editor.current?.focus());
   }
 

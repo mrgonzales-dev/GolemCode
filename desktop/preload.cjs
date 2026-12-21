@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('golem', {
   editQueued: (id, input) => call('chat:queue-edit', { id, ...input }),
   sendQueuedNow: (id) => call('chat:queue-send-now', id),
   reorderQueued: (id, beforeId) => call('chat:queue-reorder', { id, beforeId }),
+  beginQueuedEdit: (id) => call('chat:queue-edit-start', id),
+  cancelQueuedEdit: () => call('chat:queue-edit-cancel'),
   compact: (selection) => call('chat:compact', selection),
   backgroundCompaction: (enabled) => call('chat:background-compaction', enabled),
   setFollowUpBehavior: (value) => call('chat:follow-up-behavior', value),

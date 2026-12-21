@@ -128,6 +128,8 @@ export class Chat {
     this.connection = 'connecting';
     this.backgroundCompactionEnabled = true;
     this.followUpBehavior = 'steer';
+    this.queueEdit = null;
+    this.closing = false;
   }
 
   async init() {
@@ -183,7 +185,9 @@ export class Chat {
   }
 
   steerable() {
-    return Boolean(this.run?.kind === 'prompt' && this.run.accepted && !this.run.stopping);
+    return Boolean(
+      this.run?.kind === 'prompt' && this.run.accepted && !this.run.stopping && this.compaction?.status !== 'running',
+    );
   }
 
   snapshot() {
@@ -296,6 +300,8 @@ export class Chat {
   }
 
   close() {
+    this.closing = true;
+    this.queueEdit = null;
     if (this.run?.kind === 'compaction') this.finishCompaction(this.run, 'stopped');
     this.store?.close();
     this.store = undefined;
@@ -350,6 +356,7 @@ export class Chat {
     if (!chat) throw new Error('Chat is unavailable.');
     const changed = chat.directory !== this.current.directory;
     this.compaction = undefined;
+    this.queueEdit = null;
     this.current = chat;
     this.persist((store) => store.setCurrent(chat.id));
     if (changed || this.connection === 'offline') {
@@ -463,11 +470,30 @@ export class Chat {
     return this.resolveMessage({ text: item.text, attachments: item.attachments, model: item.selection });
   }
 
+  beginQueuedEdit(id) {
+    const chat = this.current;
+    const item = chat.queue.find((entry) => entry.id === id);
+    if (!item) throw new Error('Queued message is unavailable.');
+    if (this.queueEdit && (this.queueEdit.chatId !== chat.id || this.queueEdit.id !== id))
+      throw new Error('Finish editing the other queued message first.');
+    this.queueEdit = { chatId: chat.id, id };
+    this.emit();
+    return item;
+  }
+
+  cancelQueuedEdit() {
+    if (!this.queueEdit) return;
+    this.queueEdit = null;
+    this.emit();
+    this.scheduleDrain(this.current);
+  }
+
   removeQueued(id) {
     const chat = this.current;
     const index = chat.queue.findIndex((item) => item.id === id);
     if (index === -1) throw new Error('Queued message is unavailable.');
     chat.queue.splice(index, 1);
+    if (this.queueEdit?.chatId === chat.id && this.queueEdit.id === id) this.queueEdit = null;
     this.persistQueue(chat);
     this.emit();
   }
@@ -479,8 +505,11 @@ export class Chat {
     const prepared = this.resolveMessage({ text, attachments, model: item.selection });
     item.text = prepared.prompt;
     item.attachments = prepared.attachments;
+    const wasEditing = this.queueEdit?.chatId === chat.id && this.queueEdit.id === id;
+    if (wasEditing) this.queueEdit = null;
     this.persistQueue(chat);
     this.emit();
+    if (wasEditing) this.scheduleDrain(chat);
     return item;
   }
 
@@ -502,16 +531,20 @@ export class Chat {
   }
 
   scheduleDrain(chat = this.current) {
-    if (chat !== this.current || chat.queueHeld || !chat.queue?.length) return;
+    if (this.closing || chat !== this.current || chat.queueHeld || !chat.queue?.length) return;
+    if (this.queueEdit?.chatId === chat.id) return;
     queueMicrotask(() => {
-      if (chat === this.current && !chat.queueHeld && chat.queue?.length) void this.drainQueue();
+      if (this.closing || chat !== this.current || chat.queueHeld || !chat.queue?.length) return;
+      if (this.queueEdit?.chatId === chat.id) return;
+      void this.drainQueue();
     });
   }
 
   async drainQueue() {
-    if (this.draining || this.run || this.readOnlyRecords) return;
+    if (this.closing || this.draining || this.run || this.readOnlyRecords) return;
     const chat = this.current;
     if (!chat.queue?.length || chat.queueHeld) return;
+    if (this.queueEdit?.chatId === chat.id) return;
     this.draining = true;
     try {
       const item = chat.queue[0];
@@ -538,6 +571,7 @@ export class Chat {
     const chat = this.current;
     const index = chat.queue.findIndex((item) => item.id === id);
     if (index === -1) throw new Error('Queued message is unavailable.');
+    if (this.queueEdit?.chatId === chat.id) throw new Error('Finish editing the queued message first.');
     const item = chat.queue[index];
     const prepared = this.prepareQueued(item);
     if (this.run) {
@@ -596,7 +630,10 @@ export class Chat {
     } catch (error) {
       run.steers.delete(inboxID);
       const index = run.turn.items.indexOf(item);
-      if (index !== -1) run.turn.items.splice(index, 1);
+      if (index !== -1) {
+        run.turn.items.splice(index, 1);
+        if (run.chat.turns.includes(run.turn)) this.persistTurn(run.chat, run.turn);
+      }
       if (this.run !== run || error.status === 404 || error.status === 409) {
         const queued = this.enqueuePrepared(prepared, run.chat);
         this.emit();
@@ -620,6 +657,8 @@ export class Chat {
   }
 
   async startTurn({ entry, selection, prompt, files, names, context }, chat = this.current) {
+    if (this.closing) throw new Error('GolemCode is closing.');
+    const wasHeld = chat.queueHeld;
     if (chat.queueHeld) {
       chat.queueHeld = false;
       this.persistChat(chat);
@@ -694,6 +733,10 @@ export class Chat {
     } catch (error) {
       run.events?.close();
       if (this.run === run) this.run = undefined;
+      if (wasHeld && !chat.queueHeld) {
+        chat.queueHeld = true;
+        this.persistChat(chat);
+      }
       this.emit();
       throw error;
     }

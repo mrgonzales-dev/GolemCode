@@ -1211,6 +1211,15 @@ test('steer completion race queues the message once', async (t) => {
   assert.equal(chat.snapshot().current.turns.length, 2);
   await chat.stop();
   chat.close();
+  const restored = new Chat(adapterStub, path, dir);
+  await restored.init();
+  assert.equal(
+    restored.snapshot().current.turns[0].items.some((entry) => entry.kind === 'steer'),
+    false,
+  );
+  assert.equal(restored.snapshot().current.turns.length, 2);
+  assert.equal(restored.snapshot().current.turns[1].text, 'change plan');
+  restored.close();
 });
 
 test('mode steer during compaction queues instead of steering', async (t) => {
@@ -1633,4 +1642,132 @@ test('compaction terminal drains queued messages and blocks sendQueuedNow while 
   assert.match(calls.prompts[0][1].text, /after compact/);
   assert.equal(chat.snapshot().current.queue.length, 0);
   await chat.stop();
+});
+
+test('automatic compaction blocks steering and queues instead', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls, emit } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  emit('session.compaction.started', { reason: 'auto' });
+  assert.equal(chat.snapshot().compaction.status, 'running');
+  assert.equal(chat.snapshot().canSteer, false);
+  const result = await chat.send({ text: 'during auto compact', model: stubModel, mode: 'steer' });
+  assert.equal(result.queued, true);
+  assert.equal(calls.steers.length, 0);
+  assert.equal(chat.snapshot().current.queue[0].text, 'during auto compact');
+  emit('session.compaction.ended', { reason: 'auto' });
+  assert.equal(chat.snapshot().canSteer, true);
+  await chat.stop();
+  chat.close();
+});
+
+test('editing a queued message blocks auto-drain until the edit is saved', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls, emit } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  const queued = await chat.send({ text: 'old text', model: stubModel, mode: 'queue' });
+  const editing = chat.beginQueuedEdit(queued.id);
+  assert.equal(editing.id, queued.id);
+  emit('session.execution.succeeded', {});
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(calls.prompts.length, 1);
+  assert.equal(chat.snapshot().current.queue.length, 1);
+  chat.editQueued(queued.id, { text: 'new text', attachments: [] });
+  await settleUntil(() => calls.prompts.length === 2);
+  assert.equal(calls.prompts.length, 2);
+  assert.match(calls.prompts[1][1].text, /new text/);
+  assert.doesNotMatch(calls.prompts[1][1].text, /old text/);
+  await chat.stop();
+  chat.close();
+});
+
+test('cancelling a queued edit resumes drain with the original message', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls, emit } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  const queued = await chat.send({ text: 'original', model: stubModel, mode: 'queue' });
+  chat.beginQueuedEdit(queued.id);
+  emit('session.execution.succeeded', {});
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(calls.prompts.length, 1);
+  chat.cancelQueuedEdit();
+  await settleUntil(() => calls.prompts.length === 2);
+  assert.match(calls.prompts[1][1].text, /original/);
+  await chat.stop();
+  chat.close();
+});
+
+test('closing with a queued message does not drain after teardown', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  await chat.send({ text: 'later', model: stubModel, mode: 'queue' });
+  chat.finish(chat.run, 'stopped', 'GolemCode closed before this turn finished.');
+  chat.close();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(calls.prompts.length, 1);
+});
+
+test('failed direct send keeps a held queue paused', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'c',
+    records: [
+      {
+        id: 'c',
+        directory: dir,
+        title: 'C',
+        updated: 1,
+        session: 'native',
+        selection: stubModel,
+        turns: [],
+        queueHeld: true,
+      },
+    ],
+  });
+  const store = new Store(path);
+  store.saveQueue({
+    id: 'c',
+    queue: [{ id: 'q1', text: 'held', attachments: [], selection: stubModel, created: 1 }],
+  });
+  store.close();
+  const { adapter, calls } = steerHarness();
+  adapter.prompt = async () => {
+    throw new Error('offline');
+  };
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(calls.prompts.length, 0);
+  await assert.rejects(chat.send({ text: 'direct', model: stubModel }), /offline/);
+  assert.equal(chat.snapshot().current.queueHeld, true);
+  assert.equal(chat.snapshot().current.queue.length, 1);
+  assert.equal(chat.snapshot().current.turns.length, 0);
+  const check = new Store(path);
+  assert.equal(check.load().records[0].queueHeld, true);
+  check.close();
+  chat.close();
 });
