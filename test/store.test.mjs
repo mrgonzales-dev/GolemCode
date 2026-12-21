@@ -28,7 +28,7 @@ function addProject(store, workspaceRoot = '/w', title = 'Workspace', overrides 
   return project;
 }
 
-test('store creates schema v3, is private, and round-trips project and chat metadata', async (t) => {
+test('store creates schema v4, is private, and round-trips project and chat metadata', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
   const one = addProject(store, '/work/one', 'One', { updated: 10 });
@@ -58,7 +58,7 @@ test('store creates schema v3, is private, and round-trips project and chat meta
   const mode = (await stat(path)).mode & 0o777;
   assert.equal(mode, 0o600);
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 4);
   raw.close();
 
   store = new Store(path);
@@ -358,7 +358,7 @@ test('project store supports upsert, soft delete, and active-root uniqueness', a
   reopened.close();
 });
 
-test('opening a v1 database upgrades to v3 without losing transcript', async (t) => {
+test('opening a v1 database upgrades to v4 without losing transcript', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -396,7 +396,7 @@ test('opening a v1 database upgrades to v3 without losing transcript', async (t)
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 4);
   check.close();
   const loaded = store.load();
   const record = loaded.records[0];
@@ -426,7 +426,7 @@ test('opening a v1 database upgrades to v3 without losing transcript', async (t)
   store.close();
 });
 
-test('opening a v2 database upgrades to v3 grouping chats into projects', async (t) => {
+test('opening a v2 database upgrades to v4 grouping chats into projects', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -499,7 +499,7 @@ test('opening a v2 database upgrades to v3 grouping chats into projects', async 
   store.close();
 });
 
-test('v3 migration turns default_directory into a project when there are no chats', async (t) => {
+test('v2 migration turns default_directory into a project when there are no chats', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -535,5 +535,146 @@ test('v3 migration turns default_directory into a project when there are no chat
   assert.equal(loaded.projects[0].title, 'persisted');
   assert.equal(loaded.currentProjectId, loaded.projects[0].id);
   assert.equal(loaded.defaultDirectory, null);
+  store.close();
+});
+
+test('schema v4 saves agents as child chats and cascades parent delete', async (t) => {
+  const { path } = await tempDb(t);
+  const store = new Store(path);
+  const project = addProject(store, '/w');
+  store.saveChat({
+    id: 'root',
+    projectId: project.id,
+    directory: '/w',
+    title: 'Root',
+    updated: 10,
+    created: 10,
+  });
+  store.saveChat({
+    id: 'kid',
+    parentId: 'root',
+    projectId: project.id,
+    directory: '/w',
+    title: 'Inspect tests',
+    updated: 20,
+    created: 20,
+    session: 'ses_kid',
+    selection: { providerID: 'p', id: 'm' },
+    permission: 'supervised',
+  });
+  store.saveTurn(
+    'kid',
+    {
+      id: 'kt1',
+      text: 'inspect tests',
+      attachments: [],
+      status: 'completed',
+      created: 21,
+      items: [{ id: 'ki1', kind: 'text', text: 'done' }],
+    },
+    0,
+  );
+  store.saveQueue({
+    id: 'kid',
+    queue: [
+      {
+        id: 'q1',
+        text: 'follow up',
+        attachments: [],
+        selection: { providerID: 'p', id: 'm' },
+        created: 22,
+      },
+    ],
+  });
+  store.close();
+
+  const reopened = new Store(path);
+  const loaded = reopened.load();
+  assert.deepEqual(
+    loaded.records.map((record) => [record.id, record.created]),
+    [['root', 10]],
+  );
+  assert.equal(loaded.agents.length, 1);
+  const kid = loaded.agents[0];
+  assert.equal(kid.id, 'kid');
+  assert.equal(kid.parentId, 'root');
+  assert.equal(kid.created, 20);
+  assert.equal(kid.session, 'ses_kid');
+  assert.deepEqual(kid.selection, { providerID: 'p', id: 'm' });
+  assert.equal(kid.permission, 'supervised');
+  assert.equal(kid.turns[0].items[0].text, 'done');
+  assert.equal(kid.queue[0].text, 'follow up');
+
+  reopened.deleteChat('root');
+  const empty = reopened.load();
+  assert.deepEqual(empty.records, []);
+  assert.deepEqual(empty.agents, []);
+  reopened.close();
+
+  const raw = new DatabaseSync(path);
+  assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM turns').get().count, 0);
+  assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM items').get().count, 0);
+  assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM queued_messages').get().count, 0);
+  raw.close();
+});
+
+test('v3 database upgrades to v4 with parent column and created backfill', async (t) => {
+  const { path } = await tempDb(t);
+  const raw = new DatabaseSync(path);
+  raw.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL,
+      created INTEGER NOT NULL, updated INTEGER NOT NULL, deleted_at INTEGER
+    );
+    CREATE UNIQUE INDEX projects_active_root ON projects(workspace_root) WHERE deleted_at IS NULL;
+    CREATE TABLE chats (
+      id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+      directory TEXT NOT NULL, title TEXT NOT NULL, updated INTEGER NOT NULL,
+      session TEXT, selection TEXT, permission TEXT, queue_held INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX chats_project_id ON chats(project_id);
+    CREATE TABLE turns (
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL, status TEXT NOT NULL,
+      model TEXT, created INTEGER NOT NULL, finished INTEGER, error TEXT,
+      resume_attempts INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX turns_chat_position ON turns(chat_id, position);
+    CREATE TABLE items (
+      turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, id TEXT NOT NULL,
+      position INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT, text TEXT, data TEXT NOT NULL,
+      PRIMARY KEY (turn_id, id)
+    );
+    CREATE INDEX items_turn_position ON items(turn_id, position);
+    CREATE TABLE queued_messages (
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL,
+      selection TEXT NOT NULL, created INTEGER NOT NULL
+    );
+    CREATE INDEX queued_messages_chat_position ON queued_messages(chat_id, position);
+    INSERT INTO projects (id, title, workspace_root, created, updated) VALUES ('p1', 'Work', '/w', 1, 1);
+    INSERT INTO chats (id, project_id, directory, title, updated) VALUES ('c1', 'p1', '/w', 'Old', 7);
+    INSERT INTO meta (key, value) VALUES ('current_chat', 'c1');
+    INSERT INTO meta (key, value) VALUES ('current_project', 'p1');
+    PRAGMA user_version = 3;
+  `);
+  raw.close();
+
+  const store = new Store(path);
+  const check = new DatabaseSync(path);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 4);
+  const columns = check
+    .prepare('PRAGMA table_info(chats)')
+    .all()
+    .map((row) => row.name);
+  assert.ok(columns.includes('parent_chat_id'));
+  assert.ok(columns.includes('created'));
+  check.close();
+  const loaded = store.load();
+  assert.equal(loaded.records.length, 1);
+  assert.equal(loaded.records[0].id, 'c1');
+  assert.equal(loaded.records[0].created, 7);
+  assert.deepEqual(loaded.agents, []);
   store.close();
 });

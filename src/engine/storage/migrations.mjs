@@ -74,6 +74,15 @@ function migrateV3(db) {
   db.prepare("DELETE FROM meta WHERE key = 'default_directory'").run();
 }
 
+function migrateV4(db) {
+  db.exec(`
+    ALTER TABLE chats ADD COLUMN parent_chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE;
+    ALTER TABLE chats ADD COLUMN created INTEGER NOT NULL DEFAULT 0;
+    UPDATE chats SET created = updated WHERE created = 0;
+    CREATE INDEX chats_parent_chat_id ON chats(parent_chat_id);
+  `);
+}
+
 export const MIGRATIONS = [
   `
   CREATE TABLE meta (
@@ -128,4 +137,5 @@ export const MIGRATIONS = [
   CREATE INDEX queued_messages_chat_position ON queued_messages(chat_id, position);
   `,
   migrateV3,
+  migrateV4,
 ];

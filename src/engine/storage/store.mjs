@@ -114,7 +114,7 @@ export class Store {
     const queued = this.db.prepare(
       'SELECT id, text, attachments, selection, created FROM queued_messages WHERE chat_id = ? ORDER BY position',
     );
-    const records = rows.map((row) => {
+    const hydrateRow = (row) => {
       const project = projectsById.get(row.project_id);
       const record = {
         id: row.id,
@@ -122,10 +122,14 @@ export class Store {
         directory: project?.workspaceRoot ?? row.directory,
         title: row.title,
         updated: row.updated,
+        created: row.created ?? row.updated,
         turns: [],
         queue: [],
         queueHeld: Boolean(row.queue_held),
       };
+      if (row.parent_chat_id !== null && row.parent_chat_id !== undefined) {
+        record.parentId = row.parent_chat_id;
+      }
       if (row.session !== null) record.session = row.session;
       if (row.selection !== null) record.selection = JSON.parse(row.selection);
       if (row.permission !== null) record.permission = row.permission;
@@ -152,14 +156,17 @@ export class Store {
         return hydrated;
       });
       return record;
-    });
+    };
+    const rootRows = rows.filter((row) => row.parent_chat_id == null);
+    const agentRows = rows.filter((row) => row.parent_chat_id != null);
     const current = this.db.prepare("SELECT value FROM meta WHERE key = 'current_chat'").get();
     return {
       currentId: current?.value ?? null,
       currentProjectId: this.getMeta('current_project'),
       defaultDirectory: this.getMeta('default_directory'),
       projects,
-      records,
+      records: rootRows.map(hydrateRow),
+      agents: agentRows.map(hydrateRow),
     };
   }
 
@@ -193,13 +200,15 @@ export class Store {
     const directory = project.workspaceRoot;
     this.db
       .prepare(
-        `INSERT INTO chats (id, project_id, directory, title, updated, session, selection, permission, queue_held)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chats (id, project_id, directory, title, updated, created, parent_chat_id, session, selection, permission, queue_held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            project_id = excluded.project_id,
            directory = excluded.directory,
            title = excluded.title,
            updated = excluded.updated,
+           created = excluded.created,
+           parent_chat_id = excluded.parent_chat_id,
            session = excluded.session,
            selection = excluded.selection,
            permission = excluded.permission,
@@ -211,6 +220,8 @@ export class Store {
         directory,
         chat.title,
         chat.updated,
+        chat.created ?? chat.updated ?? Date.now(),
+        chat.parentId ?? null,
         chat.session ?? null,
         chat.selection ? JSON.stringify(chat.selection) : null,
         chat.permission ?? null,
