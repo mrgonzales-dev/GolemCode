@@ -13,6 +13,7 @@ export function QueuedMessages({
   onRemove,
   onReorder,
   onCancelEdit,
+  pendingSend = false,
 }) {
   const [expanded, setExpanded] = useState(false);
   if (!queue.length) return null;
@@ -63,7 +64,7 @@ export function QueuedMessages({
               </div>
               <div className="queue-actions">
                 {editing ? (
-                  <button type="button" className="queue-action" onClick={onCancelEdit}>
+                  <button type="button" className="queue-action" disabled={pendingSend} onClick={onCancelEdit}>
                     Cancel
                   </button>
                 ) : (

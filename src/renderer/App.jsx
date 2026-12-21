@@ -139,7 +139,7 @@ export function App() {
           target.focus();
           target.setSelectionRange(result.selection.start, result.selection.end);
         });
-        return { inserted: true, question: true };
+        return { inserted: true, question: true, target: `question:${context.key}:${question.id}` };
       }
       const value = area?.value ?? text;
       const start = area?.selectionStart ?? value.length;
@@ -155,7 +155,12 @@ export function App() {
         next.focus();
         next.setSelectionRange(result.selection.start, result.selection.end);
       });
-      return { inserted: true, text: result.text, attachments };
+      return {
+        inserted: true,
+        text: result.text,
+        attachments,
+        target: editingQueuedId !== null ? `queued:${editingQueuedId}` : 'draft',
+      };
     },
   });
   const dictationSendMode = dictationSubmitMode({ phase: voice.phase, pendingSend: voice.sendPending });
@@ -404,7 +409,7 @@ export function App() {
   }
 
   function cancelQueuedEdit() {
-    if (editingQueuedId === null) return;
+    if (editingQueuedId === null || voice.sendPending) return;
     const previous = queuedEditDraft.current;
     queuedEditDraft.current = null;
     setEditingQueuedId(null);
@@ -432,7 +437,7 @@ export function App() {
   }
 
   async function addFiles(load, count) {
-    if (pickingFiles.current) return;
+    if (pickingFiles.current || voice.sendPending) return;
     const limit = 6 - attachments.length;
     if (limit < 1 || count > limit) {
       setLocalError('Attach up to six files.');
@@ -456,7 +461,7 @@ export function App() {
   }
 
   function importFiles(files) {
-    if (!files.length) return;
+    if (!files.length || voice.sendPending) return;
     void addFiles(
       () =>
         Promise.all(
@@ -531,7 +536,7 @@ export function App() {
 
   function previousQuestion() {
     const context = currentQuestionContext();
-    if (!context || answeringRef.current || context.progress.questionIndex <= 0) return;
+    if (!context || answeringRef.current || voice.sendPending || context.progress.questionIndex <= 0) return;
     goToQuestion(context.progress.questionIndex - 1);
   }
 
@@ -573,8 +578,17 @@ export function App() {
       const mode = dictationSubmitMode({ phase: voice.phase, pendingSend: voice.sendPending });
       if (mode === 'pending' || mode === 'blocked') return;
       if (mode === 'queue') {
+        const questionContext = questionActive ? currentQuestionContext() : null;
+        const queuedTarget =
+          editingQueuedId !== null
+            ? `queued:${editingQueuedId}`
+            : questionContext
+              ? `question:${questionContext.key}:${questionContext.progress.activeQuestion?.id ?? ''}`
+              : 'draft';
         voice.submitAfterDictation((result) => {
-          if (result?.inserted) sendRef.current(alternate, { afterDictation: true, snapshot: result });
+          if (result?.inserted && result.target === queuedTarget) {
+            sendRef.current(alternate, { afterDictation: true, snapshot: result });
+          }
         });
         return;
       }
@@ -1114,12 +1128,18 @@ export function App() {
                 onRemove={(id) => void run(() => api.removeQueued(id))}
                 onReorder={(id, beforeId) => void run(() => api.reorderQueued(id, beforeId))}
                 onCancelEdit={cancelQueuedEdit}
+                pendingSend={voice.sendPending}
               />
               {editingQueuedId && (
                 <div className="queue-edit-status">
                   <Pencil size={12} aria-hidden="true" />
                   <span>Editing queued message</span>
-                  <button type="button" className="notice-action" onClick={cancelQueuedEdit}>
+                  <button
+                    type="button"
+                    className="notice-action"
+                    disabled={voice.sendPending}
+                    onClick={cancelQueuedEdit}
+                  >
                     Cancel
                   </button>
                 </div>
@@ -1159,13 +1179,14 @@ export function App() {
                   void send();
                 }}
                 onDragEnter={(event) => {
-                  if (questionActive || !event.dataTransfer.types.includes('Files')) return;
+                  if (questionActive || voice.sendPending || !event.dataTransfer.types.includes('Files')) return;
                   event.preventDefault();
                   dragDepth.current++;
                   setDragging(true);
                 }}
                 onDragOver={(event) => {
-                  if (!questionActive && event.dataTransfer.types.includes('Files')) event.preventDefault();
+                  if (!questionActive && !voice.sendPending && event.dataTransfer.types.includes('Files'))
+                    event.preventDefault();
                 }}
                 onDragLeave={() => {
                   dragDepth.current = Math.max(0, dragDepth.current - 1);
@@ -1187,7 +1208,7 @@ export function App() {
                         <span title={file.name}>{file.name}</span>
                         <IconButton
                           label={'Remove ' + file.name}
-                          disabled={sending}
+                          disabled={sending || voice.sendPending}
                           onClick={() =>
                             draft(
                               text,
@@ -1227,7 +1248,7 @@ export function App() {
                     draft(event.target.value, attachments, editingQueuedId === null);
                   }}
                   onPaste={(event) => {
-                    if (questionActive) return;
+                    if (questionActive || voice.sendPending) return;
                     const files = [...event.clipboardData.files];
                     if (!files.length) return;
                     event.preventDefault();
@@ -1309,7 +1330,7 @@ export function App() {
                         <button
                           type="button"
                           className="question-previous"
-                          disabled={questionResponding}
+                          disabled={questionResponding || voice.sendPending}
                           onClick={previousQuestion}
                         >
                           Previous
