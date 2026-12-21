@@ -1,0 +1,391 @@
+import { randomUUID } from 'node:crypto';
+import { readFile, mkdir, rename, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname } from 'node:path';
+
+export const MAX_FILES = 6;
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_TEXT_BYTES = 128 * 1024;
+const imageSignatures = {
+  'image/png': bytes => bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+  'image/jpeg': bytes => bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255,
+  'image/gif': bytes => /^GIF8[79]a/.test(bytes.subarray(0, 6).toString()),
+  'image/webp': bytes => bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP',
+};
+
+export function prepareAttachments(attachments, supportsImages) {
+  if (!Array.isArray(attachments) || attachments.length > MAX_FILES) throw new Error('Attach up to six files.');
+  const files = [];
+  const names = [];
+  const notes = [];
+  let textBytes = 0;
+  for (const attachment of attachments) {
+    const name = basename(String(attachment.name)).slice(0, 200);
+    const bytes = Buffer.from(attachment.bytes);
+    if (bytes.length > MAX_FILE_BYTES) throw new Error('Each image must be 5 MB or smaller.');
+    names.push(name);
+    const mime = Object.keys(imageSignatures).find(type => imageSignatures[type](bytes));
+    if (mime) {
+      if (!supportsImages) throw new Error('This model does not accept images. Choose a vision-capable model.');
+      files.push({ name, uri: 'data:' + mime + ';base64,' + bytes.toString('base64') });
+      continue;
+    }
+    if (/^\.(png|jpe?g|gif|webp|svg)$/i.test(extname(name))) throw new Error(name + ' is not a supported image.');
+    textBytes += bytes.length;
+    if (textBytes > MAX_TEXT_BYTES) throw new Error('Attached text files must total 128 KB or less.');
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch { throw new Error(name + ' is not a UTF-8 text file or supported image.'); }
+    if (text.includes('\0')) throw new Error(name + ' is not a UTF-8 text file or supported image.');
+    notes.push({ name, text });
+  }
+  return { files, names, context: notes.length ? 'Attached text files (JSON):\n' + JSON.stringify(notes) : '' };
+}
+
+const sameModel = (a, b) => a?.providerID === b?.providerID && a?.id === b?.id;
+const finalStates = {
+  'session.execution.succeeded': 'completed',
+  'session.execution.failed': 'failed',
+  'session.execution.interrupted': 'stopped',
+};
+
+export const PERMISSION_LEVELS = [
+  { id: 'supervised', label: 'Supervised', hint: 'Ask before commands, edits, and outside files', isDefault: true },
+  { id: 'auto-accept-edits', label: 'Auto-accept edits', hint: 'Apply edits freely, ask before shell commands' },
+  { id: 'full-access', label: 'Full access', hint: 'Approve everything, never ask questions' },
+];
+
+const PERMISSION_RULES = {
+  supervised: [
+    { action: 'shell', resource: '*', effect: 'ask' },
+    { action: 'edit', resource: '*', effect: 'ask' },
+    { action: 'external_directory', resource: '*', effect: 'ask' },
+  ],
+  'auto-accept-edits': [
+    { action: 'shell', resource: '*', effect: 'ask' },
+    { action: 'edit', resource: '*', effect: 'allow' },
+    { action: 'external_directory', resource: '*', effect: 'ask' },
+  ],
+  'full-access': [
+    { action: '*', resource: '*', effect: 'allow' },
+    { action: 'question', resource: '*', effect: 'deny' },
+  ],
+};
+
+const LEGACY_PERMISSIONS = { ask: 'supervised', auto: 'full-access', autonomous: 'full-access' };
+
+export function permissionLevel(level) {
+  return LEGACY_PERMISSIONS[level] ?? (PERMISSION_RULES[level] ? level : 'supervised');
+}
+
+export function permissionRules(level) {
+  return PERMISSION_RULES[permissionLevel(level)];
+}
+
+function blank(directory) {
+  return { id: randomUUID(), directory, title: 'New chat', updated: Date.now(), turns: [] };
+}
+
+export class Chat {
+  constructor(adapter, path, directory, publish = () => {}) {
+    this.adapter = adapter;
+    this.path = path;
+    this.publish = publish;
+    this.current = blank(directory);
+    this.records = [];
+    this.models = [];
+    this.saved = Promise.resolve();
+    this.connection = 'connecting';
+  }
+
+  async init() {
+    try {
+      const data = JSON.parse(await readFile(this.path, 'utf8'));
+      this.records = data.records;
+      this.current = this.records.find(chat => chat.id === data.current) ?? blank(this.current.directory);
+      for (const chat of this.records) {
+        if (chat.permission) chat.permission = permissionLevel(chat.permission);
+        for (const turn of chat.turns) {
+          if (turn.status === 'running') {
+            turn.status = 'stopped';
+            turn.error = 'GolemCode closed before this turn finished.';
+          }
+          for (const item of turn.items) {
+            if (item.status === 'pending' || item.status === 'running') item.status = 'stopped';
+          }
+        }
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        this.storageError = 'Chat records could not be opened. The original file was preserved.';
+        this.readOnlyRecords = true;
+      }
+    }
+    this.emit();
+  }
+
+  snapshot() {
+    return structuredClone({
+      current: this.current, models: this.models, version: this.version,
+      permissions: PERMISSION_LEVELS,
+      connection: this.connection, error: this.error, storageError: this.storageError,
+      busy: Boolean(this.run),
+      history: this.records.map(({ id, title, updated, directory }) => ({ id, title, updated, directory })),
+    });
+  }
+
+  emit() {
+    this.publish(this.snapshot());
+  }
+
+  save() {
+    if (this.readOnlyRecords) return;
+    const contents = JSON.stringify({ current: this.current.id, records: this.records });
+    this.saved = this.saved.then(async () => {
+      await mkdir(dirname(this.path), { recursive: true });
+      const temp = this.path + '.tmp';
+      await writeFile(temp, contents, { mode: 0o600 });
+      await rename(temp, this.path);
+      this.storageError = undefined;
+    }).catch(() => {
+      this.storageError = 'Could not save chat history to disk.';
+      this.emit();
+    });
+  }
+
+  async refresh() {
+    const directory = this.current.directory;
+    const ticket = this.catalogTicket = Symbol();
+    this.connection = 'connecting';
+    this.error = undefined;
+    this.emit();
+    try {
+      const catalog = await this.adapter.catalog(directory);
+      if (ticket !== this.catalogTicket) return;
+      this.models = catalog.models;
+      this.version = catalog.version;
+      this.connection = 'ready';
+    } catch (error) {
+      if (ticket !== this.catalogTicket) return;
+      this.connection = 'offline';
+      this.error = error.message;
+    }
+    this.emit();
+  }
+
+  open(id, directory) {
+    if (this.run) throw new Error('Stop the running turn before changing chats.');
+    const chat = id ? this.records.find(record => record.id === id) : blank(directory || this.current.directory);
+    if (!chat) throw new Error('Chat is unavailable.');
+    const changed = chat.directory !== this.current.directory;
+    this.current = chat;
+    this.save();
+    if (changed || this.connection === 'offline') {
+      this.models = [];
+      void this.refresh();
+    } else this.emit();
+  }
+
+  pick(selection) {
+    const model = this.models.find(entry => sameModel(entry, selection));
+    if (!model) throw new Error('Choose an available model.');
+    if (selection.variant && !model.variants.includes(selection.variant)) throw new Error('This effort is unavailable.');
+    this.current.selection = {
+      providerID: model.providerID, id: model.id, ...(selection.variant ? { variant: selection.variant } : {}),
+    };
+    this.save();
+    this.emit();
+  }
+
+  async setPermission(level) {
+    const normalized = LEGACY_PERMISSIONS[level] ?? level;
+    if (!PERMISSION_RULES[normalized]) throw new Error('Unknown permission level.');
+    this.current.permission = normalized;
+    this.save();
+    if (this.current.session) {
+      try {
+        await this.adapter.setPermissions(this.current.session, permissionRules(level));
+      } catch (error) {
+        if (error.status !== 404) this.error = error.message;
+      }
+    }
+    this.emit();
+  }
+
+  async send({ text, attachments = [], model }) {
+    if (this.run) throw new Error('A turn is already running.');
+    const entry = this.models.find(candidate => sameModel(candidate, model));
+    if (!entry) throw new Error('Choose an available model.');
+    if (model.variant && !entry.variants.includes(model.variant)) throw new Error('This effort is unavailable.');
+    const selection = { providerID: entry.providerID, id: entry.id, ...(model.variant ? { variant: model.variant } : {}) };
+    const prompt = String(text ?? '').trim();
+    if (prompt.length > 64_000) throw new Error('Keep the message under 64,000 characters.');
+    const { files, names, context } = prepareAttachments(attachments, entry.images);
+    if (!prompt && !names.length) throw new Error('Enter a message or attach a file.');
+    const chat = this.current;
+    const turn = {
+      id: randomUUID(), text: prompt, attachments: names, items: [],
+      status: 'running', model: entry.name, created: Date.now(),
+    };
+    const run = { chat, turn, seen: new Set(), children: new Set(), dispatched: false, accepted: false };
+    this.run = run;
+    this.emit();
+
+    try {
+      run.events = await this.adapter.connectEvents(event => this.event(run, event), error => {
+        run.lost = error;
+        if (run.accepted) void this.recover(run);
+      });
+      if (!chat.session) chat.session = await this.adapter.create(chat.directory, selection, permissionRules(chat.permission));
+      else {
+        try {
+          if (await this.adapter.active(chat.session)) throw new Error('OpenCode is still running this chat. Try again shortly.');
+          await this.adapter.select(chat.session, selection);
+          await this.adapter.setPermissions(chat.session, permissionRules(chat.permission));
+        } catch (error) {
+          if (error.status !== 404) throw error;
+          throw new Error('OpenCode could not find this session. Start a new chat to continue.');
+        }
+      }
+      if (run.lost) throw run.lost;
+      if (run.cancelled) throw new Error('Send stopped.');
+      run.dispatched = true;
+      const userText = [prompt, context].filter(Boolean).join('\n\n') || 'See attached image.';
+      await this.adapter.prompt(chat.session, { text: userText, ...(files.length ? { files } : {}) });
+      run.accepted = true;
+      chat.turns.push(turn);
+      chat.selection = selection;
+      if (chat.turns.length === 1) chat.title = (prompt || names[0]).replace(/\s+/g, ' ').slice(0, 58);
+      chat.updated = Date.now();
+      this.records = [chat, ...this.records.filter(record => record !== chat)];
+      this.save();
+      if (run.result) this.finish(run, ...run.result);
+      else if (run.lost) void this.recover(run);
+      else if (run.cancelled) void this.stop().catch(() => {});
+      this.emit();
+    } catch (error) {
+      run.events?.close();
+      if (this.run === run) this.run = undefined;
+      this.emit();
+      throw error;
+    }
+  }
+
+  async recover(run) {
+    try { await this.adapter.stop(run.chat.session); } catch { /* A lost process may already be gone. */ }
+    this.finish(run, 'failed', 'The OpenCode event stream disconnected. Review the partial reply and try again.');
+  }
+
+  finish(run, status, error) {
+    if (this.run !== run) return;
+    if (!run.accepted) {
+      run.result = [status, error];
+      return;
+    }
+    run.events?.close();
+    run.turn.status = status;
+    run.turn.finished = Date.now();
+    run.turn.error = error;
+    for (const item of run.turn.items) {
+      if (item.status === 'pending' || item.status === 'running') {
+        item.status = status === 'completed' && (item.kind === 'tool' || item.kind === 'reasoning') ? 'completed' : 'stopped';
+      }
+      if (item.kind === 'reasoning' && item.finished === undefined) item.finished = run.turn.finished;
+    }
+    this.run = undefined;
+    this.save();
+    this.emit();
+  }
+
+  event(run, event) {
+    if (this.run !== run || !run.dispatched || run.result || !event.data) return;
+    const { data, type } = event;
+    const session = data.form?.sessionID ?? data.sessionID;
+    const root = session === run.chat.session;
+    if (type === 'session.created' && (data.parentID === run.chat.session || run.children.has(data.parentID))) {
+      run.children.add(session);
+    }
+    if (!root && !run.children.has(session)) return;
+    if (event.id) {
+      if (run.seen.has(event.id)) return;
+      run.seen.add(event.id);
+    }
+    if (root && Object.hasOwn(finalStates, type)) {
+      this.finish(run, finalStates[type], type === 'session.execution.failed'
+        ? String(data.error?.message || 'OpenCode could not complete this turn.').slice(0, 1500)
+        : undefined);
+      return;
+    }
+    const items = run.turn.items;
+    if (root && ['session.text.delta', 'session.text.ended'].includes(type)) {
+      const id = data.assistantMessageID + ':' + data.ordinal;
+      let item = items.find(item => item.id === id);
+      if (!item) {
+        item = { id, kind: 'text', text: '' };
+        items.push(item);
+      }
+      if (type.endsWith('.ended') && typeof data.text === 'string') item.text = data.text;
+      else if (typeof data.delta === 'string') item.text += data.delta;
+    } else if (root && type.startsWith('session.reasoning.') && typeof data.assistantMessageID === 'string') {
+      const id = 'reasoning:' + data.assistantMessageID + ':' + data.ordinal;
+      let item = items.find(item => item.id === id);
+      if (!item) {
+        item = { id, kind: 'reasoning', text: '', status: 'running', created: event.created ?? Date.now() };
+        items.push(item);
+      }
+      if (type === 'session.reasoning.ended') {
+        if (typeof data.text === 'string') item.text = data.text;
+        item.status = 'completed';
+        item.finished = event.created ?? Date.now();
+      } else if (type === 'session.reasoning.delta' && typeof data.delta === 'string') item.text += data.delta;
+    } else if (type.startsWith('session.tool.') && data.id) {
+      const id = 'tool:' + data.id;
+      let item = items.find(item => item.id === id);
+      if (type === 'session.tool.input.started') {
+        if (data.name === 'question') return;
+        item = { id, kind: 'tool', name: data.name || 'Tool', status: 'running' };
+        items.push(item);
+      } else if (item && type === 'session.tool.success') item.status = 'completed';
+      else if (item && type === 'session.tool.failed') item.status = 'failed';
+      else return;
+    } else if (type === 'permission.asked') {
+      items.push({ id: data.id, kind: 'permission', session, name: data.action, resources: data.resources ?? [], status: 'pending' });
+    } else if (type === 'form.created') {
+      const form = data.form;
+      items.push({ id: form.id, kind: 'form', session, fields: form.fields, name: form.title, status: 'pending' });
+    } else if (['permission.replied', 'form.replied', 'form.cancelled'].includes(type)) {
+      const item = items.find(item => item.id === (data.requestID ?? data.id));
+      if (item) item.status = type === 'form.cancelled' || data.reply === 'reject' ? 'declined' : 'completed';
+    } else return;
+    // Deltas are frequent. Renderer updates are coalesced by the window transport.
+    if (run.accepted) this.emit();
+  }
+
+  async stop() {
+    const run = this.run;
+    if (!run) return;
+    run.cancelled = true;
+    if (!run.dispatched || !run.accepted) return;
+    await this.adapter.stop(run.chat.session);
+    this.finish(run, 'stopped');
+  }
+
+  async reply({ id, decision, answer }) {
+    const run = this.run;
+    const item = run?.turn.items.find(item => item.id === id && item.status === 'pending');
+    if (!item || !['form', 'permission'].includes(item.kind) || item.replying) return;
+    if (item.kind === 'permission' && !['once', 'reject'].includes(decision)) throw new Error('Select an approval decision.');
+    if (item.kind === 'form' && answer !== null && (typeof answer !== 'object' || Array.isArray(answer))) {
+      throw new Error('Enter an answer.');
+    }
+    item.replying = true;
+    this.emit();
+    try {
+      await this.adapter.reply(item.session, item.kind, id, item.kind === 'form' ? answer : decision);
+      item.status = decision === 'reject' || answer === null ? 'declined' : 'completed';
+      this.save();
+    } finally {
+      delete item.replying;
+      this.emit();
+    }
+  }
+}

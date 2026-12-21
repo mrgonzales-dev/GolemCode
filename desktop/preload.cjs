@@ -1,0 +1,26 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+const call = async (name, value) => {
+  const result = await ipcRenderer.invoke(name, value);
+  if (result.error) throw new Error(result.error);
+  return result.data;
+};
+
+contextBridge.exposeInMainWorld('golem', {
+  snapshot: () => call('chat:snapshot'),
+  refresh: () => call('chat:refresh'),
+  send: input => call('chat:send', input),
+  stop: () => call('chat:stop'),
+  reply: input => call('chat:reply', input),
+  pick: selection => call('chat:pick', selection),
+  permission: level => call('chat:permission', level),
+  open: id => call('chat:open', id),
+  pickFiles: limit => call('chat:pick-files', limit),
+  folder: () => call('chat:folder'),
+  window: action => call('window:control', action),
+  subscribe: callback => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('chat:state', listener);
+    return () => ipcRenderer.off('chat:state', listener);
+  },
+});

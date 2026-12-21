@@ -1,0 +1,442 @@
+import React, { useEffect, useRef, useState } from 'react';
+import DOMPurify from 'dompurify';
+import { marked } from 'marked';
+import {
+  ArrowUp, Brain, Check, ChevronRight, CircleAlert, CodeXml, FileText, Folder, LoaderCircle, Minus, Paperclip, Plus, Square, X,
+} from 'lucide-react';
+import { ModelPicker, modelKey } from './ModelPicker.jsx';
+import { TimelineMinimap } from './TimelineMinimap.jsx';
+
+const api = window.golem;
+const formatDirectory = directory => directory?.split(/[\\/]/).filter(Boolean).at(-1) || 'Workspace';
+const formatDate = date => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date);
+
+function IconButton({ label, children, className = '', ...props }) {
+  return <button type="button" aria-label={label} title={label} className={'icon-button ' + className} {...props}>{children}</button>;
+}
+
+function Markdown({ text }) {
+  const html = DOMPurify.sanitize(marked.parse(text, { gfm: true }), {
+    ALLOWED_TAGS: ['p', 'br', 'em', 'strong', 'del', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li',
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a'],
+    ALLOWED_ATTR: [],
+  });
+  return <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function FormCard({ item, reply }) {
+  const [answers, setAnswers] = useState({});
+  const [custom, setCustom] = useState({});
+  const update = (key, value) => setAnswers(previous => ({ ...previous, [key]: value }));
+  if (item.status !== 'pending') {
+    return <div className="activity-row"><Check size={14} />{item.name || 'Question'} <span>{item.status}</span></div>;
+  }
+  return <form className="approval" onSubmit={event => {
+    event.preventDefault();
+    const response = Object.fromEntries(item.fields.flatMap(field => {
+      let value = answers[field.key];
+      if (field.type === 'multiselect' && custom[field.key]?.trim()) {
+        value = [...new Set([...(value ?? []), custom[field.key].trim()])];
+      } else if (value === '__golem_custom') value = custom[field.key]?.trim();
+      if (field.type === 'boolean' && field.required && value === undefined) value = false;
+      return value !== undefined && value !== '' ? [[field.key, value]] : [];
+    }));
+    reply({ id: item.id, answer: response });
+  }}>
+    <strong>{item.name || 'Question from OpenCode'}</strong>
+    {item.fields.map(field => {
+      const value = answers[field.key];
+      const label = field.description || field.title || field.key;
+      if (field.type === 'external') {
+        return <p key={field.key}>{label}</p>;
+      }
+      if (field.type === 'multiselect') {
+        return <fieldset key={field.key}><legend>{label}</legend>
+          {field.options.map(option => <label key={option.value} className="checkbox">
+            <input type="checkbox" checked={value?.includes(option.value) ?? false} onChange={event => {
+              update(field.key, event.target.checked ? [...(value ?? []), option.value] : value.filter(candidate => candidate !== option.value));
+            }} />{option.label || option.value}
+          </label>)}
+          {field.custom && <input aria-label={'Custom answer for ' + label} placeholder="Custom answer"
+            value={custom[field.key] ?? ''} onChange={event => setCustom(previous => ({ ...previous, [field.key]: event.target.value }))} />}
+        </fieldset>;
+      }
+      return <div className="answer-field" key={field.key}>
+        <label htmlFor={item.id + field.key}>{label}</label>
+        {field.options?.length ? <>
+          <select id={item.id + field.key} value={value ?? ''} required={field.required}
+            onChange={event => update(field.key, event.target.value)}>
+            <option value="">Select an answer</option>
+            {field.options.map(option => <option key={option.value} value={option.value}>{option.label || option.value}</option>)}
+            {field.custom && <option value="__golem_custom">Custom answer</option>}
+          </select>
+          {value === '__golem_custom' && <input required aria-label={'Custom answer for ' + label}
+            value={custom[field.key] ?? ''} onChange={event => setCustom(previous => ({ ...previous, [field.key]: event.target.value }))} />}
+        </> : field.type === 'boolean'
+          ? <input id={item.id + field.key} type="checkbox" checked={value ?? false} onChange={event => update(field.key, event.target.checked)} />
+          : <input id={item.id + field.key} type={['number', 'integer'].includes(field.type) ? 'number' : 'text'}
+            step={field.type === 'number' ? 'any' : undefined} value={value ?? ''} required={field.required}
+            onChange={event => {
+              const input = event.target;
+              update(field.key, input.type === 'number' && input.value !== '' ? input.valueAsNumber : input.value);
+            }} />}
+      </div>;
+    })}
+    <div className="approval-actions">
+      <button type="submit" disabled={item.replying}>Submit answer</button>
+      <button type="button" disabled={item.replying} onClick={() => reply({ id: item.id, answer: null })}>Dismiss</button>
+    </div>
+  </form>;
+}
+
+function formatThought(ms) {
+  const seconds = ms / 1000;
+  if (seconds < 1) return '<1s';
+  if (seconds < 10) return (Math.round(seconds * 10) / 10) + 's';
+  return Math.round(seconds) + 's';
+}
+
+function Thinking({ item }) {
+  const [open, setOpen] = useState(false);
+  const running = item.status === 'running';
+  const duration = item.created !== undefined && item.finished !== undefined
+    ? formatThought(Math.max(0, item.finished - item.created)) : null;
+  const label = running ? 'Thinking' : duration ? 'Thought for ' + duration : 'Thought';
+  return <div className="thinking">
+    <button type="button" className="thinking-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <ChevronRight size={13} className={open ? 'thinking-chevron open' : 'thinking-chevron'} />
+      <Brain size={13} className="thinking-icon" />
+      <span className={running ? 'thinking-live' : undefined}>{label}{running ? '…' : ''}</span>
+    </button>
+    {open && item.text ? <div className="thinking-body"><Markdown text={item.text} /></div> : null}
+  </div>;
+}
+
+function Activity({ item, reply }) {
+  if (item.kind === 'text') return item.text && <Markdown text={item.text} />;
+  if (item.kind === 'reasoning') return <Thinking item={item} />;
+  if (item.kind === 'form') return <FormCard item={item} reply={reply} />;
+  if (item.kind === 'permission' && item.status === 'pending') {
+    return <div className="approval">
+      <strong>Permission requested</strong>
+      <p>{item.name}</p>
+      {item.resources.length > 0 && <pre>{item.resources.join('\n')}</pre>}
+      <div className="approval-actions">
+        <button type="button" disabled={item.replying} onClick={() => reply({ id: item.id, decision: 'once' })}>Allow once</button>
+        <button type="button" disabled={item.replying} onClick={() => reply({ id: item.id, decision: 'reject' })}>Deny</button>
+      </div>
+    </div>;
+  }
+  return <div className="activity-row">
+    {item.status === 'running' ? <LoaderCircle className="spin" size={14} /> : <CodeXml size={14} />}
+    {item.kind === 'permission' ? 'Permission · ' + item.name : item.name}
+    <span>{item.status}</span>
+  </div>;
+}
+
+export function App() {
+  const [state, setState] = useState({ history: [], models: [], connection: 'connecting' });
+  const [text, setText] = useState('');
+  const [attachments, setAttachments] = useState([]);
+  const [localError, setLocalError] = useState('');
+  const [history, setHistory] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [currentTurn, setCurrentTurn] = useState(-1);
+  const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const editor = useRef(null);
+  const scroll = useRef(null);
+  const footer = useRef(null);
+  const [composerSpace, setComposerSpace] = useState(0);
+  const atBottom = useRef(true);
+  const drafts = useRef(new Map());
+  const dragDepth = useRef(0);
+  const lastChat = useRef();
+  const stateRef = useRef(null);
+  const pickingFiles = useRef(false);
+  const historyButton = useRef(null);
+  const current = state.current;
+  const busy = state.busy || sending;
+  const selection = current?.selection;
+  const selected = state.models.find(model => selection && modelKey(model) === modelKey(selection))
+    ?? state.models.find(model => model.isDefault) ?? state.models[0];
+  const variant = selected && selection && modelKey(selected) === modelKey(selection)
+    && selected.variants.includes(selection.variant) ? selection.variant : '';
+  const error = localError || state.error || state.storageError;
+
+  useEffect(() => {
+    let changed = false;
+    const update = value => { changed = true; stateRef.current = value; setState(value); };
+    const unsubscribe = api.subscribe(update);
+    api.snapshot().then(value => { if (!changed) update(value); }).catch(error => setLocalError(error.message));
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!history) return;
+    const dismiss = event => {
+      if (!historyButton.current?.contains(event.target)) setHistory(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [history]);
+
+  useEffect(() => {
+    if (!current || current.id === lastChat.current) return;
+    lastChat.current = current.id;
+    const draft = drafts.current.get(current.id);
+    setText(draft?.text ?? '');
+    setAttachments(draft?.attachments ?? []);
+    setLocalError('');
+    setHistory(false);
+    atBottom.current = true;
+    setCurrentTurn(-1);
+    editor.current?.focus();
+  }, [current?.id]);
+
+  useEffect(() => {
+    const area = scroll.current;
+    if (area && atBottom.current) {
+      area.scrollTop = area.scrollHeight;
+      setCurrentTurn((state.current?.turns.length ?? 0) - 1);
+    }
+    if (!state.busy) setStopping(false);
+  }, [state]);
+
+  useEffect(() => {
+    const area = footer.current;
+    if (!area) return;
+    const update = () => setComposerSpace(area.offsetHeight);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const area = editor.current;
+    if (!area) return;
+    area.style.height = '0';
+    area.style.height = Math.min(area.scrollHeight, 176) + 'px';
+  }, [text]);
+
+  async function run(action) {
+    setLocalError('');
+    try { await action(); }
+    catch (error) { setLocalError(error.message); }
+  }
+
+  function draft(value, files) {
+    setText(value);
+    setAttachments(files);
+    if (current) drafts.current.set(current.id, { text: value, attachments: files });
+  }
+
+  async function addFiles(load, count) {
+    if (pickingFiles.current) return;
+    const limit = 6 - attachments.length;
+    if (limit < 1 || count > limit) {
+      setLocalError('Attach up to six files.');
+      return;
+    }
+    pickingFiles.current = true;
+    const id = current?.id;
+    await run(async () => {
+      const added = await load(limit);
+      if (!added.length || stateRef.current?.current?.id !== id) return;
+      const latest = drafts.current.get(id) ?? { text, attachments };
+      if (latest.attachments.length + added.length > 6) throw new Error('Attach up to six files.');
+      draft(latest.text, [...latest.attachments, ...added.map(file => ({ ...file, id: crypto.randomUUID() }))]);
+    });
+    pickingFiles.current = false;
+  }
+
+  function importFiles(files) {
+    if (busy || !files.length) return;
+    void addFiles(() => Promise.all(files.map(async file => {
+      if (file.size > 5 * 1024 * 1024) throw new Error('Each file must be 5 MB or smaller.');
+      return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+    })), files.length);
+  }
+
+  async function send() {
+    if (!selected || busy || (!text.trim() && !attachments.length)) return;
+    setSending(true);
+    setHistory(false);
+    atBottom.current = true;
+    setCurrentTurn(-1);
+    await run(async () => {
+      await api.send({ text, attachments, model: { id: selected.id, providerID: selected.providerID, variant } });
+      draft('', []);
+      requestAnimationFrame(() => editor.current?.focus());
+    });
+    setSending(false);
+  }
+
+  async function stop() {
+    if (stopping) return;
+    setStopping(true);
+    await run(() => api.stop());
+    setStopping(false);
+  }
+
+  function jumpToTurn(index) {
+    const area = scroll.current;
+    const target = area?.querySelectorAll('[data-turn]')[index];
+    if (!target) return;
+    atBottom.current = index === current.turns.length - 1;
+    setCurrentTurn(index);
+    area.scrollTop += target.getBoundingClientRect().top - area.getBoundingClientRect().top - 18;
+    target.focus({ preventScroll: true });
+  }
+
+  return <div className={'shell' + (!current?.turns.length ? ' shell-empty' : '')} onKeyDown={event => {
+    if (event.key === 'Escape' && history) {
+      setHistory(false);
+      historyButton.current?.querySelector('button')?.focus();
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
+      event.preventDefault();
+      if (!busy) void run(() => api.open(null));
+    }
+  }}>
+    <header className="titlebar" onDoubleClick={event => {
+      if (!event.target.closest('button')) void api.window('maximize');
+    }}>
+      <div className="history-wrap" ref={historyButton}>
+        <button type="button" className="wordmark" aria-expanded={history} aria-label="GOLEM CODE"
+          onClick={() => setHistory(!history)}>GOLEM CODE</button>
+        {history && <div className="history-popover" aria-label="Chat actions">
+          <button type="button" disabled={busy} onClick={() => {
+            setHistory(false);
+            void run(() => api.open(null));
+          }}><span><Plus size={14} /> New chat</span></button>
+          <button type="button" disabled={busy} onClick={() => {
+            setHistory(false);
+            void run(() => api.folder());
+          }}><span><Folder size={14} /> Choose workspace</span><small>{formatDirectory(current?.directory)}</small></button>
+          <strong>Chat history</strong>
+          {!state.history.length && <p>No conversations yet.</p>}
+          {state.history.map(chat => <button type="button" key={chat.id} disabled={busy}
+            aria-current={current?.id === chat.id}
+            onClick={() => { setHistory(false); void run(() => api.open(chat.id)); }}>
+            <span>{chat.title}<small>{formatDirectory(chat.directory)}</small></span><time>{formatDate(chat.updated)}</time>
+          </button>)}
+        </div>}
+      </div>
+      <div className="window-controls">
+        <IconButton label="Minimize" onClick={() => void api.window('minimize')}><Minus size={15} /></IconButton>
+        <IconButton label="Maximize or restore" onClick={() => void api.window('maximize')}><Square size={11} /></IconButton>
+        <IconButton label="Close window" className="close-window" onClick={() => void api.window('close')}><X size={15} /></IconButton>
+      </div>
+    </header>
+
+    <main className="main">
+      <div ref={scroll} className="scroll" onScroll={() => {
+        const area = scroll.current;
+        const atEnd = area.scrollHeight - area.scrollTop - area.clientHeight < 30;
+        atBottom.current = atEnd;
+        const top = area.getBoundingClientRect().top + 20;
+        const turns = [...area.querySelectorAll('[data-turn]')];
+        const firstVisible = turns.findIndex(turn => turn.getBoundingClientRect().bottom > top);
+        setCurrentTurn(atEnd ? turns.length - 1 : Math.max(0, firstVisible));
+      }}>
+        {current?.turns.length > 0 && <section className="thread" aria-label="Conversation">
+          {current.turns.map(turn => <article className="turn" key={turn.id} data-turn tabIndex={-1}>
+            <div className="user-message">
+              {turn.text && <div>{turn.text}</div>}
+              {turn.attachments.length > 0 && <div className="message-files">
+                {turn.attachments.map((file, index) => <span key={index}><FileText size={13} />{file}</span>)}
+              </div>}
+            </div>
+            <div className="assistant-message" role="group" aria-label="Assistant reply">
+              {turn.items.map(item => <Activity item={item} key={item.id} reply={input => void run(() => api.reply(input))} />)}
+              {turn.status === 'running' && !turn.items.some(item => item.status === 'pending') &&
+                !(turn.items.at(-1)?.kind === 'reasoning' && turn.items.at(-1).status === 'running') &&
+                <div className="activity-row" role="status"><LoaderCircle className="spin" size={14} />
+                  {turn.items.length ? 'Working' : 'Thinking'}<span className="activity-dots">…</span>
+                </div>}
+              {turn.error && <div className="turn-error" role="alert"><CircleAlert size={15} />{turn.error}</div>}
+              {turn.status === 'stopped' && !turn.error && <div className="activity-row"><Square size={11} />Stopped</div>}
+            </div>
+          </article>)}
+          <div aria-hidden="true" style={{ height: composerSpace }} />
+        </section>}
+      </div>
+      {current?.turns.length > 1 && <TimelineMinimap key={current.id} turns={current.turns}
+        current={currentTurn} onJump={jumpToTurn} />}
+    </main>
+
+    <footer className="footer" ref={footer}>
+      <div className="composer-region">
+        {!current?.turns.length && <h1 className="composer-heading">What should Golem do?</h1>}
+        {error && <div className="notice" role="alert"><CircleAlert size={15} /><span>{error}</span>
+          {state.connection === 'offline' && <button className="notice-action" type="button" onClick={() => void run(() => api.refresh())}>Retry</button>}
+          {localError && <IconButton label="Dismiss notice" onClick={() => setLocalError('')}><X size={14} /></IconButton>}
+        </div>}
+        {!error && state.connection === 'ready' && !state.models.length && <div className="notice" role="status">
+          <CircleAlert size={15} /><span>No models available. Run <code>opencode</code> and use <code>/connect</code> to connect a provider.</span>
+          <button className="notice-action" type="button" onClick={() => void run(() => api.refresh())}>Refresh</button>
+        </div>}
+        <form className={'composer' + (dragging ? ' dragging' : '')} onSubmit={event => { event.preventDefault(); void send(); }}
+          onDragEnter={event => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            dragDepth.current++;
+            setDragging(true);
+          }} onDragOver={event => {
+            if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+          }} onDragLeave={() => {
+            dragDepth.current = Math.max(0, dragDepth.current - 1);
+            if (!dragDepth.current) setDragging(false);
+          }} onDrop={event => {
+            event.preventDefault();
+            dragDepth.current = 0;
+            setDragging(false);
+            importFiles([...event.dataTransfer.files]);
+          }}>
+          {attachments.length > 0 && <div className="attachment-list">
+            {attachments.map(file => <span className="attachment" key={file.id}><FileText size={14} />
+              <span title={file.name}>{file.name}</span>
+              <IconButton label={'Remove ' + file.name} disabled={busy}
+                onClick={() => draft(text, attachments.filter(entry => entry !== file))}><X size={13} /></IconButton>
+            </span>)}
+          </div>}
+          <textarea ref={editor} rows={2} maxLength={64000} spellCheck={false} aria-label="Message" value={text}
+            readOnly={busy} placeholder={dragging ? 'Drop files to attach' : 'Ask anything. @ files, $ skills, / commands'}
+            onChange={event => draft(event.target.value, attachments)}
+            onPaste={event => {
+              const files = [...event.clipboardData.files];
+              if (!files.length) return;
+              event.preventDefault();
+              importFiles(files);
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                event.preventDefault();
+                void send();
+              }
+            }} />
+          <div className="composer-toolbar">
+            <IconButton label="Attach files" disabled={busy || !current} onClick={() => void addFiles(limit => api.pickFiles(limit), 0)}>
+              <Paperclip size={17} />
+            </IconButton>
+            <div className="toolbar-spacer"></div>
+            <ModelPicker models={state.models} selected={selected} variant={variant}
+              permission={current?.permission} permissions={state.permissions}
+              disabled={busy || !state.models.length}
+              onPick={(model, effort) => void run(() => api.pick({ providerID: model.providerID, id: model.id, variant: effort }))}
+              onPermission={level => void run(() => api.permission(level))} />
+            {busy
+              ? <IconButton label="Stop generation" className="send-button" disabled={stopping}
+                onClick={() => void stop()}><Square size={13} fill="currentColor" /></IconButton>
+              : <button type="submit" className="send-button" aria-label="Send message" title="Send message"
+                disabled={!selected || (!text.trim() && !attachments.length)}>
+                <ArrowUp size={19} strokeWidth={2.3} />
+              </button>}
+          </div>
+        </form>
+      </div>
+    </footer>
+  </div>;
+}
