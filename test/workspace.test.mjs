@@ -676,3 +676,56 @@ test('workspaceChangeDetails returns grouped root and agent diffs and rejects in
   assert.deepEqual(draftDetails.files, []);
   assert.deepEqual(draftDetails.totals, { files: 0, additions: 0, deletions: 0 });
 });
+
+test('workspace threads expose one unified update loading and context flag', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-update-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, {
+    rootTurns: [
+      {
+        id: 'root-turn',
+        text: 'Fix the parser',
+        attachments: [],
+        status: 'completed',
+        model: 'Demo',
+        created: 1,
+        finished: 2,
+        items: [{ id: 'text', kind: 'text', text: 'Parser fixed.' }],
+      },
+    ],
+  });
+  const harness = makeHarness();
+  let resolveText;
+  harness.adapter.generateText = () =>
+    new Promise((resolve) => {
+      resolveText = resolve;
+    });
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const outcome = chat.requestThreadSummaryUpdate('root-a');
+  assert.equal(outcome.status, 'started');
+  const snapshot = chat.snapshot();
+  const loading = snapshot.workspace.threads.find((thread) => thread.id === 'root-a');
+  assert.equal(loading.summaryRegenerating, true);
+  assert.equal(loading.summaryHasContext, true);
+  assert.equal('titleRegenerating' in loading, false);
+  assert.equal('titleHasContext' in loading, false);
+  assert.equal(snapshot.history.find((entry) => entry.id === 'root-a').summaryRegenerating, true);
+  assert.equal('titleRegenerating' in snapshot.history.find((entry) => entry.id === 'root-a'), false);
+
+  for (let index = 0; index < 100 && typeof resolveText !== 'function'; index += 1) {
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+  }
+  resolveText(JSON.stringify({ summary: 'Parser tests are fixed.', title: 'Parser fix' }));
+  for (let index = 0; index < 100 && chat.snapshot().workspace.threads.find((thread) => thread.id === 'root-a').summaryRegenerating; index += 1) {
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+  }
+  const done = chat.snapshot().workspace.threads.find((thread) => thread.id === 'root-a');
+  assert.equal(done.summaryRegenerating, false);
+  assert.equal(done.title, 'Parser fix');
+  assert.equal(done.summary, 'Parser tests are fixed.');
+});

@@ -228,8 +228,7 @@ export function deleteProject(chat, id, { force = false } = {}) {
   for (const entry of [...chats, ...projectAgents, ...projectDrafts]) {
     chat.releaseMcp?.(entry.id);
     chat.cancelIdleSummary?.(entry.id);
-    chat.summaryRegenerations?.delete(entry.id);
-    chat.titleRegenerations?.delete(entry.id);
+    chat.threadUpdates?.delete(entry.id);
   }
   chat.records = chat.records.filter((entry) => entry.projectId !== id);
   chat.agents = (chat.agents ?? []).filter((agent) => !chatIds.has(agent.parentId));
@@ -328,10 +327,8 @@ export function removeChat(chat, id) {
     if (busy) throw new Error('Stop the running turn before deleting this chat.');
     chat.releaseMcp?.(id);
     chat.cancelIdleSummary?.(id);
-    chat.summaryRegenerations?.delete(id);
+    chat.threadUpdates?.delete(id);
     for (const agent of agents) chat.releaseMcp?.(agent.id);
-    chat.titleRegenerations?.delete(id);
-    for (const agent of agents) chat.titleRegenerations?.delete(agent.id);
     const [removed] = chat.records.splice(index, 1);
     chat.agents = (chat.agents ?? []).filter((agent) => agent.parentId !== id);
     removeSessions(chat, agents);
@@ -360,7 +357,7 @@ export function removeChat(chat, id) {
   chat.projectDrafts.delete(projectId);
   chat.releaseMcp?.(id);
   chat.cancelIdleSummary?.(id);
-  chat.summaryRegenerations?.delete(id);
+  chat.threadUpdates?.delete(id);
   chat.persist((store) => store.deleteChat(id));
   if (!isCurrent) {
     chat.emit();
