@@ -51,6 +51,7 @@ import {
 import { buildProjectSidebar } from './lib/projectSidebar.js';
 import { matchSlashCommands, parseSlashCommand, parseSpawnCommand } from './lib/slashCommands.js';
 import { orderWorkspaceThreads } from './lib/workspaceThreads.js';
+import { workspaceQuickSendInput } from './lib/workspaceQuickChat.js';
 
 const api = window.golem;
 const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -905,6 +906,12 @@ export function App() {
     });
   }
 
+  async function sendWorkspaceMessage({ chatId, text, model, variant = '' }) {
+    const input = workspaceQuickSendInput({ chatId, text, model, variant });
+    if (!input) throw new Error('Enter a message.');
+    return api.send(input);
+  }
+
   function addProject() {
     void run(async () => {
       const path = await api.projects.pickFolder();
@@ -1169,6 +1176,7 @@ export function App() {
               onDismissError={() => setLocalError('')}
               onOpenThread={(id) => run(() => openWorkspaceThread(id))}
               onCreateThread={createWorkspaceThread}
+              onSendMessage={sendWorkspaceMessage}
               onPickFiles={(limit) => api.pickFiles(limit)}
               onOpenSettings={openSettings}
               registerVoiceInsert={registerWorkspaceVoice}

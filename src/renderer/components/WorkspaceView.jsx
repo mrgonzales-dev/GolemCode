@@ -4,6 +4,7 @@ import {
   Bot,
   CircleAlert,
   LoaderCircle,
+  MessageSquare,
   Paperclip,
   Pencil,
   Plus,
@@ -15,6 +16,7 @@ import {
 import { insertDictation } from '../lib/dictation.js';
 import { dictationSubmitCopy, dictationSubmitMode } from '../lib/voiceUi.js';
 import { workspaceChangesView } from '../lib/workspaceChanges.js';
+import { resolveWorkspaceSendModel } from '../lib/workspaceQuickChat.js';
 import { ComposerAttachments } from './Attachments.jsx';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './ComposerVoice.jsx';
@@ -31,11 +33,15 @@ function StatusGlyph({ status }) {
 function WorkspaceCard({
   thread,
   active,
+  models = [],
+  defaultModel = null,
+  defaultVariant = '',
   onOpenThread,
   onRenameThread,
   onRemoveThread,
   onRegenerateTitle,
   onGenerateSummary,
+  onSendMessage,
 }) {
   const title = thread.title || (thread.isDraft ? 'New thread' : 'Untitled thread');
   const summary = thread.summary?.trim() ?? '';
@@ -46,11 +52,26 @@ function WorkspaceCard({
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(title);
   const [confirming, setConfirming] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatText, setChatText] = useState('');
+  const [sendingChat, setSendingChat] = useState(false);
+  const [chatError, setChatError] = useState('');
+  const [chatNotice, setChatNotice] = useState('');
   const confirmTimer = useRef(null);
   const cardRef = useRef(null);
+  const chatInputRef = useRef(null);
   const agentTitle = thread.agents.length ? thread.agents.map((agent) => agent.title).join('\n') : undefined;
+  const sendModel = resolveWorkspaceSendModel({
+    selection: thread.selection,
+    models,
+    fallbackModel: defaultModel,
+    fallbackVariant: defaultVariant,
+  });
 
   useEffect(() => () => clearTimeout(confirmTimer.current), []);
+  useEffect(() => {
+    if (chatOpen) chatInputRef.current?.focus();
+  }, [chatOpen]);
   useEffect(() => {
     if (!confirming) return undefined;
     const onPointerDown = (event) => {
@@ -100,6 +121,46 @@ function WorkspaceCard({
     onRemoveThread?.(thread.id);
   };
 
+  function toggleChat(event) {
+    event.stopPropagation();
+    setChatError('');
+    setChatNotice('');
+    setChatOpen((open) => !open);
+  }
+
+  async function submitQuickChat(event) {
+    event?.preventDefault?.();
+    if (sendingChat) return;
+    const text = chatText.trim();
+    if (!text) return;
+    if (!sendModel?.model) {
+      setChatError('Choose an available model.');
+      return;
+    }
+    setSendingChat(true);
+    setChatError('');
+    setChatNotice('');
+    try {
+      const result = await onSendMessage?.({
+        chatId: thread.id,
+        text: chatText,
+        model: sendModel.model,
+        variant: sendModel.variant,
+      });
+      setChatText('');
+      if (result?.queued) {
+        setChatNotice('Queued');
+      } else {
+        setChatError('');
+        setChatOpen(false);
+      }
+    } catch (reason) {
+      setChatError(reason?.message || 'Could not send message.');
+    } finally {
+      setSendingChat(false);
+    }
+  }
+
   return (
     <article
       ref={cardRef}
@@ -110,7 +171,7 @@ function WorkspaceCard({
       onClick={(event) => {
         if (
           event.target.closest(
-            '.workspace-card-actions, .workspace-card-title-input, .workspace-card-generate, .workspace-card-summary-action',
+            '.workspace-card-actions, .workspace-card-title-input, .workspace-card-generate, .workspace-card-summary-action, .workspace-card-send, .workspace-card-chat',
           )
         ) {
           return;
@@ -200,7 +261,62 @@ function WorkspaceCard({
       <span className="workspace-card-summary-title" title={title}>
         {title}
       </span>
-      {summary ? (
+      {chatOpen ? (
+        <form
+          className="workspace-card-chat"
+          onSubmit={submitQuickChat}
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          <textarea
+            ref={chatInputRef}
+            className="workspace-card-chat-input"
+            rows={2}
+            maxLength={64000}
+            value={chatText}
+            placeholder="Send a follow-up…"
+            aria-label={'Message ' + title}
+            disabled={sendingChat}
+            onChange={(event) => {
+              setChatText(event.target.value);
+              if (chatError) setChatError('');
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!sendingChat) setChatOpen(false);
+                return;
+              }
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.stopPropagation();
+                void submitQuickChat(event);
+              }
+            }}
+          />
+          {chatError && (
+            <span className="workspace-card-chat-error" role="alert">
+              {chatError}
+            </span>
+          )}
+          <div className="workspace-card-chat-actions">
+            {chatNotice && (
+              <span className="workspace-card-chat-status" role="status">
+                {chatNotice}
+              </span>
+            )}
+            <button
+              type="submit"
+              className="workspace-card-chat-send"
+              aria-label={'Send message to ' + title}
+              disabled={sendingChat || !chatText.trim() || !sendModel?.model}
+            >
+              {sendingChat ? <BrailleSpinner /> : <ArrowUp size={13} strokeWidth={2.3} aria-hidden="true" />}
+            </button>
+          </div>
+        </form>
+      ) : summary ? (
         <div className="workspace-card-summary-row">
           <div className="workspace-card-summary" title={summary}>
             {summary}
@@ -250,12 +366,24 @@ function WorkspaceCard({
       )}
       <span className="workspace-card-foot" aria-label={changeView.ariaLabel}>
         <span className="workspace-card-change-files">{changeView.filesLabel}</span>
-        {!changeView.empty && (
-          <span className="workspace-card-change-stats" aria-hidden="true">
-            <span className="workspace-card-change-add">{changeView.additionsLabel}</span>
-            <span className="workspace-card-change-del">{changeView.deletionsLabel}</span>
-          </span>
-        )}
+        <span className="workspace-card-foot-actions">
+          {!changeView.empty && (
+            <span className="workspace-card-change-stats" aria-hidden="true">
+              <span className="workspace-card-change-add">{changeView.additionsLabel}</span>
+              <span className="workspace-card-change-del">{changeView.deletionsLabel}</span>
+            </span>
+          )}
+          <button
+            type="button"
+            className={'workspace-card-send' + (chatOpen ? ' open' : '')}
+            aria-label={'Send message to ' + title}
+            title="Send message"
+            aria-expanded={chatOpen}
+            onClick={toggleChat}
+          >
+            <MessageSquare size={11} aria-hidden="true" />
+          </button>
+        </span>
       </span>
     </article>
   );
@@ -274,6 +402,7 @@ export function WorkspaceView({
   onDismissError,
   onOpenThread,
   onCreateThread,
+  onSendMessage,
   onPickFiles,
   onOpenSettings,
   registerVoiceInsert,
@@ -601,11 +730,15 @@ export function WorkspaceView({
               <WorkspaceCard
                 thread={thread}
                 active={thread.id === currentId || ACTIVE_STATUSES.has(thread.status)}
+                models={models}
+                defaultModel={defaultModel}
+                defaultVariant={defaultVariant}
                 onOpenThread={onOpenThread}
                 onRenameThread={onRenameThread}
                 onRemoveThread={onRemoveThread}
                 onRegenerateTitle={onRegenerateTitle}
                 onGenerateSummary={onGenerateSummary}
+                onSendMessage={onSendMessage}
               />
             </div>
           ))}
