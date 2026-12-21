@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderPlus, Settings, SquarePen } from 'lucide-react';
+import { ChartNoAxesColumn, FolderPlus, Settings, SquarePen } from 'lucide-react';
 import { MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH } from '../../lib/sidebarPreferences.js';
 import { draftPreviewText } from '../../lib/projectSidebar.js';
 import { CHAT_DRAG_TYPE, PROJECT_DRAG_TYPE, dropPlacement, moveOrder } from '../../lib/sidebarOrder.js';
@@ -40,6 +40,8 @@ export function ProjectSidebar({
   onReorderChats,
   onOpenSettings,
   settingsButtonRef,
+  onOpenUsage,
+  usageButtonRef,
   workspaceMode = false,
   onToggleWorkspace,
   onSearchChats,
@@ -271,6 +273,11 @@ export function ProjectSidebar({
   const handleOpenSettings = () => {
     closeOverlayIfNarrow();
     onOpenSettings?.();
+  };
+
+  const handleOpenUsage = () => {
+    closeOverlayIfNarrow();
+    onOpenUsage?.();
   };
 
   const changeSearch = (value) => {
@@ -554,6 +561,10 @@ export function ProjectSidebar({
           <button ref={settingsButtonRef} type="button" className="sidebar-settings" onClick={handleOpenSettings}>
             <Settings size={15} aria-hidden="true" />
             <span>Settings</span>
+          </button>
+          <button ref={usageButtonRef} type="button" className="sidebar-settings" onClick={handleOpenUsage}>
+            <ChartNoAxesColumn size={15} aria-hidden="true" />
+            <span>Usage</span>
           </button>
         </div>
         {!isNarrow && (

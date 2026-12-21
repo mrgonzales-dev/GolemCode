@@ -23,6 +23,7 @@ import { ProjectSidebar } from './components/sidebar/ProjectSidebar.jsx';
 import { AboutSettings } from './components/settings/AboutSettings.jsx';
 import { GeneralSettings } from './components/settings/GeneralSettings.jsx';
 import { SettingsDialog } from './components/settings/SettingsDialog.jsx';
+import { UsageDialog } from './components/UsageDialog.jsx';
 import { VoiceSettings } from './components/settings/VoiceSettings.jsx';
 import { QueuedMessages } from './components/QueuedMessages.jsx';
 import { QuestionPanel } from './components/QuestionPanel.jsx';
@@ -77,6 +78,7 @@ export function App() {
   const [localError, setLocalError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
+  const [usageOpen, setUsageOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [currentTurn, setCurrentTurn] = useState(-1);
   const [showScrollToEnd, setShowScrollToEnd] = useState(false);
@@ -108,6 +110,7 @@ export function App() {
   const stateRef = useRef(null);
   const pickingFiles = useRef(false);
   const settingsButton = useRef(null);
+  const usageButton = useRef(null);
   const workspaceVoiceInsertRef = useRef(null);
   const sendRef = useRef(null);
   const revealedInitial = useRef(false);
@@ -993,8 +996,15 @@ export function App() {
 
   function openSettings(section = 'general') {
     voice.cancel();
+    setUsageOpen(false);
     setSettingsSection(section);
     setSettingsOpen(true);
+  }
+
+  function openUsage() {
+    voice.cancel();
+    setSettingsOpen(false);
+    setUsageOpen(true);
   }
 
   async function handoffAgent(id) {
@@ -1011,7 +1021,7 @@ export function App() {
     <div
       className={'shell' + (grid.gridMode ? ' shell-workspace' : !current?.turns.length ? ' shell-empty' : '')}
       onKeyDown={(event) => {
-        if (event.target instanceof Element && event.target.closest('.settings-dialog')) return;
+        if (event.target instanceof Element && event.target.closest('.settings-dialog, .usage-dialog')) return;
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
         if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
           event.preventDefault();
@@ -1098,6 +1108,8 @@ export function App() {
         />
       )}
 
+      {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} returnFocusRef={usageButton} />}
+
       <div className="workspace">
         {sidebar.visible && (
           <ProjectSidebar
@@ -1134,6 +1146,8 @@ export function App() {
             onReorderChats={sidebar.setChatOrder}
             onOpenSettings={() => openSettings('general')}
             settingsButtonRef={settingsButton}
+            onOpenUsage={() => openUsage()}
+            usageButtonRef={usageButton}
             onSearchChats={searchChats}
             searchHistory={sidebar.searchHistory}
             onRememberSearch={sidebar.rememberSearch}
