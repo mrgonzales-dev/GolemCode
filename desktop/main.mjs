@@ -132,8 +132,13 @@ void app
     handle('chat:rename', (input) => chat.rename(input.id, input.title));
     handle('chat:recover-storage', () => chat.recoverStorage());
     handle('chat:pick-files', pickFiles);
+    handle('projects:list', () => chat.listProjects());
+    handle('projects:create', (input) => chat.createProject(input));
+    handle('projects:rename', (input) => chat.renameProject(input?.id, input?.title));
+    handle('projects:delete', (input) => chat.deleteProject(input?.id, { force: input?.force === true }));
+    handle('projects:open', (id) => chat.openProject(id));
     handle('chat:folder', async () => {
-      if (chat.run) throw new Error('Stop the running turn before changing workspaces.');
+      if (chat.run || chat.resumePending) throw new Error('Stop the running turn before changing workspaces.');
       const result = await dialog.showOpenDialog(window, {
         defaultPath: chat.current.directory,
         properties: ['openDirectory'],

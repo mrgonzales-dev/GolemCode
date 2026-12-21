@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Chat, prepareAttachments, permissionRules } from '../desktop/chat.mjs';
 import { readEvents, modelCatalog } from '../desktop/opencode.mjs';
@@ -9,11 +9,31 @@ import { Store } from '../desktop/store.mjs';
 
 function seed(path, data) {
   const store = new Store(path);
+  const projectsByRoot = new Map();
   for (const chat of data.records) {
+    chat.directory = resolve(chat.directory);
+    let project = projectsByRoot.get(chat.directory);
+    if (!project) {
+      project = store.listProjects().find((entry) => entry.workspaceRoot === chat.directory);
+      if (!project) {
+        project = {
+          id: crypto.randomUUID(),
+          title: chat.directory.split(/[\\/]/).filter(Boolean).at(-1) || 'Workspace',
+          workspaceRoot: chat.directory,
+          created: 1,
+          updated: 1,
+        };
+        store.saveProject(project);
+      }
+      projectsByRoot.set(chat.directory, project);
+    }
+    chat.projectId = project.id;
     store.saveChat(chat);
     chat.turns.forEach((turn, index) => store.saveTurn(chat.id, turn, index));
   }
   store.setCurrent(data.current);
+  const current = data.records.find((chat) => chat.id === data.current);
+  if (current) store.setCurrentProject(current.projectId);
   store.close();
 }
 
@@ -602,46 +622,71 @@ test('stopping while prompt dispatch is pending stops once accepted', async (t) 
   chat.close();
 });
 
-test('default workspace persists across restarts', async (t) => {
+test('chosen folder project persists across restarts', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const first = new Chat(adapterStub, path, '/fallback');
+  const chosen = join(dir, 'chosen');
+  const other = join(dir, 'other');
+  await mkdir(chosen);
+  await mkdir(other);
+  const first = new Chat(adapterStub, path, dir);
   await first.init();
-  assert.equal(first.snapshot().current.directory, '/fallback');
-  first.open(null, '/chosen');
+  assert.equal(first.snapshot().current.directory, resolve(dir));
+  first.open(null, chosen);
+  const chosenProjectId = first.snapshot().currentProjectId;
   first.close();
   const store = new Store(path);
-  assert.equal(store.load().defaultDirectory, '/chosen');
+  assert.equal(store.load().defaultDirectory, null);
+  assert.equal(
+    store.load().projects.some((project) => project.workspaceRoot === chosen),
+    true,
+  );
+  assert.equal(store.load().currentProjectId, chosenProjectId);
   store.close();
-  const second = new Chat(adapterStub, path, '/other');
+  const second = new Chat(adapterStub, path, other);
   await second.init();
-  assert.equal(second.snapshot().current.directory, '/chosen');
+  assert.equal(second.snapshot().current.directory, chosen);
+  assert.equal(second.snapshot().currentProjectId, chosenProjectId);
   second.close();
 });
 
-test('opening an existing chat does not overwrite the persisted workspace', async (t) => {
+test('opening an existing chat keeps its project context without dropping other projects', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
+  const work = join(dir, 'work');
+  const persisted = join(dir, 'persisted');
+  await mkdir(work);
+  await mkdir(persisted);
   seed(path, {
     current: 'a',
-    records: [{ id: 'a', directory: '/work', title: 'Alpha', updated: 1, turns: [] }],
+    records: [{ id: 'a', directory: work, title: 'Alpha', updated: 1, turns: [] }],
   });
   const store = new Store(path);
-  store.setDefaultDirectory('/persisted');
+  const savedProject = {
+    id: crypto.randomUUID(),
+    title: 'Persisted',
+    workspaceRoot: persisted,
+    created: 1,
+    updated: 1,
+  };
+  store.saveProject(savedProject);
   store.close();
-  const chat = new Chat(adapterStub, path, '/fallback');
+  const chat = new Chat(adapterStub, path, dir);
   await chat.init();
-  assert.equal(chat.snapshot().current.directory, '/work');
+  assert.equal(chat.snapshot().current.directory, work);
   chat.open('a');
   const check = new Store(path);
-  assert.equal(check.load().defaultDirectory, '/persisted');
+  assert.equal(
+    check.load().projects.some((project) => project.id === savedProject.id),
+    true,
+  );
   check.close();
   chat.open(null);
-  assert.equal(chat.snapshot().current.directory, '/work');
+  assert.equal(chat.snapshot().current.directory, work);
   const updated = new Store(path);
-  assert.equal(updated.load().defaultDirectory, '/work');
+  assert.equal(updated.load().currentProjectId, updated.load().projects.find((p) => p.workspaceRoot === work).id);
   updated.close();
   chat.close();
 });
@@ -792,25 +837,30 @@ test('late child sessions are adopted without session.created', async (t) => {
   chat.close();
 });
 
-test('deleting the last chat keeps the persisted default workspace', async (t) => {
+test('deleting the last chat keeps the current project workspace', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
+  const work = join(dir, 'work');
+  await mkdir(work);
   seed(path, {
     current: 'a',
-    records: [{ id: 'a', directory: '/work', title: 'Alpha', updated: 1, turns: [] }],
+    records: [{ id: 'a', directory: work, title: 'Alpha', updated: 1, turns: [] }],
   });
-  const store = new Store(path);
-  store.setDefaultDirectory('/persisted');
-  store.close();
-  const chat = new Chat(adapterStub, path, '/fallback');
+  const chat = new Chat(adapterStub, path, dir);
   await chat.init();
-  assert.equal(chat.snapshot().current.directory, '/work');
+  assert.equal(chat.snapshot().current.directory, work);
+  const projectId = chat.snapshot().currentProjectId;
   chat.remove('a');
   assert.equal(chat.snapshot().history.length, 0);
-  assert.equal(chat.snapshot().current.directory, '/persisted');
+  assert.equal(chat.snapshot().current.directory, work);
+  assert.equal(chat.snapshot().currentProjectId, projectId);
   const check = new Store(path);
-  assert.equal(check.load().defaultDirectory, '/persisted');
+  assert.equal(
+    check.load().projects.some((project) => project.id === projectId),
+    true,
+  );
+  assert.equal(check.load().currentProjectId, projectId);
   check.close();
   chat.close();
 });
@@ -851,22 +901,36 @@ test('recovery rolls back completed renames when a later artifact cannot be move
   }
 });
 
-test('legacy JSON recovery preserves the persisted default workspace', async (t) => {
+test('legacy JSON recovery preserves persisted projects', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
+  const persisted = join(dir, 'persisted');
+  await mkdir(persisted);
   const store = new Store(path);
-  store.setDefaultDirectory('/persisted');
+  const project = {
+    id: crypto.randomUUID(),
+    title: 'Persisted',
+    workspaceRoot: persisted,
+    created: 1,
+    updated: 1,
+  };
+  store.saveProject(project);
+  store.setCurrentProject(project.id);
   store.close();
   await writeFile(join(dir, 'chats.json'), '{ not json');
-  const chat = new Chat(adapterStub, path, '/fallback');
+  const chat = new Chat(adapterStub, path, dir);
   await chat.init();
   assert.equal(chat.snapshot().storageRecoverable, true);
   await chat.recoverStorage();
   assert.equal(chat.snapshot().storageError, undefined);
-  assert.equal(chat.snapshot().current.directory, '/persisted');
+  assert.equal(chat.snapshot().current.directory, persisted);
+  assert.equal(chat.snapshot().currentProjectId, project.id);
   const check = new Store(path);
-  assert.equal(check.load().defaultDirectory, '/persisted');
+  assert.equal(
+    check.load().projects.some((entry) => entry.id === project.id),
+    true,
+  );
   check.close();
   chat.close();
 });

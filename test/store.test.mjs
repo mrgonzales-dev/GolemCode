@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,34 +15,69 @@ async function tempDb(t) {
   return { dir, path };
 }
 
-test('store creates schema v2, is private, and round-trips chat metadata', async (t) => {
+function addProject(store, workspaceRoot = '/w', title = 'Workspace', overrides = {}) {
+  const project = {
+    id: randomUUID(),
+    title,
+    workspaceRoot,
+    created: 1,
+    updated: 1,
+    ...overrides,
+  };
+  store.saveProject(project);
+  return project;
+}
+
+test('store creates schema v3, is private, and round-trips project and chat metadata', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
+  const one = addProject(store, '/work/one', 'One', { updated: 10 });
+  const two = addProject(store, '/work/two', 'Two', { updated: 20 });
   store.saveChat({
     id: 'a',
-    directory: '/work/one',
+    projectId: one.id,
+    directory: one.workspaceRoot,
     title: 'Alpha',
     updated: 200,
     session: 'ses_1',
     selection: { providerID: 'p', id: 'm', variant: 'high' },
     permission: 'supervised',
   });
-  store.saveChat({ id: 'b', directory: '/work/two', title: 'Beta', updated: 100 });
+  store.saveChat({
+    id: 'b',
+    projectId: two.id,
+    directory: two.workspaceRoot,
+    title: 'Beta',
+    updated: 100,
+  });
+  assert.throws(() => store.saveChat({ id: 'orphan', directory: '/w', title: 'O', updated: 1 }), /requires a project/);
   store.setCurrent('a');
+  store.setCurrentProject(one.id);
   store.close();
 
   const mode = (await stat(path)).mode & 0o777;
   assert.equal(mode, 0o600);
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 3);
   raw.close();
 
   store = new Store(path);
   const loaded = store.load();
   assert.equal(loaded.currentId, 'a');
+  assert.equal(loaded.currentProjectId, one.id);
   assert.deepEqual(
-    loaded.records.map((record) => record.id),
-    ['a', 'b'],
+    loaded.projects.map((project) => [project.id, project.title, project.workspaceRoot]),
+    [
+      [two.id, 'Two', '/work/two'],
+      [one.id, 'One', '/work/one'],
+    ],
+  );
+  assert.deepEqual(
+    loaded.records.map((record) => [record.id, record.projectId, record.directory]),
+    [
+      ['a', one.id, '/work/one'],
+      ['b', two.id, '/work/two'],
+    ],
   );
   assert.deepEqual(loaded.records[0].selection, { providerID: 'p', id: 'm', variant: 'high' });
   assert.equal(loaded.records[0].session, 'ses_1');
@@ -52,26 +88,32 @@ test('store creates schema v2, is private, and round-trips chat metadata', async
   store.close();
 });
 
-test('deleteChat removes the chat and setCurrent(null) clears meta', async (t) => {
+test('deleteChat removes the chat and setCurrent/setCurrentProject clear meta', async (t) => {
   const { path } = await tempDb(t);
   const store = new Store(path);
-  store.saveChat({ id: 'a', directory: '/w', title: 'A', updated: 1 });
-  store.saveChat({ id: 'b', directory: '/w', title: 'B', updated: 2 });
+  const project = addProject(store, '/w');
+  store.saveChat({ id: 'a', projectId: project.id, directory: '/w', title: 'A', updated: 1 });
+  store.saveChat({ id: 'b', projectId: project.id, directory: '/w', title: 'B', updated: 2 });
   store.setCurrent('b');
+  store.setCurrentProject(project.id);
   store.deleteChat('b');
   assert.deepEqual(
     store.load().records.map((record) => record.id),
     ['a'],
   );
   store.setCurrent(null);
-  assert.equal(store.load().currentId, null);
+  store.setCurrentProject(null);
+  const loaded = store.load();
+  assert.equal(loaded.currentId, null);
+  assert.equal(loaded.currentProjectId, null);
   store.close();
 });
 
 test('turns and items round-trip in position order and strip transient state', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
-  store.saveChat({ id: 'a', directory: '/w', title: 'A', updated: 1 });
+  const project = addProject(store, '/w');
+  store.saveChat({ id: 'a', projectId: project.id, directory: '/w', title: 'A', updated: 1 });
   const first = {
     id: 't1',
     text: 'first',
@@ -80,6 +122,7 @@ test('turns and items round-trip in position order and strip transient state', a
     model: 'Demo',
     created: 100,
     finished: 200,
+    resumeAttempts: 2,
     items: [
       { id: 'x', kind: 'text', text: 'answer' },
       { id: 'r', kind: 'reasoning', text: 'thinking', status: 'completed', created: 110, finished: 150 },
@@ -116,6 +159,8 @@ test('turns and items round-trip in position order and strip transient state', a
     ['t1', 't2'],
   );
   assert.deepEqual(loaded[0].attachments, ['notes.txt']);
+  assert.equal(loaded[0].resumeAttempts, 2);
+  assert.equal(loaded[1].resumeAttempts, 0);
   assert.deepEqual(
     loaded[0].items.map((item) => item.id),
     ['x', 'r', 'tool:a:1', 'p', 'f'],
@@ -131,7 +176,8 @@ test('turns and items round-trip in position order and strip transient state', a
 test('saveTurn replaces items, delete cascades, and missing turn rejects saveItem', async (t) => {
   const { path } = await tempDb(t);
   const store = new Store(path);
-  store.saveChat({ id: 'a', directory: '/w', title: 'A', updated: 1 });
+  const project = addProject(store, '/w');
+  store.saveChat({ id: 'a', projectId: project.id, directory: '/w', title: 'A', updated: 1 });
   const turn = {
     id: 't1',
     text: 'hi',
@@ -149,7 +195,7 @@ test('saveTurn replaces items, delete cascades, and missing turn rejects saveIte
   store.close();
 });
 
-test('importLegacy imports records once and renames the file', async (t) => {
+test('importLegacy imports records once, creates projects, and renames the file', async (t) => {
   const { dir, path } = await tempDb(t);
   const legacy = join(dir, 'chats.json');
   const model = { providerID: 'test', id: 'demo' };
@@ -178,6 +224,7 @@ test('importLegacy imports records once and renames the file', async (t) => {
             },
           ],
         },
+        { id: 'b', directory: '/w2', title: 'Beta', updated: 1, turns: [] },
       ],
     }),
   );
@@ -186,16 +233,22 @@ test('importLegacy imports records once and renames the file', async (t) => {
   assert.equal(store.importLegacy(legacy), false);
   const loaded = store.load();
   assert.equal(loaded.currentId, 'a');
+  assert.equal(loaded.projects.length, 2);
   assert.equal(loaded.records[0].session, 'ses_a');
+  assert.equal(loaded.records[0].directory, '/w');
+  assert.notEqual(loaded.records[0].projectId, loaded.records[1].projectId);
+  assert.equal(loaded.projects.find((project) => project.id === loaded.records[0].projectId).workspaceRoot, '/w');
+  assert.equal(loaded.currentProjectId, loaded.records[0].projectId);
   assert.deepEqual(loaded.records[0].selection, model);
   assert.equal(loaded.records[0].turns[0].items[0].text, 'hi');
+  assert.equal(loaded.records[0].turns[0].resumeAttempts, 0);
   store.close();
   assert.equal(existsSync(legacy), false);
   assert.equal(JSON.parse(await readFile(legacy + '.imported', 'utf8')).current, 'a');
 
   store = new Store(path);
   assert.equal(store.importLegacy(legacy), false);
-  assert.equal(store.load().records.length, 1);
+  assert.equal(store.load().records.length, 2);
   store.close();
 });
 
@@ -211,7 +264,8 @@ test('importLegacy rolls back on corrupt JSON and skips when db is not empty', a
 
   await writeFile(legacy, JSON.stringify({ current: null, records: [] }));
   store = new Store(path);
-  store.saveChat({ id: 'existing', directory: '/w', title: 'E', updated: 1 });
+  const project = addProject(store, '/w');
+  store.saveChat({ id: 'existing', projectId: project.id, directory: '/w', title: 'E', updated: 1 });
   assert.equal(store.importLegacy(legacy), false);
   assert.equal(existsSync(legacy), true);
   assert.equal(store.load().records.length, 1);
@@ -221,7 +275,8 @@ test('importLegacy rolls back on corrupt JSON and skips when db is not empty', a
 test('queue items round-trip with attachments and cascade with the chat', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
-  store.saveChat({ id: 'a', directory: '/w', title: 'A', updated: 1, queueHeld: true });
+  const project = addProject(store, '/w');
+  store.saveChat({ id: 'a', projectId: project.id, directory: '/w', title: 'A', updated: 1, queueHeld: true });
   store.saveQueue({
     id: 'a',
     queue: [
@@ -261,7 +316,49 @@ test('queue items round-trip with attachments and cascade with the chat', async 
   store.close();
 });
 
-test('opening a v1 database upgrades to v2 without losing transcript', async (t) => {
+test('project store supports upsert, soft delete, and active-root uniqueness', async (t) => {
+  const { path } = await tempDb(t);
+  const store = new Store(path);
+  const first = addProject(store, '/a', 'A', { updated: 10 });
+  const second = addProject(store, '/b', 'B', { updated: 20 });
+  assert.deepEqual(
+    store.listProjects().map((project) => project.id),
+    [second.id, first.id],
+  );
+  store.saveProject({ ...first, title: 'A2', updated: 30 });
+  assert.equal(store.getProject(first.id).title, 'A2');
+  assert.equal(store.listProjects()[0].id, first.id);
+  assert.throws(() => addProject(store, '/b', 'Duplicate'), /UNIQUE/i);
+  assert.equal(store.deleteProject(second.id, 99), true);
+  assert.equal(store.deleteProject(second.id, 100), false);
+  assert.equal(store.getProject(second.id), undefined);
+  assert.equal(
+    store.listProjects().some((project) => project.id === second.id),
+    false,
+  );
+  const replacement = addProject(store, '/b', 'B2');
+  assert.notEqual(replacement.id, second.id);
+  assert.equal(
+    store.listProjects().some((project) => project.id === replacement.id),
+    true,
+  );
+  store.close();
+
+  const reopened = new Store(path);
+  assert.deepEqual(
+    reopened
+      .listProjects()
+      .map((project) => project.id)
+      .sort(),
+    [first.id, replacement.id].sort(),
+  );
+  const raw = new DatabaseSync(path);
+  assert.notEqual(raw.prepare('SELECT deleted_at FROM projects WHERE id = ?').get(second.id).deleted_at, null);
+  raw.close();
+  reopened.close();
+});
+
+test('opening a v1 database upgrades to v3 without losing transcript', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -299,14 +396,20 @@ test('opening a v1 database upgrades to v2 without losing transcript', async (t)
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 3);
   check.close();
-  const record = store.load().records[0];
+  const loaded = store.load();
+  const record = loaded.records[0];
   assert.equal(record.id, 'old');
   assert.equal(record.session, 'ses_old');
+  assert.equal(record.directory, '/w');
+  assert.equal(loaded.projects.length, 1);
+  assert.equal(record.projectId, loaded.projects[0].id);
+  assert.equal(loaded.currentProjectId, loaded.projects[0].id);
   assert.equal(record.queueHeld, false);
   assert.deepEqual(record.queue, []);
   assert.equal(record.turns[0].items[0].text, 'reply');
+  assert.equal(record.turns[0].resumeAttempts, 0);
   store.saveQueue({
     id: 'old',
     queue: [
@@ -320,5 +423,117 @@ test('opening a v1 database upgrades to v2 without losing transcript', async (t)
     ],
   });
   assert.equal(store.load().records[0].queue[0].text, 'later');
+  store.close();
+});
+
+test('opening a v2 database upgrades to v3 grouping chats into projects', async (t) => {
+  const { path } = await tempDb(t);
+  const raw = new DatabaseSync(path);
+  raw.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE chats (
+      id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL, updated INTEGER NOT NULL,
+      session TEXT, selection TEXT, permission TEXT, queue_held INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE turns (
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL, status TEXT NOT NULL,
+      model TEXT, created INTEGER NOT NULL, finished INTEGER, error TEXT
+    );
+    CREATE INDEX turns_chat_position ON turns(chat_id, position);
+    CREATE TABLE items (
+      turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, id TEXT NOT NULL,
+      position INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT, text TEXT, data TEXT NOT NULL,
+      PRIMARY KEY (turn_id, id)
+    );
+    CREATE INDEX items_turn_position ON items(turn_id, position);
+    CREATE TABLE queued_messages (
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL,
+      selection TEXT NOT NULL, created INTEGER NOT NULL
+    );
+    CREATE INDEX queued_messages_chat_position ON queued_messages(chat_id, position);
+    PRAGMA user_version = 2;
+  `);
+  const insertChat = raw.prepare('INSERT INTO chats (id, directory, title, updated) VALUES (?, ?, ?, ?)');
+  insertChat.run('c1', '/w/one', 'One A', 1);
+  insertChat.run('c2', '/w/one/', 'One B', 2);
+  insertChat.run('c3', '/w/two', 'Two', 3);
+  raw
+    .prepare(
+      'INSERT INTO turns (id, chat_id, position, text, attachments, status, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run('t1', 'c1', 0, 'hello', '[]', 'completed', 1);
+  raw
+    .prepare('INSERT INTO items (turn_id, id, position, kind, status, text, data) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run('t1', 'i1', 0, 'text', null, 'reply', JSON.stringify({ id: 'i1', kind: 'text', text: 'reply' }));
+  raw
+    .prepare(
+      'INSERT INTO queued_messages (id, chat_id, position, text, attachments, selection, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run('q1', 'c1', 0, 'later', '[]', JSON.stringify({ providerID: 'test', id: 'demo' }), 5);
+  raw.prepare("INSERT INTO meta (key, value) VALUES ('current_chat', 'c3')").run();
+  raw.prepare("INSERT INTO meta (key, value) VALUES ('default_directory', '/ignored')").run();
+  raw.close();
+
+  const store = new Store(path);
+  const loaded = store.load();
+  assert.equal(loaded.projects.length, 2);
+  const one = loaded.projects.find((project) => project.workspaceRoot === '/w/one');
+  const two = loaded.projects.find((project) => project.workspaceRoot === '/w/two');
+  assert.ok(one);
+  assert.ok(two);
+  assert.equal(one.title, 'one');
+  assert.equal(two.title, 'two');
+  assert.equal(loaded.records.find((record) => record.id === 'c1').projectId, one.id);
+  assert.equal(loaded.records.find((record) => record.id === 'c2').projectId, one.id);
+  assert.equal(loaded.records.find((record) => record.id === 'c2').directory, '/w/one');
+  const c3 = loaded.records.find((record) => record.id === 'c3');
+  assert.equal(c3.projectId, two.id);
+  assert.equal(loaded.currentProjectId, two.id);
+  const c1 = loaded.records.find((record) => record.id === 'c1');
+  assert.equal(c1.turns[0].items[0].text, 'reply');
+  assert.equal(c1.queue[0].text, 'later');
+  assert.equal(loaded.defaultDirectory, null);
+  assert.equal(store.getMeta('default_directory'), null);
+  store.close();
+});
+
+test('v3 migration turns default_directory into a project when there are no chats', async (t) => {
+  const { path } = await tempDb(t);
+  const raw = new DatabaseSync(path);
+  raw.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE chats (
+      id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL, updated INTEGER NOT NULL,
+      session TEXT, selection TEXT, permission TEXT, queue_held INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE turns (
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL, status TEXT NOT NULL,
+      model TEXT, created INTEGER NOT NULL, finished INTEGER, error TEXT
+    );
+    CREATE TABLE items (
+      turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, id TEXT NOT NULL,
+      position INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT, text TEXT, data TEXT NOT NULL,
+      PRIMARY KEY (turn_id, id)
+    );
+    CREATE TABLE queued_messages (
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL,
+      selection TEXT NOT NULL, created INTEGER NOT NULL
+    );
+    PRAGMA user_version = 2;
+  `);
+  raw.prepare("INSERT INTO meta (key, value) VALUES ('default_directory', '/persisted')").run();
+  raw.close();
+
+  const store = new Store(path);
+  const loaded = store.load();
+  assert.equal(loaded.projects.length, 1);
+  assert.equal(loaded.projects[0].workspaceRoot, '/persisted');
+  assert.equal(loaded.projects[0].title, 'persisted');
+  assert.equal(loaded.currentProjectId, loaded.projects[0].id);
+  assert.equal(loaded.defaultDirectory, null);
   store.close();
 });

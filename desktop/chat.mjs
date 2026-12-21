@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, renameSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { supportsBackgroundCompaction, withoutBackgroundCompaction } from './opencode.mjs';
+import { defaultProjectTitle, normalizeProjectTitle, normalizeWorkspaceRoot, sameWorkspaceRoot } from './projects.mjs';
 import { Store } from './store.mjs';
 
 export const MAX_FILES = 6;
@@ -104,9 +105,10 @@ export function permissionRules(level) {
   return PERMISSION_RULES[permissionLevel(level)];
 }
 
-function blank(directory) {
+function blank(directory, projectId = null) {
   return {
     id: randomUUID(),
+    projectId,
     directory,
     title: 'New chat',
     updated: Date.now(),
@@ -122,6 +124,8 @@ export class Chat {
     this.path = path;
     this.publish = publish;
     this.defaultDirectory = directory;
+    this.projects = [];
+    this.currentProjectId = null;
     this.current = blank(directory);
     this.records = [];
     this.models = [];
@@ -130,6 +134,81 @@ export class Chat {
     this.followUpBehavior = 'steer';
     this.queueEdit = null;
     this.closing = false;
+    this.resumePending = false;
+  }
+
+  fallbackRoot() {
+    try {
+      return normalizeWorkspaceRoot(this.defaultDirectory);
+    } catch {
+      return '/';
+    }
+  }
+
+  saveProjectRecord(project) {
+    if (!this.store || this.readOnlyRecords) throw new Error('Could not save project records.');
+    try {
+      this.store.saveProject(project);
+      this.storageError = undefined;
+    } catch (error) {
+      this.storageError = 'Could not save chat history to disk.';
+      throw error;
+    }
+  }
+
+  ensureProjectForRoot(root, { title } = {}) {
+    const existing = this.projects.find((project) => sameWorkspaceRoot(project.workspaceRoot, root));
+    if (existing) return { project: existing, created: false };
+    const cleanTitle =
+      title === undefined || title === null || String(title).trim() === ''
+        ? defaultProjectTitle(root)
+        : normalizeProjectTitle(title);
+    const now = Date.now();
+    const project = {
+      id: randomUUID(),
+      title: cleanTitle,
+      workspaceRoot: root,
+      created: now,
+      updated: now,
+    };
+    this.saveProjectRecord(project);
+    this.projects = [project, ...this.projects];
+    return { project, created: true };
+  }
+
+  ensureDefaultProject() {
+    let root;
+    try {
+      root = normalizeWorkspaceRoot(this.defaultDirectory);
+    } catch {
+      root = '/';
+    }
+    return this.ensureProjectForRoot(root).project;
+  }
+
+  hydrateLoaded(data) {
+    this.projects = Array.isArray(data.projects) ? data.projects : [];
+    this.records = data.records ?? [];
+    if (this.projects.length === 0) {
+      if (data.defaultDirectory) this.defaultDirectory = data.defaultDirectory;
+      const project = this.ensureDefaultProject();
+      this.currentProjectId = project.id;
+    } else {
+      if (data.defaultDirectory) this.defaultDirectory = data.defaultDirectory;
+      const currentChat = this.records.find((chat) => chat.id === data.currentId);
+      const project =
+        this.projects.find((entry) => entry.id === data.currentProjectId) ??
+        this.projects.find((entry) => entry.id === currentChat?.projectId) ??
+        this.projects[0];
+      this.currentProjectId = project.id;
+    }
+    this.current =
+      this.records.find((chat) => chat.id === data.currentId) ??
+      blank(
+        this.projects.find((project) => project.id === this.currentProjectId)?.workspaceRoot ?? this.fallbackRoot(),
+        this.currentProjectId,
+      );
+    this.persist((store) => store.setCurrentProject(this.currentProjectId));
   }
 
   async init() {
@@ -153,14 +232,13 @@ export class Chat {
       this.adapter.configureBackgroundCompaction?.(this.backgroundCompactionEnabled);
       const followUp = this.store.getMeta('follow_up_behavior');
       if (followUp === 'steer' || followUp === 'queue') this.followUpBehavior = followUp;
-      this.records = data.records;
-      this.defaultDirectory = data.defaultDirectory ?? this.defaultDirectory;
-      this.current = this.records.find((chat) => chat.id === data.currentId) ?? blank(this.defaultDirectory);
+      this.hydrateLoaded(data);
       for (const chat of this.records) {
         chat.queue ??= [];
         chat.queueHeld = Boolean(chat.queueHeld);
         if (chat.permission) chat.permission = permissionLevel(chat.permission);
         for (const turn of chat.turns) {
+          if (turn.resumeAttempts === undefined) turn.resumeAttempts = 0;
           if (turn.status === 'running') {
             turn.status = 'stopped';
             turn.error = 'GolemCode closed before this turn finished.';
@@ -174,10 +252,15 @@ export class Chat {
           }
         }
       }
+      this.resumePending = false;
       this.storageFailure = undefined;
     } catch {
       this.store?.close();
       this.store = undefined;
+      this.projects = [];
+      this.currentProjectId = null;
+      this.current = blank(this.defaultDirectory);
+      this.resumePending = false;
       this.storageError = 'Chat records could not be opened. The original file was preserved.';
       this.readOnlyRecords = true;
     }
@@ -186,7 +269,11 @@ export class Chat {
 
   steerable() {
     return Boolean(
-      this.run?.kind === 'prompt' && this.run.accepted && !this.run.stopping && this.compaction?.status !== 'running',
+      this.run?.kind === 'prompt' &&
+      this.run.accepted &&
+      this.run.dispatched &&
+      !this.run.stopping &&
+      this.compaction?.status !== 'running',
     );
   }
 
@@ -194,6 +281,8 @@ export class Chat {
     // Electron serializes the snapshot on IPC delivery; main never mutates the returned view.
     return {
       current: this.current,
+      projects: this.projects,
+      currentProjectId: this.currentProjectId,
       models: this.models,
       version: this.version,
       permissions: PERMISSION_LEVELS,
@@ -201,7 +290,8 @@ export class Chat {
       error: this.error,
       storageError: this.storageError,
       storageRecoverable: Boolean(this.readOnlyRecords),
-      busy: Boolean(this.run),
+      busy: Boolean(this.run || this.resumePending),
+      resuming: Boolean(this.resumePending || this.run?.resume),
       canSteer: this.steerable(),
       followUpBehavior: this.followUpBehavior,
       compaction: this.compaction,
@@ -209,7 +299,13 @@ export class Chat {
         enabled: this.backgroundCompactionEnabled,
         supported: supportsBackgroundCompaction(this.version),
       },
-      history: this.records.map(({ id, title, updated, directory }) => ({ id, title, updated, directory })),
+      history: this.records.map(({ id, projectId, title, updated, directory }) => ({
+        id,
+        projectId,
+        title,
+        updated,
+        directory,
+      })),
     };
   }
 
@@ -288,13 +384,22 @@ export class Chat {
       throw new Error(this.storageError);
     }
     this.storageMoved = false;
-    this.records = [];
-    this.current = blank(this.defaultDirectory);
-    this.compaction = undefined;
-    this.readOnlyRecords = false;
     this.storageError = undefined;
     this.storageFailure = undefined;
-    this.persist((store) => store.setDefaultDirectory(this.defaultDirectory));
+    this.readOnlyRecords = false;
+    const data = this.store.load();
+    this.compaction = undefined;
+    this.queueEdit = null;
+    this.resumePending = false;
+    this.hydrateLoaded(data);
+    for (const chat of this.records) {
+      chat.queue ??= [];
+      chat.queueHeld = Boolean(chat.queueHeld);
+      if (chat.permission) chat.permission = permissionLevel(chat.permission);
+      for (const turn of chat.turns) {
+        if (turn.resumeAttempts === undefined) turn.resumeAttempts = 0;
+      }
+    }
     this.persist((store) => store.writeMeta('background_compaction', this.backgroundCompactionEnabled ? 'on' : 'off'));
     this.emit();
   }
@@ -302,6 +407,7 @@ export class Chat {
   close() {
     this.closing = true;
     this.queueEdit = null;
+    this.resumePending = false;
     if (this.run?.kind === 'compaction') this.finishCompaction(this.run, 'stopped');
     this.store?.close();
     this.store = undefined;
@@ -342,44 +448,136 @@ export class Chat {
     this.emit();
   }
 
-  open(id, directory) {
-    if (this.run) throw new Error('Stop the running turn before changing chats.');
-    let chat;
-    if (id) {
-      chat = this.records.find((record) => record.id === id);
-    } else {
-      const workspace = directory || this.current.directory || this.defaultDirectory;
-      chat = blank(workspace);
-      this.defaultDirectory = workspace;
-      this.persist((store) => store.setDefaultDirectory(workspace));
-    }
-    if (!chat) throw new Error('Chat is unavailable.');
+  activateChat(chat) {
     const changed = chat.directory !== this.current.directory;
     this.compaction = undefined;
     this.queueEdit = null;
     this.current = chat;
-    this.persist((store) => store.setCurrent(chat.id));
+    if (chat.projectId) this.currentProjectId = chat.projectId;
+    this.persist((store) => {
+      store.setCurrent(chat.id);
+      if (this.currentProjectId) store.setCurrentProject(this.currentProjectId);
+    });
     if (changed || this.connection === 'offline') {
       this.models = [];
       void this.refresh();
     } else this.emit();
   }
 
+  sortProjects() {
+    this.projects.sort((left, right) => right.updated - left.updated || right.created - left.created);
+  }
+
+  listProjects() {
+    return this.projects;
+  }
+
+  createProject({ workspaceRoot, title } = {}) {
+    const root = normalizeWorkspaceRoot(workspaceRoot, { mustExist: true });
+    const result = this.ensureProjectForRoot(root, { title });
+    this.emit();
+    return result;
+  }
+
+  renameProject(id, title) {
+    const project = this.projects.find((entry) => entry.id === id);
+    if (!project) throw new Error('Project is unavailable.');
+    const clean = normalizeProjectTitle(title);
+    const updated = { ...project, title: clean, updated: Date.now() };
+    this.saveProjectRecord(updated);
+    this.projects = this.projects.map((entry) => (entry.id === id ? updated : entry));
+    this.sortProjects();
+    this.emit();
+    return updated;
+  }
+
+  deleteProject(id, { force = false } = {}) {
+    if (this.run || this.resumePending) throw new Error('Stop the running turn before deleting a project.');
+    const project = this.projects.find((entry) => entry.id === id);
+    if (!project) throw new Error('Project is unavailable.');
+    const chats = this.records.filter((chat) => chat.projectId === id);
+    if (chats.length > 0 && force !== true) {
+      throw new Error('Project still has chats. Delete them first or confirm removing its chats.');
+    }
+    if (!this.store || this.readOnlyRecords) throw new Error('Could not save project records.');
+    let deletedChatIds;
+    try {
+      deletedChatIds = this.store.deleteProjectWithChats(id);
+      this.storageError = undefined;
+    } catch (error) {
+      this.storageError = 'Could not save chat history to disk.';
+      this.emit();
+      throw error;
+    }
+    this.records = this.records.filter((chat) => chat.projectId !== id);
+    this.projects = this.projects.filter((entry) => entry.id !== id);
+    const deletedCurrent = id === this.currentProjectId || id === this.current.projectId;
+    if (deletedCurrent) {
+      const nextProject = this.projects[0] ?? this.ensureDefaultProject();
+      const nextChat = this.records.find((chat) => chat.projectId === nextProject.id);
+      const target = nextChat ?? blank(nextProject.workspaceRoot, nextProject.id);
+      this.currentProjectId = nextProject.id;
+      this.activateChat(target);
+    } else this.emit();
+    return { id, deletedChatIds };
+  }
+
+  openProject(id) {
+    if (this.run || this.resumePending) throw new Error('Stop the running turn before changing projects.');
+    const project = this.projects.find((entry) => entry.id === id);
+    if (!project) throw new Error('Project is unavailable.');
+    const existing = this.records.find((chat) => chat.projectId === id);
+    const chat = existing ?? blank(project.workspaceRoot, project.id);
+    this.currentProjectId = project.id;
+    this.activateChat(chat);
+  }
+
+  open(id, directory) {
+    if (this.run || this.resumePending) throw new Error('Stop the running turn before changing chats.');
+    if (id) {
+      const chat = this.records.find((record) => record.id === id);
+      if (!chat) throw new Error('Chat is unavailable.');
+      const project = this.projects.find((entry) => entry.id === chat.projectId);
+      if (!project) throw new Error('Project is unavailable.');
+      chat.directory = project.workspaceRoot;
+      this.currentProjectId = project.id;
+      this.activateChat(chat);
+      return;
+    }
+    let project;
+    if (directory !== undefined && directory !== null) {
+      const root = normalizeWorkspaceRoot(directory, { mustExist: true });
+      project = this.ensureProjectForRoot(root).project;
+    } else {
+      project =
+        this.projects.find((entry) => entry.id === this.currentProjectId) ??
+        this.projects.find((entry) => entry.id === this.current.projectId) ??
+        this.ensureDefaultProject();
+    }
+    const chat = blank(project.workspaceRoot, project.id);
+    this.currentProjectId = project.id;
+    this.activateChat(chat);
+  }
+
   remove(id) {
-    if (this.run && id === this.current.id) throw new Error('Stop the running turn before deleting this chat.');
+    if ((this.run || this.resumePending) && id === this.current.id) {
+      throw new Error('Stop the running turn before deleting this chat.');
+    }
     const index = this.records.findIndex((record) => record.id === id);
     if (index === -1) throw new Error('Chat is unavailable.');
-    const wasCurrent = this.records[index].id === this.current.id;
-    this.records.splice(index, 1);
+    const [removed] = this.records.splice(index, 1);
     this.persist((store) => store.deleteChat(id));
-    if (wasCurrent) {
+    if (removed.id === this.current.id) {
       this.compaction = undefined;
-      if (this.records.length) this.open(this.records[0].id);
-      else {
-        this.current = blank(this.defaultDirectory);
-        this.persist((store) => store.setCurrent(this.current.id));
-        this.emit();
-      }
+      const project =
+        this.projects.find((entry) => entry.id === removed.projectId) ??
+        this.projects.find((entry) => entry.id === this.currentProjectId) ??
+        this.projects[0] ??
+        this.ensureDefaultProject();
+      const nextChat = this.records.find((chat) => chat.projectId === project.id);
+      const target = nextChat ?? blank(project.workspaceRoot, project.id);
+      this.currentProjectId = project.id;
+      this.activateChat(target);
     } else this.emit();
   }
 
@@ -406,13 +604,14 @@ export class Chat {
   }
 
   pick(selection) {
-    if (this.run) throw new Error('Stop the running turn before changing models.');
+    if (this.run || this.resumePending) throw new Error('Stop the running turn before changing models.');
     this.current.selection = this.resolveModel(selection).selection;
     this.persistChat();
     this.emit();
   }
 
   async setPermission(level) {
+    if (this.resumePending) throw new Error('Stop the running turn before changing permissions.');
     const normalized = LEGACY_PERMISSIONS[level] ?? level;
     if (!PERMISSION_RULES[normalized]) throw new Error('Unknown permission level.');
     this.current.permission = normalized;
@@ -752,7 +951,7 @@ export class Chat {
   }
 
   async compact(model) {
-    if (this.run) throw new Error('Stop the current operation first.');
+    if (this.run || this.resumePending) throw new Error('Stop the current operation first.');
     if (!this.current.session) throw new Error('Send a message before compacting.');
     const { selection } = this.resolveModel(model);
     const run = { kind: 'compaction', chat: this.current, inputID: 'msg_' + randomUUID() };
