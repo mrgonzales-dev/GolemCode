@@ -164,6 +164,10 @@ export class Chat {
             turn.error = 'GolemCode closed before this turn finished.';
           }
           for (const item of turn.items) {
+            if (item.kind === 'steer') {
+              if (item.status === 'pending') item.status = 'cancelled';
+              continue;
+            }
             if (item.status === 'pending' || item.status === 'running') item.status = 'stopped';
           }
         }
@@ -429,11 +433,74 @@ export class Chat {
     if (prompt.length > 64_000) throw new Error('Keep the message under 64,000 characters.');
     const { files, names, context } = prepareAttachments(attachments, entry.images);
     if (!prompt && !names.length) throw new Error('Enter a message or attach a file.');
-    return { entry, selection, prompt, files, names, context };
+    const normalized = names.map((name, index) => ({
+      name,
+      bytes: Uint8Array.from(attachments[index].bytes),
+    }));
+    return { entry, selection, prompt, files, names, context, attachments: normalized };
   }
 
-  async send({ text, attachments = [], model }) {
-    if (this.run) throw new Error('A turn is already running.');
+  persistQueue(chat = this.current) {
+    this.persist((store) => store.saveQueue(chat));
+  }
+
+  enqueuePrepared(prepared, chat = this.current) {
+    const item = {
+      id: randomUUID(),
+      text: prepared.prompt,
+      attachments: prepared.attachments,
+      selection: prepared.selection,
+      created: Date.now(),
+    };
+    chat.queue.push(item);
+    this.persistQueue(chat);
+    this.emit();
+    return item;
+  }
+
+  async steerMessage(run, prepared, { promoted = false } = {}) {
+    const inboxID = 'msg_golem_steer_' + randomUUID();
+    const item = {
+      id: 'steer:' + inboxID,
+      kind: 'steer',
+      text: prepared.prompt,
+      attachments: prepared.names,
+      status: 'pending',
+      created: Date.now(),
+      ...(promoted ? { promoted: true } : {}),
+    };
+    run.turn.items.push(item);
+    run.steers.set(inboxID, item);
+    this.emit();
+    const userText = [prepared.prompt, prepared.context].filter(Boolean).join('\n\n') || 'See attached image.';
+    try {
+      await this.adapter.steer(run.chat.session, inboxID, {
+        text: userText,
+        ...(prepared.files.length ? { files: prepared.files } : {}),
+      });
+      if (this.run === run && run.turn.items.includes(item)) this.persistItem(run.turn, item);
+      return { steered: true };
+    } catch (error) {
+      run.steers.delete(inboxID);
+      const index = run.turn.items.indexOf(item);
+      if (index !== -1) run.turn.items.splice(index, 1);
+      if (this.run !== run || error.status === 404 || error.status === 409) {
+        const queued = this.enqueuePrepared(prepared, run.chat);
+        this.emit();
+        return { queued: true, id: queued.id };
+      }
+      this.emit();
+      throw error;
+    }
+  }
+
+  async send({ text, attachments = [], model, mode = 'auto' }) {
+    if (this.run) {
+      const prepared = this.resolveMessage({ text, attachments, model });
+      if (mode === 'steer' && this.steerable()) return this.steerMessage(this.run, prepared);
+      const item = this.enqueuePrepared(prepared, this.current);
+      return { queued: true, id: item.id };
+    }
     const { entry, selection, prompt, files, names, context } = this.resolveMessage({ text, attachments, model });
     const chat = this.current;
     const turn = {
@@ -446,6 +513,7 @@ export class Chat {
       created: Date.now(),
     };
     const run = {
+      kind: 'prompt',
       chat,
       turn,
       seen: new Set(),
@@ -453,6 +521,7 @@ export class Chat {
       pending: new Map(),
       resolving: new Set(),
       parents: new Map(),
+      steers: new Map(),
       dispatched: false,
       accepted: false,
     };
@@ -624,7 +693,15 @@ export class Chat {
     run.turn.status = status;
     run.turn.finished = Date.now();
     run.turn.error = error;
+    const pendingSteers = [];
     for (const item of run.turn.items) {
+      if (item.kind === 'steer') {
+        if (item.status === 'pending') {
+          item.status = 'cancelled';
+          pendingSteers.push(item.id.slice('steer:'.length));
+        }
+        continue;
+      }
       if (item.status === 'pending' || item.status === 'running') {
         item.status =
           status === 'completed' && (item.kind === 'tool' || item.kind === 'reasoning') ? 'completed' : 'stopped';
@@ -636,6 +713,12 @@ export class Chat {
     this.persistChat(run.chat);
     this.persistTurn(run.chat, run.turn);
     this.emit();
+    run.steers.clear();
+    if (pendingSteers.length && typeof this.adapter.cancelInbox === 'function') {
+      for (const inboxID of pendingSteers) {
+        void Promise.resolve(this.adapter.cancelInbox(run.chat.session, inboxID)).catch(() => {});
+      }
+    }
   }
 
   markChild(run, id) {
@@ -733,6 +816,17 @@ export class Chat {
       return;
     }
     const items = run.turn.items;
+    if (root && (type === 'session.inbox.delivered' || type === 'session.inbox.cancelled')) {
+      const inboxID = data.inboxID;
+      const item = run.steers.get(inboxID);
+      if (item && item.status === 'pending') {
+        item.status = type === 'session.inbox.delivered' ? 'delivered' : 'cancelled';
+        if (run.accepted) this.persistItem(run.turn, item);
+      }
+      run.steers.delete(inboxID);
+      if (run.accepted) this.emit();
+      return;
+    }
     if (root && data.reason === 'auto' && type === 'session.compaction.started') {
       this.compaction = { status: 'running', source: 'automatic' };
     } else if (root && data.reason === 'auto' && type === 'session.compaction.ended') {

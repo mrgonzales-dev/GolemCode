@@ -1098,3 +1098,184 @@ test('follow-up behavior defaults to steer and persists', async (t) => {
   assert.equal(chat.snapshot().followUpBehavior, 'queue');
   chat.close();
 });
+
+function steerHarness() {
+  let listener;
+  const calls = { prompts: [], steers: [], cancelled: [], stops: [] };
+  const adapter = {
+    ...adapterStub,
+    async connectEvents(fn) {
+      listener = fn;
+      return { close() {} };
+    },
+    async prompt(session, payload) {
+      calls.prompts.push([session, payload]);
+    },
+    async steer(session, inboxID, payload) {
+      calls.steers.push([session, inboxID, payload]);
+    },
+    async cancelInbox(session, inboxID) {
+      calls.cancelled.push([session, inboxID]);
+    },
+    async stop(session) {
+      calls.stops.push(session);
+    },
+  };
+  return {
+    adapter,
+    calls,
+    emit: (type, data, id = crypto.randomUUID()) => listener({ type, id, data: { sessionID: 'native', ...data } }),
+  };
+}
+
+test('steering an active turn adds a pending steer item and marks delivery', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls, emit } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  assert.equal(chat.snapshot().canSteer, true);
+  const result = await chat.send({ text: 'focus on tests', model: stubModel, mode: 'steer' });
+  assert.equal(result.steered, true);
+  assert.equal(calls.steers.length, 1);
+  const [session, inboxID, body] = calls.steers[0];
+  assert.equal(session, 'native');
+  assert.match(inboxID, /^msg_golem_steer_/);
+  assert.equal(body.text, 'focus on tests');
+  const item = chat.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer');
+  assert.equal(item.id, 'steer:' + inboxID);
+  assert.equal(item.status, 'pending');
+  assert.equal(item.text, 'focus on tests');
+  emit('session.inbox.delivered', { inboxID });
+  assert.equal(chat.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer').status, 'delivered');
+  chat.close();
+  const restored = new Chat(adapterStub, path, dir);
+  await restored.init();
+  const restoredItem = restored.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer');
+  assert.equal(restoredItem.status, 'delivered');
+  restored.close();
+});
+
+test('cancelled and pending steers reload as cancelled', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls, emit } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  await chat.send({ text: 'first steer', model: stubModel, mode: 'steer' });
+  const firstInbox = calls.steers[0][1];
+  emit('session.inbox.cancelled', { inboxID: firstInbox });
+  assert.equal(chat.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer').status, 'cancelled');
+  await chat.send({ text: 'second steer', model: stubModel, mode: 'steer' });
+  chat.close();
+  const restored = new Chat(adapterStub, path, dir);
+  await restored.init();
+  const steers = restored.snapshot().current.turns[0].items.filter((entry) => entry.kind === 'steer');
+  assert.deepEqual(
+    steers.map((entry) => entry.status),
+    ['cancelled', 'cancelled'],
+  );
+  restored.close();
+});
+
+test('steer completion race queues the message once', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls, emit } = steerHarness();
+  adapter.steer = async () => {
+    emit('session.execution.succeeded', {});
+    throw Object.assign(new Error('turn already completed'), { status: 409 });
+  };
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  const result = await chat.send({ text: 'change plan', model: stubModel, mode: 'steer' });
+  assert.equal(result.queued, true);
+  assert.equal(chat.snapshot().current.turns[0].status, 'completed');
+  assert.equal(
+    chat.snapshot().current.turns[0].items.some((entry) => entry.kind === 'steer'),
+    false,
+  );
+  assert.equal(chat.snapshot().current.queue.length, 1);
+  assert.equal(chat.snapshot().current.queue[0].text, 'change plan');
+  assert.equal(calls.prompts.length, 1);
+  const check = new Store(path);
+  assert.equal(check.load().records[0].queue[0].text, 'change plan');
+  check.close();
+  chat.close();
+});
+
+test('mode steer during compaction queues instead of steering', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const model = { ...stubModel, variants: [] };
+  const calls = [];
+  const adapter = {
+    ...adapterStub,
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents() {
+      return { close() {} };
+    },
+    async select(...args) {
+      calls.push(['select', ...args]);
+    },
+    async compact(session) {
+      calls.push(['compact', session]);
+    },
+    async steer(...args) {
+      calls.push(['steer', ...args]);
+    },
+  };
+  const path = join(dir, 'chats.db');
+  seed(path, {
+    current: 'existing',
+    records: [{ id: 'existing', directory: dir, title: 'Existing', updated: 1, session: 'native', turns: [] }],
+  });
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  const compaction = chat.compact(model);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(chat.snapshot().compaction.status, 'running');
+  assert.equal(chat.snapshot().canSteer, false);
+  const result = await chat.send({ text: 'after compact', model, mode: 'steer' });
+  assert.equal(result.queued, true);
+  assert.equal(
+    calls.some(([kind]) => kind === 'steer'),
+    false,
+  );
+  assert.equal(chat.snapshot().current.queue[0].text, 'after compact');
+  chat.stop();
+  await compaction;
+  chat.close();
+});
+
+test('stop cancels pending steers and calls cancelInbox', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { adapter, calls } = steerHarness();
+  const chat = new Chat(adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  await chat.send({ text: 'steer me', model: stubModel, mode: 'steer' });
+  const inboxID = calls.steers[0][1];
+  await chat.stop();
+  assert.deepEqual(calls.stops, ['native']);
+  assert.deepEqual(calls.cancelled, [['native', inboxID]]);
+  const turn = chat.snapshot().current.turns[0];
+  assert.equal(turn.status, 'stopped');
+  assert.equal(turn.items.find((entry) => entry.kind === 'steer').status, 'cancelled');
+  chat.close();
+});
