@@ -108,6 +108,16 @@ export function ProjectSidebar({
           />
           <button
             type="button"
+            className="sidebar-icon-button sidebar-add-project"
+            aria-label="Add project"
+            title={busy ? 'Stop the running turn before adding a project' : 'Add project'}
+            disabled={busy}
+            onClick={handleAddProject}
+          >
+            <FolderPlus size={15} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             className="sidebar-icon-button sidebar-new-chat"
             aria-label="New chat in current project"
             title={busy ? 'Stop the running turn before changing chats' : 'New chat in current project'}
@@ -172,18 +182,6 @@ export function ProjectSidebar({
               </div>
             ))
           )}
-        </div>
-        <div className="sidebar-footer">
-          <button
-            type="button"
-            className="add-project-button"
-            disabled={busy}
-            title={busy ? 'Stop the running turn before adding a project' : undefined}
-            onClick={handleAddProject}
-          >
-            <FolderPlus size={14} aria-hidden="true" />
-            <span>Add project</span>
-          </button>
         </div>
         {!isNarrow && (
           <div

@@ -27,11 +27,6 @@
   overflow-y: auto;
   padding: 2px 6px 8px;
 }
-.sidebar-footer {
-  flex: none;
-  padding: 6px;
-  border-top: 1px solid var(--border);
-}
 .sidebar-icon-button {
   width: 28px;
   height: 28px;
@@ -372,27 +367,6 @@
 .sidebar-empty-action:hover {
   background: var(--hover);
   color: var(--primary);
-}
-.add-project-button {
-  width: 100%;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--secondary);
-  font-size: 12.5px;
-  text-align: left;
-}
-.add-project-button:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--primary);
-}
-.add-project-button:disabled {
-  opacity: 0.5;
 }
 .sidebar-resize-handle {
   position: absolute;
