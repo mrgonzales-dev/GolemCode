@@ -22,7 +22,9 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 - **Thinking display** — reasoning streams inline as collapsible "Thought for Xs" rows with a live shimmer while running.
 - **Tool and permission activity** — shell commands, edits, and approval prompts render as timeline items you can approve or deny.
 - **Attachments** — attach UTF-8 text files, or paste, drop, or select images for a model that supports them.
-- **Chat history** — click **GOLEM CODE** to change the workspace, start a new chat, or reopen a previous conversation. Each chat keeps its own workspace, model, effort, and permission mode.
+- **Folder projects** — folders you open are saved as projects, and each chat belongs to one project. Existing chats are grouped into projects by folder automatically. Project operations are available to the desktop backend and preload API.
+- **Resume after reopen** — if GolemCode closes while a turn is still running, reopening GolemCode continues that turn in the same saved OpenCode session with a continuation prompt. Pressing Stop cancels the automatic resume.
+- **Chat history** — click **GOLEM CODE** to change the workspace, start a new chat, or reopen a previous conversation. Each chat uses its project's folder and keeps its own model, effort, and permission mode.
 - **Conversation minimap** — appears when a chat has at least two turns, with hover previews and keyboard navigation.
 
 Enter sends a message and Shift+Enter adds a line. `Ctrl+N` starts a new chat.
@@ -46,6 +48,6 @@ Queued messages appear above the composer with **Send now** (promotes to a steer
 
 ## Storage
 
-Chat history is stored in SQLite at `<userData>/chats.db` (`~/.config/GolemCode/chats.db` on Linux). An existing `chats.json` is imported automatically once and renamed `chats.json.imported`; SQLite WAL files (`chats.db-wal`, `chats.db-shm`) may appear alongside the database.
+Chat history is stored in SQLite at `<userData>/chats.db` (`~/.config/GolemCode/chats.db` on Linux). Schema migrations run automatically; existing chats are grouped into folder projects. An existing `chats.json` is imported automatically once and renamed `chats.json.imported`; SQLite WAL files (`chats.db-wal`, `chats.db-shm`) may appear alongside the database.
 
 Run `npm test` for the protocol and record tests and `npm run build` to build the renderer.
