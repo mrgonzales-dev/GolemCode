@@ -1,0 +1,146 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  COLLAPSED_KEY,
+  DEFAULT_SIDEBAR_WIDTH,
+  SCOPE_KEY,
+  SIDEBAR_OPEN_KEY,
+  SIDEBAR_WIDTH_KEY,
+  clampSidebarWidth,
+  parseSidebarOpen,
+  parseSidebarWidth,
+  parseStringArray,
+  removeProjectFromList,
+  revealProjectInScope,
+  toggleCollapsedProject as toggleCollapsedProjectList,
+  toggleScopeProject as toggleScopeProjectList,
+} from '../lib/sidebarPreferences.js';
+
+const NARROW_QUERY = '(max-width: 759px)';
+
+function readStorage(key, parse, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw === null ? fallback : parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    /* Preferences stay in memory when storage is unavailable. */
+  }
+}
+
+function readNarrow() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia(NARROW_QUERY).matches;
+}
+
+export function useSidebarState() {
+  const [sidebarOpen, setSidebarOpen] = useState(() => readStorage(SIDEBAR_OPEN_KEY, parseSidebarOpen, true));
+  const [sidebarWidth, setSidebarWidthState] = useState(() =>
+    readStorage(SIDEBAR_WIDTH_KEY, parseSidebarWidth, DEFAULT_SIDEBAR_WIDTH),
+  );
+  const [scopeProjectIds, setScopeProjectIdsState] = useState(() => readStorage(SCOPE_KEY, parseStringArray, []));
+  const [collapsedProjectIds, setCollapsedProjectIds] = useState(() =>
+    readStorage(COLLAPSED_KEY, parseStringArray, []),
+  );
+  const [isNarrow, setIsNarrow] = useState(readNarrow);
+  const [overlayOpen, setOverlayOpen] = useState(false);
+
+  useEffect(() => {
+    writeStorage(SIDEBAR_OPEN_KEY, sidebarOpen ? 'true' : 'false');
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    writeStorage(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    writeStorage(SCOPE_KEY, JSON.stringify(scopeProjectIds));
+  }, [scopeProjectIds]);
+
+  useEffect(() => {
+    writeStorage(COLLAPSED_KEY, JSON.stringify(collapsedProjectIds));
+  }, [collapsedProjectIds]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const media = window.matchMedia(NARROW_QUERY);
+    const onChange = (event) => {
+      setIsNarrow(event.matches);
+      setOverlayOpen(false);
+    };
+    media.addEventListener?.('change', onChange);
+    return () => media.removeEventListener?.('change', onChange);
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    if (isNarrow) setOverlayOpen((value) => !value);
+    else setSidebarOpen((value) => !value);
+  }, [isNarrow]);
+
+  const closeOverlay = useCallback(() => setOverlayOpen(false), []);
+
+  const setSidebarWidth = useCallback((width) => setSidebarWidthState(clampSidebarWidth(width)), []);
+
+  const resetSidebarWidth = useCallback(() => setSidebarWidthState(DEFAULT_SIDEBAR_WIDTH), []);
+
+  const setScopeProjectIds = useCallback((next) => {
+    const array = Array.isArray(next) ? next : [];
+    setScopeProjectIdsState([...new Set(array.filter((entry) => typeof entry === 'string'))]);
+  }, []);
+
+  const toggleScopeProject = useCallback((projectId) => {
+    setScopeProjectIdsState((previous) => toggleScopeProjectList(previous, projectId));
+  }, []);
+
+  const revealProject = useCallback((projectId) => {
+    setScopeProjectIdsState((previous) => revealProjectInScope(previous, projectId));
+  }, []);
+
+  const toggleProjectCollapsed = useCallback((projectId) => {
+    setCollapsedProjectIds((previous) => toggleCollapsedProjectList(previous, projectId));
+  }, []);
+
+  const expandProject = useCallback((projectId) => {
+    setCollapsedProjectIds((previous) => {
+      const next = removeProjectFromList(previous, projectId);
+      return next.length === previous.length ? previous : next;
+    });
+  }, []);
+
+  const forgetProject = useCallback((projectId) => {
+    setScopeProjectIdsState((previous) => {
+      const next = removeProjectFromList(previous, projectId);
+      return next.length === previous.length ? previous : next;
+    });
+    setCollapsedProjectIds((previous) => {
+      const next = removeProjectFromList(previous, projectId);
+      return next.length === previous.length ? previous : next;
+    });
+  }, []);
+
+  return {
+    sidebarOpen,
+    sidebarWidth,
+    scopeProjectIds,
+    collapsedProjectIds,
+    isNarrow,
+    overlayOpen,
+    visible: isNarrow ? overlayOpen : sidebarOpen,
+    toggleSidebar,
+    closeOverlay,
+    setSidebarWidth,
+    resetSidebarWidth,
+    setScopeProjectIds,
+    toggleScopeProject,
+    revealProject,
+    toggleProjectCollapsed,
+    expandProject,
+    forgetProject,
+  };
+}
