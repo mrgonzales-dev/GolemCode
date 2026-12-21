@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { agentHandoffPrompt, buildAgentHandoff } from './handoff.mjs';
+import { agentHandoffPrompt, agentPokePrompt, buildAgentHandoff, buildAgentPoke } from './handoff.mjs';
 import { permissionLevel, permissionRules } from './permissions.mjs';
 
 export function messageIdOf(admitted) {
@@ -14,6 +14,7 @@ export function hydrateAgents(chat, agents = []) {
     queue: agent.queue ?? [],
     queueHeld: Boolean(agent.queueHeld),
     created: agent.created ?? agent.updated ?? 0,
+    pokeUnseen: Boolean(agent.pokeUnseen),
   }));
 }
 
@@ -60,6 +61,7 @@ export function agentSummary(chat, agent) {
     updated: agent.updated ?? 0,
     busy: status === 'running',
     status,
+    pokeUnseen: Boolean(agent.pokeUnseen),
   };
   if (agent.selection) summary.selection = agent.selection;
   return summary;
@@ -76,6 +78,7 @@ export function selectAgent(chat, id) {
   const agent = (chat.agents ?? []).find((entry) => entry.id === id && entry.parentId === chat.current?.id);
   if (!agent) throw new Error('Agent is unavailable.');
   chat.selectedAgentId = agent.id;
+  agent.pokeUnseen = false;
   chat.queueEdit = null;
   chat.emit();
 }
@@ -228,6 +231,48 @@ export async function handoffAgent(chat, id) {
   chat.pendingAgentInjections.set(root.id, queue);
   chat.emit();
   return { id: agent.id, title: agent.title, queued: true };
+}
+
+export function queueAgentPoke(chat, agent, status) {
+  if (status !== 'completed' || !chat.agentPokeEnabled || !agent.parentId) return;
+  const willContinue = Boolean(agent.queue?.length) && !agent.queueHeld && chat.queueEdit?.chatId !== agent.id;
+  if (willContinue) return;
+  if (!chat.agentPokeAutoStart) {
+    const next = chat.selectedAgentId !== agent.id;
+    if (Boolean(agent.pokeUnseen) !== next) {
+      agent.pokeUnseen = next;
+      chat.emit();
+    }
+    return;
+  }
+  const root =
+    chat.records.find((record) => record.id === agent.parentId) ??
+    (chat.current?.id === agent.parentId ? chat.current : null);
+  if (!root) return;
+  let resolved;
+  try {
+    resolved = resolveHandoffModel(chat, root, agent);
+  } catch (error) {
+    chat.error = error.message;
+    chat.emit();
+    return;
+  }
+  const { entry, selection } = resolved;
+  const prepared = {
+    entry,
+    selection,
+    prompt: agentPokePrompt(agent),
+    handoff: buildAgentPoke(agent),
+    files: [],
+    names: [],
+    context: '',
+    attachments: [],
+    injection: { agentId: agent.id, title: agent.title },
+  };
+  const queue = chat.pendingAgentInjections.get(root.id) ?? [];
+  queue.push({ kind: 'poke', prepared, agentId: agent.id, title: agent.title });
+  chat.pendingAgentInjections.set(root.id, queue);
+  flushAgentInjections(chat, root);
 }
 
 function draftProjectIdFor(chat, id) {

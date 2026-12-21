@@ -271,6 +271,7 @@ test('Chat registers MCP servers per conversation with role-scoped credentials a
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
+  chat.setAgentPoke({ enabled: false });
 
   await chat.send({ text: 'root work', model });
   const rootId = chat.snapshot().current.id;

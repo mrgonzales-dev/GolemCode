@@ -10,6 +10,7 @@ import {
   flushAgentInjections,
   handoffAgent,
   isManagedSession,
+  queueAgentPoke,
   messageIdOf,
   removeAgent,
   selectAgent,
@@ -77,6 +78,8 @@ export class Chat {
     this.models = [];
     this.connection = 'connecting';
     this.backgroundCompactionEnabled = true;
+    this.agentPokeEnabled = true;
+    this.agentPokeAutoStart = true;
     this.followUpBehavior = 'steer';
     this.queueEdit = null;
     this.closing = false;
@@ -189,6 +192,8 @@ export class Chat {
       this.adapter.configureBackgroundCompaction?.(this.backgroundCompactionEnabled);
       const followUp = this.store.getMeta('follow_up_behavior');
       if (followUp === 'steer' || followUp === 'queue') this.followUpBehavior = followUp;
+      this.agentPokeEnabled = this.store.getMeta('agent_poke') !== 'off';
+      this.agentPokeAutoStart = this.store.getMeta('agent_poke_auto_start') !== 'off';
       hydrateLoaded(this, data);
       prepareRecoveryOnInit(this);
       this.storageFailure = undefined;
@@ -205,6 +210,8 @@ export class Chat {
       this.compactions = new Map();
       this.selectedAgentId = null;
       this.pendingResumes = new Set();
+      this.agentPokeEnabled = true;
+      this.agentPokeAutoStart = true;
       this.storageError = 'Chat records could not be opened. The original file was preserved.';
       this.readOnlyRecords = true;
     }
@@ -255,6 +262,7 @@ export class Chat {
       resuming: Boolean(resuming || run?.resume),
       canSteer: this.steerable(),
       followUpBehavior: this.followUpBehavior,
+      agentPoke: { enabled: this.agentPokeEnabled, autoStart: this.agentPokeAutoStart },
       compaction: this.compactionOf(active),
       backgroundCompaction: {
         enabled: this.backgroundCompactionEnabled,
@@ -511,6 +519,29 @@ export class Chat {
     this.emit();
   }
 
+  setAgentPoke(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new Error('Invalid Agent Poke setting.');
+    }
+    if ('enabled' in input && typeof input.enabled !== 'boolean') throw new Error('Invalid Agent Poke setting.');
+    if ('autoStart' in input && typeof input.autoStart !== 'boolean') throw new Error('Invalid Agent Poke setting.');
+    const previousAutoStart = this.agentPokeAutoStart;
+    const nextEnabled = 'enabled' in input ? input.enabled : this.agentPokeEnabled;
+    const nextAutoStart = 'autoStart' in input ? input.autoStart : this.agentPokeAutoStart;
+    const enabledChanged = nextEnabled !== this.agentPokeEnabled;
+    const autoStartChanged = nextAutoStart !== this.agentPokeAutoStart;
+    this.agentPokeEnabled = nextEnabled;
+    this.agentPokeAutoStart = nextAutoStart;
+    if (enabledChanged) this.persist((store) => store.writeMeta('agent_poke', nextEnabled ? 'on' : 'off'));
+    if (autoStartChanged) {
+      this.persist((store) => store.writeMeta('agent_poke_auto_start', nextAutoStart ? 'on' : 'off'));
+    }
+    if (!nextEnabled || (nextAutoStart && !previousAutoStart)) {
+      for (const agent of this.agents ?? []) agent.pokeUnseen = false;
+    }
+    this.emit();
+  }
+
   resolveMessage({ text, attachments = [], model }) {
     const { entry, selection } = this.resolveModel(model);
     const prompt = String(text ?? '').trim();
@@ -568,7 +599,7 @@ export class Chat {
     return sendMessage(this, input);
   }
 
-  async startTurn({ entry, selection, prompt, files, names, context, handoff }, chat = this.activeRecord()) {
+  async startTurn({ entry, selection, prompt, files, names, context, handoff, injection }, chat = this.activeRecord()) {
     if (this.closing) throw new Error('GolemCode is closing.');
     const wasHeld = chat.queueHeld;
     if (chat.queueHeld) {
@@ -579,11 +610,23 @@ export class Chat {
       id: randomUUID(),
       text: prompt,
       attachments: names,
-      items: [],
+      items: injection
+        ? [
+            {
+              id: 'agent-poke:' + randomUUID(),
+              kind: 'agent-poke',
+              agentId: injection.agentId,
+              title: injection.title,
+              status: 'completed',
+              created: Date.now(),
+            },
+          ]
+        : [],
       status: 'running',
       model: entry.name,
       created: Date.now(),
     };
+    if (chat.parentId) chat.pokeUnseen = false;
     const run = {
       kind: 'prompt',
       chat,
@@ -723,7 +766,8 @@ export class Chat {
     this.persistTurn(run.chat, run.turn);
     this.emit();
     this.scheduleDrain(run.chat);
-    if (!run.chat.parentId) this.flushAgentInjections(run.chat);
+    if (run.chat.parentId) queueAgentPoke(this, run.chat, status);
+    else this.flushAgentInjections(run.chat);
     run.steers.clear();
     if (pendingSteers.length && typeof this.adapter.cancelInbox === 'function') {
       for (const inboxID of pendingSteers) {
