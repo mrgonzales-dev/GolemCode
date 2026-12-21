@@ -7,6 +7,7 @@ export function blankChat(directory, projectId = null) {
     projectId,
     directory,
     title: 'New chat',
+    titleSource: 'initial',
     updated: now,
     created: now,
     turns: [],

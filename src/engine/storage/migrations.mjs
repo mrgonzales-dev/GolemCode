@@ -83,6 +83,10 @@ function migrateV4(db) {
   `);
 }
 
+function migrateV5(db) {
+  db.exec("ALTER TABLE chats ADD COLUMN title_source TEXT NOT NULL DEFAULT 'manual'");
+}
+
 export const MIGRATIONS = [
   `
   CREATE TABLE meta (
@@ -138,4 +142,5 @@ export const MIGRATIONS = [
   `,
   migrateV3,
   migrateV4,
+  migrateV5,
 ];

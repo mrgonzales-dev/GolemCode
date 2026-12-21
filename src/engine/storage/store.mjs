@@ -121,6 +121,7 @@ export class Store {
         projectId: row.project_id,
         directory: project?.workspaceRoot ?? row.directory,
         title: row.title,
+        titleSource: row.title_source ?? 'manual',
         updated: row.updated,
         created: row.created ?? row.updated,
         turns: [],
@@ -198,14 +199,17 @@ export class Store {
     const project = this.getProject(chat.projectId);
     if (!project) throw new Error('Chat requires a project.');
     const directory = project.workspaceRoot;
+    const titleSource =
+      chat.titleSource === 'initial' || chat.titleSource === 'generated' ? chat.titleSource : 'manual';
     this.db
       .prepare(
-        `INSERT INTO chats (id, project_id, directory, title, updated, created, parent_chat_id, session, selection, permission, queue_held)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chats (id, project_id, directory, title, title_source, updated, created, parent_chat_id, session, selection, permission, queue_held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            project_id = excluded.project_id,
            directory = excluded.directory,
            title = excluded.title,
+           title_source = excluded.title_source,
            updated = excluded.updated,
            created = excluded.created,
            parent_chat_id = excluded.parent_chat_id,
@@ -219,6 +223,7 @@ export class Store {
         project.id,
         directory,
         chat.title,
+        titleSource,
         chat.updated,
         chat.created ?? chat.updated ?? Date.now(),
         chat.parentId ?? null,

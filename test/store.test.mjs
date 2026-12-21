@@ -28,7 +28,7 @@ function addProject(store, workspaceRoot = '/w', title = 'Workspace', overrides 
   return project;
 }
 
-test('store creates schema v4, is private, and round-trips project and chat metadata', async (t) => {
+test('store creates schema v5, is private, and round-trips project and chat metadata', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
   const one = addProject(store, '/work/one', 'One', { updated: 10 });
@@ -38,6 +38,7 @@ test('store creates schema v4, is private, and round-trips project and chat meta
     projectId: one.id,
     directory: one.workspaceRoot,
     title: 'Alpha',
+    titleSource: 'initial',
     updated: 200,
     session: 'ses_1',
     selection: { providerID: 'p', id: 'm', variant: 'high' },
@@ -48,6 +49,7 @@ test('store creates schema v4, is private, and round-trips project and chat meta
     projectId: two.id,
     directory: two.workspaceRoot,
     title: 'Beta',
+    titleSource: 'bogus',
     updated: 100,
   });
   assert.throws(() => store.saveChat({ id: 'orphan', directory: '/w', title: 'O', updated: 1 }), /requires a project/);
@@ -58,7 +60,7 @@ test('store creates schema v4, is private, and round-trips project and chat meta
   const mode = (await stat(path)).mode & 0o777;
   assert.equal(mode, 0o600);
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 5);
   raw.close();
 
   store = new Store(path);
@@ -79,12 +81,19 @@ test('store creates schema v4, is private, and round-trips project and chat meta
       ['b', two.id, '/work/two'],
     ],
   );
+  assert.equal(loaded.records[0].titleSource, 'initial');
+  assert.equal(loaded.records[1].titleSource, 'manual');
   assert.deepEqual(loaded.records[0].selection, { providerID: 'p', id: 'm', variant: 'high' });
   assert.equal(loaded.records[0].session, 'ses_1');
   assert.equal(loaded.records[0].permission, 'supervised');
   assert.equal(loaded.records[1].session, undefined);
   assert.equal(loaded.records[1].selection, undefined);
   assert.equal(loaded.records[1].permission, undefined);
+  store.saveChat({ ...loaded.records[0], titleSource: 'generated' });
+  store.close();
+
+  store = new Store(path);
+  assert.equal(store.load().records.find((record) => record.id === 'a').titleSource, 'generated');
   store.close();
 });
 
@@ -358,7 +367,7 @@ test('project store supports upsert, soft delete, and active-root uniqueness', a
   reopened.close();
 });
 
-test('opening a v1 database upgrades to v4 without losing transcript', async (t) => {
+test('opening a v1 database upgrades to v5 without losing transcript', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -396,7 +405,7 @@ test('opening a v1 database upgrades to v4 without losing transcript', async (t)
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 5);
   check.close();
   const loaded = store.load();
   const record = loaded.records[0];
@@ -426,7 +435,7 @@ test('opening a v1 database upgrades to v4 without losing transcript', async (t)
   store.close();
 });
 
-test('opening a v2 database upgrades to v4 grouping chats into projects', async (t) => {
+test('opening a v2 database upgrades to v5 grouping chats into projects', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -618,7 +627,7 @@ test('schema v4 saves agents as child chats and cascades parent delete', async (
   raw.close();
 });
 
-test('v3 database upgrades to v4 with parent column and created backfill', async (t) => {
+test('v3 database upgrades to v5 with parent column and created backfill', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -663,7 +672,7 @@ test('v3 database upgrades to v4 with parent column and created backfill', async
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 5);
   const columns = check
     .prepare('PRAGMA table_info(chats)')
     .all()

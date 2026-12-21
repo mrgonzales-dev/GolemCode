@@ -490,6 +490,7 @@ export class Chat {
       .replace(/\s+/g, ' ');
     if (!clean || clean.length > 80) throw new Error('Name the chat in under 80 characters.');
     chat.title = clean;
+    chat.titleSource = 'manual';
     this.persistChat();
     this.emit();
   }
