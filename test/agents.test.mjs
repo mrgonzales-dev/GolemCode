@@ -1236,6 +1236,156 @@ test('spawnAgent rolls back child session/agent and promoted draft when fork or 
   chat.close();
 });
 
+test('spawnAgent forwards text and image attachments to the child turn and model payload', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'first turn', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+
+  const result = await chat.spawnAgent({
+    query: 'inspect notes',
+    model,
+    attachments: [
+      { name: 'notes.txt', bytes: new TextEncoder().encode('secret context') },
+      { name: 'pic.png', bytes: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) },
+    ],
+  });
+  assert.equal(result.title, 'inspect notes');
+  assert.deepEqual(harness.calls.forks, [['root-session', {}]]);
+  assert.equal(harness.calls.prompts.length, 2);
+  const payload = harness.calls.prompts[1][1];
+  assert.match(payload.text, /inspect notes/);
+  assert.match(payload.text, /Attached text files \(JSON\):/);
+  assert.match(payload.text, /secret context/);
+  assert.equal(payload.files.length, 1);
+  assert.equal(payload.files[0].name, 'pic.png');
+  assert.match(payload.files[0].uri, /^data:image\/png;base64,/);
+
+  const stored = new Store(path);
+  const saved = stored.load().agents[0];
+  assert.equal(saved.turns[0].text, 'inspect notes');
+  assert.deepEqual(saved.turns[0].attachments, ['notes.txt', 'pic.png']);
+  stored.close();
+  chat.close();
+});
+
+test('spawnAgent allows attachment-only input and titles from the first attachment name', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'first turn', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+
+  const result = await chat.spawnAgent({
+    query: '   ',
+    model,
+    attachments: [{ name: 'notes.txt', bytes: new TextEncoder().encode('only attachment') }],
+  });
+  assert.equal(result.title, 'notes.txt');
+  const payload = harness.calls.prompts[1][1];
+  assert.match(payload.text, /Attached text files \(JSON\):/);
+  assert.match(payload.text, /only attachment/);
+  const stored = new Store(path);
+  const saved = stored.load().agents[0];
+  assert.equal(saved.turns[0].text, '');
+  assert.deepEqual(saved.turns[0].attachments, ['notes.txt']);
+  stored.close();
+  chat.close();
+});
+
+test('spawnAgent validates attachments before creating a session or promoting a draft', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  const { project } = seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  chat.newChat(project.id);
+  const draftId = chat.snapshot().current.id;
+
+  await assert.rejects(
+    chat.spawnAgent({
+      query: 'bad',
+      model,
+      attachments: [{ name: 'bad.bin', bytes: Uint8Array.of(255) }],
+    }),
+    /UTF-8/,
+  );
+  await assert.rejects(
+    chat.spawnAgent({
+      query: 'too many',
+      model,
+      attachments: Array.from({ length: 7 }, (_, index) => ({
+        name: `note-${index}.txt`,
+        bytes: new TextEncoder().encode('x'),
+      })),
+    }),
+    /Attach up to six files/,
+  );
+
+  assert.deepEqual(harness.calls.creates, []);
+  assert.deepEqual(harness.calls.forks, []);
+  assert.deepEqual(harness.calls.prompts, []);
+  const snapshot = chat.snapshot();
+  assert.deepEqual(snapshot.agents, []);
+  assert.equal(snapshot.history.length, 1);
+  assert.equal(snapshot.current.id, draftId);
+  assert.equal(
+    snapshot.drafts.some((draft) => draft.id === draftId),
+    true,
+  );
+  chat.close();
+});
+
+test('spawnAgent while busy keeps live handoff and adds the child attachments', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'first task', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await chat.send({ text: 'second task request', model });
+  harness.emit('session.text.delta', {
+    sessionID: 'root-session',
+    assistantMessageID: 'p',
+    ordinal: 0,
+    delta: 'partial visible answer',
+  });
+
+  await chat.spawnAgent({
+    query: 'child task',
+    model,
+    attachments: [{ name: 'notes.txt', bytes: new TextEncoder().encode('child context') }],
+  });
+  assert.equal(harness.calls.prompts.length, 3);
+  const payload = harness.calls.prompts[2][1];
+  assert.match(payload.text, /Context snapshot from the parent thread/);
+  assert.match(payload.text, /second task request/);
+  assert.match(payload.text, /partial visible answer/);
+  assert.match(payload.text, /child task/);
+  assert.match(payload.text, /child context/);
+
+  const stored = new Store(path);
+  const saved = stored.load().agents[0];
+  assert.deepEqual(saved.turns[0].attachments, ['notes.txt']);
+  stored.close();
+  assert.deepEqual(chat.current.turns[1].attachments, []);
+  chat.close();
+});
+
 test('removeAgent deletes idle agent, calls adapter.remove, and returns selected view to root', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');

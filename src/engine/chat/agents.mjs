@@ -332,10 +332,12 @@ function draftProjectIdFor(chat, id) {
   return null;
 }
 
-export async function spawnAgent(chat, { query, model } = {}) {
+export async function spawnAgent(chat, { query, model, attachments = [] } = {}) {
   if (chat.selectedAgentId) throw new Error('Spawn agents from the main thread.');
   const cleanQuery = String(query ?? '').trim();
-  if (!cleanQuery) throw new Error('Write what the agent should do after /spawn.');
+  if (!cleanQuery && !(Array.isArray(attachments) && attachments.length)) {
+    throw new Error('Write what the agent should do after /spawn.');
+  }
   if (cleanQuery.length > 64_000) throw new Error('Keep the message under 64,000 characters.');
   const parent = chat.current;
   if (!parent) throw new Error('Thread is unavailable.');
@@ -343,7 +345,8 @@ export async function spawnAgent(chat, { query, model } = {}) {
   if (parentRun && (parentRun.kind !== 'prompt' || !parentRun.dispatched || !parentRun.accepted)) {
     throw new Error('Wait for the current operation to finish before spawning an agent.');
   }
-  const { entry, selection } = chat.resolveModel(model);
+  const prepared = chat.resolveMessage({ text: cleanQuery, attachments, model });
+  const { entry, selection, prompt, files, names, context } = prepared;
   const permission = permissionLevel(parent.permission ?? 'full-access');
 
   let childSession;
@@ -372,7 +375,7 @@ export async function spawnAgent(chat, { query, model } = {}) {
     parentId: parent.id,
     projectId: parent.projectId,
     directory: parent.directory,
-    title: agentTitle(cleanQuery),
+    title: agentTitle(prompt || names[0]),
     updated: now,
     created: now,
     session: childSession,
@@ -411,12 +414,12 @@ export async function spawnAgent(chat, { query, model } = {}) {
       {
         entry,
         selection,
-        prompt: cleanQuery,
+        prompt,
         ...(handoff ? { handoff } : {}),
-        files: [],
-        names: [],
-        context: '',
-        attachments: [],
+        files,
+        names,
+        context,
+        attachments: prepared.attachments,
       },
       agent,
     );
