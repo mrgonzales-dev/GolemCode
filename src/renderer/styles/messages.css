@@ -222,3 +222,37 @@
     animation: none !important;
   }
 }
+
+.turn-fold {
+  margin: 0 0 8px;
+}
+.turn-fold-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  text-align: left;
+}
+.turn-fold-toggle:hover {
+  color: var(--primary);
+}
+.turn-fold-chevron {
+  transition: transform 0.12s ease;
+}
+.turn-fold-chevron.open {
+  transform: rotate(90deg);
+}
+.turn-fold-body {
+  margin-top: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-fold-chevron {
+    transition: none;
+  }
+}

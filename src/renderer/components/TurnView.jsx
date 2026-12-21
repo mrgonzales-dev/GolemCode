@@ -1,10 +1,14 @@
 import { CircleAlert, FileText, Square } from 'lucide-react';
 import { formatTime } from '../lib/format.js';
+import { buildTurnBlocks } from '../lib/turnFold.js';
 import { Activity } from './Activity.jsx';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { CompactionDivider } from './CompactionDivider.jsx';
+import { TurnFold } from './TurnFold.jsx';
 
 export function TurnView({ turn, onReply, onError }) {
+  const assistantItems = turn.items.filter((item) => !(item.kind === 'compaction' && item.source === 'manual'));
+  const blocks = buildTurnBlocks({ ...turn, items: assistantItems });
   return (
     <article className="turn" data-turn tabIndex={-1}>
       <div className="user-message">
@@ -22,11 +26,13 @@ export function TurnView({ turn, onReply, onError }) {
       </div>
       <time className="turn-time">{formatTime(turn.created)}</time>
       <div className="assistant-message" role="group" aria-label="Assistant reply">
-        {turn.items
-          .filter((item) => !(item.kind === 'compaction' && item.source === 'manual'))
-          .map((item) => (
-            <Activity item={item} key={item.id} reply={onReply} onError={onError} />
-          ))}
+        {blocks.map((block) =>
+          block.type === 'fold' ? (
+            <TurnFold key={block.id} fold={block} onReply={onReply} onError={onError} />
+          ) : (
+            <Activity key={block.item.id} item={block.item} reply={onReply} onError={onError} />
+          ),
+        )}
         {turn.status === 'running' &&
           !turn.items.some((item) => item.status === 'pending') &&
           !(turn.items.at(-1)?.kind === 'reasoning' && turn.items.at(-1).status === 'running') && (

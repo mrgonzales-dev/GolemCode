@@ -20,6 +20,7 @@ GolemCode checks `~/.opencode/bin` and `PATH` for OpenCode. Set `GOLEMCODE_OPENC
 - **Model picker** — provider rail, fuzzy search, and a docked effort column with per-model reasoning levels.
 - **Permission modes** — Full access (approves everything and never asks the model questions) is the default for new chats; Supervised (asks before commands, edits, and outside files) and Auto-accept edits (edits apply freely, shell still asks) remain selectable. Stored per chat and applied to every turn.
 - **Thinking display** — reasoning streams inline as collapsible "Thought for Xs" rows with a live shimmer while running.
+- **Folded completed turns** — once a completed reply settles, its thoughts, tools, and intermediate commentary collapse behind one expandable row such as `Worked for 12s · 2 thoughts · 4 tools`, with failed-tool counts and `Continued` segments after steer/anchor breaks. Running, stopped, failed, and interrupted turns stay fully itemized.
 - **Tool and permission activity** — shell commands, edits, and approval prompts render as timeline items you can approve or deny.
 - **Attachments** — attach UTF-8 text files, or paste, drop, or select images for a model that supports them.
 - **Folder projects** — folders you open are saved as projects, and each chat belongs to one project. Existing chats are grouped into projects by folder automatically. Project operations are available to the desktop backend and preload API.
