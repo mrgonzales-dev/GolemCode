@@ -1,4 +1,4 @@
-import { ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, LayoutGrid, Plus, Trash2 } from 'lucide-react';
 
 export function ProjectFolderRow({
   project,
@@ -9,6 +9,8 @@ export function ProjectFolderRow({
   onToggle,
   onNewChat,
   onDelete,
+  workspaceActive = false,
+  onWorkspace,
   dragging = false,
   dropPlacement = null,
   onDragStart,
@@ -44,6 +46,16 @@ export function ProjectFolderRow({
         {!expanded && chatCount > 0 && <span className="project-count">{chatCount}</span>}
       </button>
       <span className="project-actions">
+        <button
+          type="button"
+          className="sidebar-icon-button workspace-project-toggle"
+          aria-label={'Toggle workspace overview for ' + project.title}
+          aria-pressed={workspaceActive}
+          title={workspaceActive ? 'Leave workspace overview' : 'Workspace overview'}
+          onClick={onWorkspace}
+        >
+          <LayoutGrid size={13} aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="sidebar-icon-button"

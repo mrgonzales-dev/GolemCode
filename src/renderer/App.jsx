@@ -6,7 +6,6 @@ import {
   ChevronDown,
   CircleAlert,
   CornerUpRight,
-  FileText,
   ListPlus,
   LoaderCircle,
   Paperclip,
@@ -15,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { AgentBar } from './components/AgentBar.jsx';
+import { ComposerAttachments } from './components/Attachments.jsx';
 import { BrailleSpinner } from './components/BrailleSpinner.jsx';
 import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './components/ComposerVoice.jsx';
 import { IconButton } from './components/IconButton.jsx';
@@ -108,6 +108,7 @@ export function App() {
   const stateRef = useRef(null);
   const pickingFiles = useRef(false);
   const settingsButton = useRef(null);
+  const workspaceVoiceInsertRef = useRef(null);
   const sendRef = useRef(null);
   const revealedInitial = useRef(false);
   const pinToBottom = useCallback(() => {
@@ -127,6 +128,10 @@ export function App() {
   const searchChats = useCallback((query, projectIds) => api.searchChats({ query, projectIds }), []);
   const voice = useVoiceInput({
     onTranscript: (transcript) => {
+      if (grid.gridMode && workspaceVoiceInsertRef.current) {
+        const result = workspaceVoiceInsertRef.current(transcript);
+        if (result?.inserted) return result;
+      }
       const area = editor.current;
       if (questionActive) {
         const context = currentQuestionContext();
@@ -173,6 +178,9 @@ export function App() {
     },
   });
   const dictationSendMode = dictationSubmitMode({ phase: voice.phase, pendingSend: voice.sendPending });
+  const registerWorkspaceVoice = useCallback((insert) => {
+    workspaceVoiceInsertRef.current = insert;
+  }, []);
   const dictationShortcut = modLabel === '⌘' ? '⌘⇧D' : 'Ctrl+Shift+D';
   const thread = state.current;
   const activeAgent = state.activeAgent ?? null;
@@ -849,6 +857,7 @@ export function App() {
 
   function toggleWorkspace() {
     const next = !grid.gridMode;
+    voice.cancel();
     if (next) {
       if (state.selectedAgentId) void run(() => api.agents.select(null));
       setPickerOpen(false);
@@ -856,24 +865,39 @@ export function App() {
     grid.setGridMode(next);
   }
 
+  function toggleWorkspaceForProject(projectId) {
+    if (grid.gridMode && state.currentProjectId === projectId) {
+      grid.setGridMode(false);
+      return;
+    }
+    void run(async () => {
+      if (state.currentProjectId !== projectId) await api.projects.open(projectId);
+      voice.cancel();
+      if (state.selectedAgentId) await api.agents.select(null);
+      setPickerOpen(false);
+      grid.setGridMode(true);
+    });
+  }
+
   async function openWorkspaceThread(id) {
     if (state.selectedAgentId) await api.agents.select(null);
     if (state.current?.id !== id) await api.open(id);
+    voice.cancel();
     grid.setGridMode(false);
     requestAnimationFrame(() => editor.current?.focus());
   }
 
-  async function createWorkspaceThread(prompt) {
-    const clean = String(prompt ?? '').trim();
-    if (!clean) throw new Error('Describe what the thread should do.');
-    if (!selected) throw new Error('Choose an available model.');
+  async function createWorkspaceThread({ text, attachments = [], model, variant: effort = '' }) {
+    const clean = String(text ?? '').trim();
+    if (!clean && !attachments.length) throw new Error('Describe what the thread should do.');
+    if (!model) throw new Error('Choose an available model.');
     const projectId = state.currentProjectId ?? state.current?.projectId;
     if (!projectId) throw new Error('Open a project first.');
     await api.projects.newChat(projectId);
     await api.send({
       text: clean,
-      attachments: [],
-      model: { id: selected.id, providerID: selected.providerID, ...(variant ? { variant } : {}) },
+      attachments,
+      model: { id: model.id, providerID: model.providerID, ...(effort ? { variant: effort } : {}) },
       mode: 'auto',
     });
   }
@@ -909,6 +933,24 @@ export function App() {
 
   function renameChat(id, title) {
     return run(() => api.rename(id, title));
+  }
+
+  function regenerateThreadSummary(id) {
+    return run(async () => {
+      const result = await api.regenerateSummary(id);
+      if (result?.status === 'failed') {
+        throw new Error(result.message || 'Could not summarize this thread.');
+      }
+    });
+  }
+
+  function regenerateThreadTitle(id) {
+    return run(async () => {
+      const result = await api.regenerateTitle(id);
+      if (result?.status === 'failed') {
+        throw new Error(result.message || 'Could not regenerate this title.');
+      }
+    });
   }
 
   function removeChat(id) {
@@ -1063,6 +1105,8 @@ export function App() {
             allProjects={state.projects ?? []}
             allProjectIds={sidebarModel.allProjectIds}
             currentProjectId={state.currentProjectId}
+            workspaceMode={grid.gridMode}
+            onToggleWorkspace={toggleWorkspaceForProject}
             scopeProjectIds={sidebarModel.scopeProjectIds}
             busy={false}
             width={sidebar.sidebarWidth}
@@ -1101,11 +1145,22 @@ export function App() {
               projectTitle={workspaceProject?.title ?? 'Workspace'}
               threads={workspaceThreads}
               currentId={state.current?.id}
-              modelName={selected?.name}
+              models={state.models}
+              defaultModel={selected}
+              defaultVariant={variant}
+              voice={voice}
+              dictationShortcut={dictationShortcut}
               error={localError}
               onDismissError={() => setLocalError('')}
               onOpenThread={(id) => run(() => openWorkspaceThread(id))}
               onCreateThread={createWorkspaceThread}
+              onPickFiles={(limit) => api.pickFiles(limit)}
+              onOpenSettings={openSettings}
+              registerVoiceInsert={registerWorkspaceVoice}
+              onRenameThread={(id, title) => void renameChat(id, title)}
+              onRemoveThread={(id) => void removeChat(id)}
+              onRegenerateTitle={(id) => void regenerateThreadTitle(id)}
+              onGenerateSummary={(id) => void regenerateThreadSummary(id)}
             />
           )}
           {viewingAgent && activeAgent && (
@@ -1313,27 +1368,17 @@ export function App() {
               >
                 <ComposerDictationPill voice={voice} />
                 {!questionActive && attachments.length > 0 && (
-                  <div className="attachment-list">
-                    {attachments.map((file) => (
-                      <span className="attachment" key={file.id}>
-                        <FileText size={14} />
-                        <span title={file.name}>{file.name}</span>
-                        <IconButton
-                          label={'Remove ' + file.name}
-                          disabled={sending || voice.sendPending}
-                          onClick={() =>
-                            draft(
-                              text,
-                              attachments.filter((entry) => entry !== file),
-                              editingQueuedId === null,
-                            )
-                          }
-                        >
-                          <X size={13} />
-                        </IconButton>
-                      </span>
-                    ))}
-                  </div>
+                  <ComposerAttachments
+                    attachments={attachments}
+                    disabled={sending || voice.sendPending}
+                    onRemove={(file) =>
+                      draft(
+                        text,
+                        attachments.filter((entry) => entry !== file),
+                        editingQueuedId === null,
+                      )
+                    }
+                  />
                 )}
                 <textarea
                   ref={editor}
@@ -1603,6 +1648,23 @@ export function App() {
           agents={state.agents ?? []}
           selectedAgentId={state.selectedAgentId ?? null}
           handoffAgentId={handoffAgentId}
+          threadId={thread?.id ?? null}
+          threadTitle={thread?.title ?? ''}
+          titleRegenerating={Boolean(state.titleRegenerating)}
+          titleHasContext={Boolean(state.titleHasContext)}
+          onRegenerateTitle={() => {
+            if (thread?.id) void regenerateThreadTitle(thread.id);
+          }}
+          summary={thread?.summary ?? ''}
+          summaryUpdated={thread?.summaryUpdated ?? null}
+          summaryRegenerating={Boolean(state.summaryRegenerating)}
+          summaryHasContext={Boolean(
+            thread &&
+            ((thread.turns?.length ?? 0) > 0 || (thread.queue?.length ?? 0) > 0 || (state.agents?.length ?? 0) > 0),
+          )}
+          onRegenerateSummary={() => {
+            if (thread?.id) void regenerateThreadSummary(thread.id);
+          }}
           onSelect={(id) => void run(() => api.agents.select(id))}
           onStop={(id) => void run(() => api.agents.stop(id))}
           onHandoff={(id) => handoffAgent(id)}

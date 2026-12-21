@@ -64,7 +64,7 @@ export function buildProjectSidebar({
         )
         .map((chat) => ({ ...chat, isCurrent: chat.id === currentId }));
       const chats = orderByPreference(sortedChats, chatOrder?.[project.id] ?? []);
-      const draft = draftByProject.get(project.id) ?? null;
+      const draft = chats.length === 0 ? (draftByProject.get(project.id) ?? null) : null;
       const activityAt = Math.max(
         Number(project.updated) || 0,
         ...chats.map((chat) => Number(chat.updated) || 0),

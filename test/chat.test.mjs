@@ -94,8 +94,76 @@ test('attachments support files alone and enforce image capability and UTF-8', (
   assert.match(prepareAttachments([text], false).context, /hello/);
   const image = { name: 'image.png', bytes: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) };
   assert.throws(() => prepareAttachments([image], false), /does not accept images/);
-  assert.match(prepareAttachments([image], true).files[0].uri, /^data:image\/png;base64,/);
+  const prepared = prepareAttachments([image], true);
+  assert.match(prepared.files[0].uri, /^data:image\/png;base64,/);
+  assert.equal(prepared.media.length, 1);
+  assert.equal(prepared.media[0].name, 'image.png');
+  assert.equal(prepared.media[0].mime, 'image/png');
+  assert.match(prepared.media[0].id, /^[0-9a-f-]{36}$/i);
+  assert.deepEqual([...prepared.media[0].bytes], [...image.bytes]);
   assert.throws(() => prepareAttachments([{ name: 'binary', bytes: Uint8Array.of(255) }], false), /UTF-8/);
+});
+
+test('turn and steer images keep metadata in snapshots and load preview bytes on demand', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-media-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const model = { ...stubModel, images: true, variants: [] };
+  const requests = [];
+  const adapter = {
+    ...adapterStub,
+    async catalog() {
+      return { version: '2.6.4', models: [model] };
+    },
+    async connectEvents() {
+      return { close() {} };
+    },
+    async prompt(session, payload) {
+      requests.push(payload);
+    },
+    async steer(session, inboxID, payload) {
+      requests.push(payload);
+    },
+  };
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 9, 8, 7]);
+  const jpeg = Buffer.from([255, 216, 255, 224, 1, 2, 3]);
+  const chat = new Chat(adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'look', model, attachments: [{ name: 'shot.png', bytes: png }] });
+  const turn = chat.snapshot().current.turns[0];
+  assert.deepEqual(turn.attachments, ['shot.png']);
+  assert.equal(turn.images.length, 1);
+  assert.equal(turn.images[0].name, 'shot.png');
+  assert.equal(turn.images[0].mime, 'image/png');
+  assert.equal('bytes' in turn.images[0], false);
+  assert.equal('uri' in turn.images[0], false);
+  assert.doesNotMatch(JSON.stringify(chat.snapshot()), /data:image/);
+  assert.deepEqual([...chat.media(turn.images[0].id).bytes], [...png]);
+  assert.equal(chat.media(turn.images[0].id).mime, 'image/png');
+  assert.throws(() => chat.media('not-a-media-id'), /Attachment is unavailable/);
+
+  await chat.send({ text: 'check this too', model, mode: 'steer', attachments: [{ name: 'shot.jpg', bytes: jpeg }] });
+  const steer = chat.snapshot().current.turns[0].items.find((item) => item.kind === 'steer');
+  assert.equal(steer.images.length, 1);
+  assert.equal(steer.images[0].name, 'shot.jpg');
+  assert.equal(steer.images[0].mime, 'image/jpeg');
+  assert.deepEqual([...chat.media(steer.images[0].id).bytes], [...jpeg]);
+  const firstImage = { ...turn.images[0] };
+  const steerImage = { ...steer.images[0] };
+  chat.close();
+
+  const restored = new Chat(adapterStub, path, dir);
+  t.after(() => restored.close());
+  await restored.init();
+  const restoredTurn = restored.snapshot().current.turns[0];
+  assert.deepEqual(restoredTurn.images, [firstImage]);
+  const restoredSteer = restoredTurn.items.find((item) => item.kind === 'steer');
+  assert.deepEqual(restoredSteer.images, [steerImage]);
+  assert.deepEqual([...restored.media(firstImage.id).bytes], [...png]);
+  assert.deepEqual([...restored.media(steerImage.id).bytes], [...jpeg]);
+  assert.equal(requests.length, 2);
 });
 
 test('turns route events, preserve receipts, and restore sessions from records', async (t) => {

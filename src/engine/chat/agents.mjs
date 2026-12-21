@@ -346,7 +346,7 @@ export async function spawnAgent(chat, { query, model, attachments = [] } = {}) 
     throw new Error('Wait for the current operation to finish before spawning an agent.');
   }
   const prepared = chat.resolveMessage({ text: cleanQuery, attachments, model });
-  const { entry, selection, prompt, files, names, context } = prepared;
+  const { entry, selection, prompt, files, names, context, media } = prepared;
   const permission = permissionLevel(parent.permission ?? 'full-access');
 
   let childSession;
@@ -419,6 +419,7 @@ export async function spawnAgent(chat, { query, model, attachments = [] } = {}) 
         files,
         names,
         context,
+        media,
         attachments: prepared.attachments,
       },
       agent,

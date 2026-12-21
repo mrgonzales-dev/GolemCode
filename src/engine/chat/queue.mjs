@@ -182,10 +182,12 @@ export async function steerMessage(chat, run, prepared, { promoted = false } = {
     kind: 'steer',
     text: prepared.prompt,
     attachments: prepared.names,
+    ...(prepared.media?.length ? { images: prepared.media.map(({ id, name, mime }) => ({ id, name, mime })) } : {}),
     status: 'pending',
     created: Date.now(),
     ...(promoted ? { promoted: true } : {}),
   };
+  if (prepared.media?.length) chat.persist((store) => store.saveMedia(run.turn.id, prepared.media));
   run.turn.items.push(item);
   run.steers.set(inboxID, item);
   chat.emit();

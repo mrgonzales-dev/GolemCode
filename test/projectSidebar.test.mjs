@@ -75,16 +75,10 @@ test('buildProjectSidebar groups chats and drafts, sorts by activity, filters sc
   assert.deepEqual(model.scopeProjectIds, []);
   assert.deepEqual(
     model.projects.map((entry) => entry.project.id),
-    ['p2', 'p1'],
+    ['p1', 'p2'],
   );
-  const beta = model.projects[0];
-  assert.equal(beta.activityAt, 400);
-  assert.equal(beta.draft.id, 'd2');
-  assert.deepEqual(
-    beta.chats.map((entry) => entry.id),
-    ['c2'],
-  );
-  const alpha = model.projects[1];
+  const alpha = model.projects[0];
+  assert.equal(alpha.activityAt, 300);
   assert.equal(alpha.expanded, true);
   assert.equal(alpha.draft, null);
   assert.deepEqual(
@@ -93,6 +87,13 @@ test('buildProjectSidebar groups chats and drafts, sorts by activity, filters sc
       ['c1', true],
       ['c3', false],
     ],
+  );
+  const beta = model.projects[1];
+  assert.equal(beta.activityAt, 200);
+  assert.equal(beta.draft, null);
+  assert.deepEqual(
+    beta.chats.map((entry) => entry.id),
+    ['c2'],
   );
 
   const scoped = buildProjectSidebar({
@@ -120,6 +121,35 @@ test('buildProjectSidebar groups chats and drafts, sorts by activity, filters sc
   });
   assert.deepEqual(invalidScope.scopeProjectIds, []);
   assert.equal(invalidScope.projects.length, 2);
+});
+
+test('buildProjectSidebar hides drafts for projects with idle or working sessions and keeps them for empty projects', () => {
+  const model = buildProjectSidebar({
+    projects: [
+      { id: 'idle', title: 'Idle', updated: 100 },
+      { id: 'working', title: 'Working', updated: 100 },
+      { id: 'empty', title: 'Empty', updated: 100 },
+    ],
+    history: [
+      { id: 'c1', projectId: 'idle', title: 'Idle chat', updated: 200, busy: false },
+      { id: 'c2', projectId: 'working', title: 'Working chat', updated: 300, busy: true, workingSince: 250 },
+    ],
+    drafts: [
+      { id: 'd-idle', projectId: 'idle', updated: 400 },
+      { id: 'd-working', projectId: 'working', updated: 500 },
+      { id: 'd-empty', projectId: 'empty', updated: 600 },
+    ],
+    currentId: 'd-empty',
+  });
+  const byId = new Map(model.projects.map((entry) => [entry.project.id, entry]));
+  assert.equal(byId.get('idle').draft, null);
+  assert.equal(byId.get('working').draft, null);
+  assert.equal(byId.get('empty').draft.id, 'd-empty');
+  assert.equal(byId.get('empty').activityAt, 600);
+  assert.deepEqual(
+    model.projects.map((entry) => entry.project.id),
+    ['empty', 'working', 'idle'],
+  );
 });
 
 test('buildProjectSidebar breaks activity ties by title and id', () => {
@@ -175,7 +205,7 @@ test('buildProjectSidebar applies saved project and chat order with new items fi
     ['p2', 'p1', 'p3'],
   );
   const p1 = model.projects.find((entry) => entry.project.id === 'p1');
-  assert.equal(p1.draft.id, 'd1');
+  assert.equal(p1.draft, null);
   assert.deepEqual(
     p1.chats.map((chat) => [chat.id, chat.isCurrent]),
     [

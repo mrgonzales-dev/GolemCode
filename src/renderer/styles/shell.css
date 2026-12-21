@@ -70,10 +70,12 @@
   width: 32px;
   height: 27px;
 }
+.titlebar-end .workspace-toggle,
 .titlebar-end .right-panel-toggle {
   width: 32px;
   height: 27px;
 }
+.workspace-toggle[aria-pressed='true'],
 .right-panel-toggle[aria-pressed='true'] {
   background: var(--hover);
   color: var(--primary);

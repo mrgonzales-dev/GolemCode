@@ -1,8 +1,12 @@
-import { CornerUpRight, FileText } from 'lucide-react';
+import { CornerUpRight } from 'lucide-react';
+import { splitNamedFiles } from '../lib/attachments.js';
 import { steerMarker } from '../lib/queueDisplay.js';
+import { MessageAttachments } from './Attachments.jsx';
 
 export function SteerMessage({ item }) {
   const { label, title } = steerMarker(item);
+  const images = Array.isArray(item.images) ? item.images : [];
+  const files = splitNamedFiles(item.attachments ?? [], images);
   return (
     <div className={'steer-item' + (item.status === 'cancelled' ? ' cancelled' : '')} data-steer-status={item.status}>
       <div className="steer-marker" title={title}>
@@ -11,16 +15,7 @@ export function SteerMessage({ item }) {
       </div>
       <div className="steer-bubble">
         {item.text && <div>{item.text}</div>}
-        {item.attachments?.length > 0 && (
-          <div className="message-files">
-            {item.attachments.map((file, index) => (
-              <span key={index}>
-                <FileText size={13} aria-hidden="true" />
-                {file}
-              </span>
-            ))}
-          </div>
-        )}
+        <MessageAttachments images={images} files={files} compact />
       </div>
     </div>
   );

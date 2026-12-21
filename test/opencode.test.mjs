@@ -116,6 +116,98 @@ test('fork and remove session actions match the OpenCode API', async (t) => {
   await assert.rejects(adapter.fork('ses_1'), /did not return a forked session/);
 });
 
+test('generateText runs a temporary denied session on the given model and collects its reply', async (t) => {
+  let streamRes;
+  const createdId = 'ses_summary';
+  const { adapter, requests, close } = await serve((req, res) => {
+    if (req.method === 'GET' && req.url === '/api/event') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      res.write(`data: ${JSON.stringify({ type: 'server.connected' })}\n\n`);
+      streamRes = res;
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/session') {
+      return json(res, 200, { data: { id: createdId } });
+    }
+    if (req.method === 'POST' && req.url === `/api/session/${createdId}/prompt`) {
+      json(res, 200, { data: { id: 'msg_1' } });
+      streamRes.write(
+        `data: ${JSON.stringify({
+          type: 'session.text.ended',
+          data: { sessionID: createdId, assistantMessageID: 'm1', ordinal: 0, text: 'The user is fixing login.' },
+        })}\n\n`,
+      );
+      streamRes.write(
+        `data: ${JSON.stringify({ type: 'session.execution.succeeded', data: { sessionID: createdId } })}\n\n`,
+      );
+      return;
+    }
+    if (req.method === 'DELETE' && req.url === `/api/session/${createdId}`) {
+      res.writeHead(204).end();
+    }
+  });
+  t.after(close);
+  const model = { providerID: 'p', id: 'm', variant: 'high' };
+  assert.equal(
+    await adapter.generateText({ directory: '/work', model, prompt: 'What is the user doing here?' }),
+    'The user is fixing login.',
+  );
+  const create = JSON.parse(
+    requests.find((request) => request.method === 'POST' && request.url === '/api/session').body,
+  );
+  assert.deepEqual(create, {
+    location: { directory: '/work' },
+    model,
+    permissions: [{ action: '*', resource: '*', effect: 'deny' }],
+  });
+  assert.deepEqual(JSON.parse(requests.find((request) => request.url === `/api/session/${createdId}/prompt`).body), {
+    text: 'What is the user doing here?',
+  });
+  assert.ok(requests.some((request) => request.method === 'DELETE' && request.url === `/api/session/${createdId}`));
+});
+
+test('generateText rejects failed or timed-out generations and still removes the session', async (t) => {
+  const createdId = 'ses_summary_fail';
+  let streamRes;
+  let mode = 'fail';
+  const { adapter, requests, close } = await serve((req, res) => {
+    if (req.method === 'GET' && req.url === '/api/event') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ type: 'server.connected' })}\n\n`);
+      streamRes = res;
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/session') {
+      return json(res, 200, { data: { id: createdId } });
+    }
+    if (req.method === 'POST' && req.url === `/api/session/${createdId}/prompt`) {
+      json(res, 200, { data: { id: 'msg_1' } });
+      if (mode === 'fail') {
+        streamRes.write(
+          `data: ${JSON.stringify({
+            type: 'session.execution.failed',
+            data: { sessionID: createdId, error: { message: 'usage limit reached' } },
+          })}\n\n`,
+        );
+      }
+      return;
+    }
+    if (req.method === 'DELETE' && req.url === `/api/session/${createdId}`) res.writeHead(204).end();
+  });
+  t.after(close);
+  const model = { providerID: 'p', id: 'm' };
+  await assert.rejects(adapter.generateText({ directory: '/work', model, prompt: 'Summarize' }), /usage limit reached/);
+  mode = 'timeout';
+  await assert.rejects(
+    adapter.generateText({ directory: '/work', model, prompt: 'Summarize', timeoutMs: 40 }),
+    /did not reply in time/,
+  );
+  assert.equal(
+    requests.filter((request) => request.method === 'DELETE' && request.url === `/api/session/${createdId}`).length,
+    2,
+  );
+});
+
 test('active reports whether the session id is running', async () => {
   const { adapter, close } = await serve((req, res) => json(res, 200, { ses_1: {}, other: {} }));
   assert.equal(await adapter.active('ses_1'), true);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -59,7 +59,7 @@ function makeHarness() {
   };
 }
 
-function seedWorkspace(path, dir) {
+function seedWorkspace(path, dir, options = {}) {
   const rootA = resolve(dir, 'alpha');
   const rootB = resolve(dir, 'beta');
   const store = new Store(path);
@@ -108,13 +108,15 @@ function seedWorkspace(path, dir) {
     session: 'agent-a-session',
     selection: model,
   });
+  for (const [index, turn] of (options.rootTurns ?? []).entries()) store.saveTurn('root-a', turn, index);
+  for (const [index, turn] of (options.agentTurns ?? []).entries()) store.saveTurn('agent-a', turn, index);
   store.setCurrent('root-a');
   store.setCurrentProject(projectA.id);
   store.close();
   return { projectA, projectB };
 }
 
-test('workspace snapshot previews current project roots and draft with live activity', async (t) => {
+test('workspace snapshot previews current project roots with live activity', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
@@ -146,7 +148,11 @@ test('workspace snapshot previews current project roots and draft with live acti
   let snapshot = chat.snapshot();
   assert.equal(snapshot.workspace.projectId, projectA.id);
   const ids = snapshot.workspace.threads.map((thread) => thread.id).sort();
-  assert.deepEqual(ids, ['root-a', 'root-b', snapshot.current.id].sort());
+  assert.deepEqual(ids, ['root-a', 'root-b']);
+  assert.equal(
+    snapshot.workspace.threads.some((thread) => thread.isDraft),
+    false,
+  );
   assert.equal(
     snapshot.workspace.threads.some((thread) => thread.id === 'root-other'),
     false,
@@ -156,6 +162,9 @@ test('workspace snapshot previews current project roots and draft with live acti
     false,
   );
   const rootA = snapshot.workspace.threads.find((thread) => thread.id === 'root-a');
+  chat.records.find((record) => record.id === 'root-a').summary = 'Fixing the parser tests.';
+  snapshot = chat.snapshot();
+  assert.equal(snapshot.workspace.threads.find((thread) => thread.id === 'root-a').summary, 'Fixing the parser tests.');
   assert.equal(rootA.status, 'waiting');
   assert.equal(rootA.busy, true);
   assert.equal(rootA.task, 'Fix the parser');
@@ -180,10 +189,6 @@ test('workspace snapshot previews current project roots and draft with live acti
   assert.equal(rootB.status, 'idle');
   assert.equal(rootB.busy, false);
   assert.deepEqual(rootB.activity, []);
-  const draft = snapshot.workspace.threads.find((thread) => thread.isDraft);
-  assert.ok(draft);
-  assert.equal(draft.status, 'draft');
-  assert.equal(draft.busy, false);
   chat.open('root-other');
   snapshot = chat.snapshot();
   assert.equal(snapshot.workspace.projectId, projectB.id);
@@ -192,6 +197,158 @@ test('workspace snapshot previews current project roots and draft with live acti
     ['root-other'],
   );
   chat.close();
+});
+
+test('workspace snapshot shows a draft only for projects without sessions', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const { projectB } = seedWorkspace(path, dir);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+
+  chat.newChat(projectB.id);
+  let snapshot = chat.snapshot();
+  assert.equal(
+    snapshot.workspace.threads.some((thread) => thread.isDraft),
+    false,
+  );
+  assert.deepEqual(
+    snapshot.workspace.threads.map((thread) => thread.id),
+    ['root-other'],
+  );
+
+  const emptyRoot = join(dir, 'empty');
+  await mkdir(emptyRoot);
+  const empty = chat.createProject({ workspaceRoot: emptyRoot }).project;
+  chat.newChat(empty.id);
+  snapshot = chat.snapshot();
+  const draft = snapshot.workspace.threads.find((thread) => thread.isDraft);
+  assert.ok(draft);
+  assert.equal(draft.status, 'draft');
+  assert.equal(draft.busy, false);
+  assert.equal(snapshot.workspace.threads.length, 1);
+  chat.close();
+});
+
+test('workspace snapshot rolls up completed file changes and updates live', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const rootTurn = {
+    id: 'seed-root-turn',
+    text: 'edit root',
+    attachments: [],
+    status: 'completed',
+    model: 'Demo',
+    created: 1,
+    finished: 2,
+    items: [
+      {
+        id: 'tool-root',
+        kind: 'tool',
+        name: 'edit',
+        status: 'completed',
+        fileChanges: [{ path: 'src/app.js', additions: 2, deletions: 1 }],
+      },
+    ],
+  };
+  const agentTurn = {
+    id: 'seed-agent-turn',
+    text: 'edit agent',
+    attachments: [],
+    status: 'completed',
+    model: 'Demo',
+    created: 1,
+    finished: 2,
+    items: [
+      {
+        id: 'tool-agent',
+        kind: 'tool',
+        name: 'edit',
+        status: 'completed',
+        fileChanges: [
+          { path: '.\\src\\app.js', additions: 3, deletions: 2 },
+          { path: 'agent-only.js', additions: 1, deletions: 1 },
+        ],
+      },
+      {
+        id: 'tool-agent-failed',
+        kind: 'tool',
+        name: 'edit',
+        status: 'failed',
+        fileChanges: [{ path: 'failed.js', additions: 99, deletions: 99 }],
+      },
+    ],
+  };
+  seedWorkspace(path, dir, { rootTurns: [rootTurn], agentTurns: [agentTurn] });
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  let snapshot = chat.snapshot();
+  assert.deepEqual(snapshot.workspace.threads.find((thread) => thread.id === 'root-a').changes, {
+    files: 2,
+    additions: 6,
+    deletions: 4,
+  });
+  assert.deepEqual(snapshot.workspace.threads.find((thread) => thread.id === 'root-b').changes, {
+    files: 0,
+    additions: 0,
+    deletions: 0,
+  });
+
+  await chat.send({ text: 'live edit', model });
+  harness.emit('session.tool.input.started', {
+    sessionID: 'root-a-session',
+    id: 'call_live',
+    name: 'edit',
+  });
+  harness.emit('session.tool.success', {
+    sessionID: 'root-a-session',
+    id: 'call_live',
+    metadata: {
+      files: [{ file: 'src/live.js', additions: 4, deletions: 2, patch: '@@ -1 +1 @@\n-a\n+b\n' }],
+    },
+  });
+  snapshot = chat.snapshot();
+  assert.deepEqual(snapshot.workspace.threads.find((thread) => thread.id === 'root-a').changes, {
+    files: 3,
+    additions: 10,
+    deletions: 6,
+  });
+
+  harness.emit('session.tool.input.started', {
+    sessionID: 'root-a-session',
+    id: 'call_live2',
+    name: 'edit',
+  });
+  harness.emit('session.tool.success', {
+    sessionID: 'root-a-session',
+    id: 'call_live2',
+    metadata: { files: [{ file: 'src/live.js', additions: 1, deletions: 0 }] },
+  });
+  harness.emit('session.tool.input.started', {
+    sessionID: 'root-a-session',
+    id: 'call_failed',
+    name: 'edit',
+  });
+  harness.emit('session.tool.failed', {
+    sessionID: 'root-a-session',
+    id: 'call_failed',
+    error: { message: 'nope' },
+    metadata: { files: [{ file: 'src/fail.js', additions: 9, deletions: 9 }] },
+  });
+  snapshot = chat.snapshot();
+  assert.deepEqual(snapshot.workspace.threads.find((thread) => thread.id === 'root-a').changes, {
+    files: 3,
+    additions: 11,
+    deletions: 6,
+  });
 });
 
 test('grid preference and workspace thread ordering helpers stay pure', () => {

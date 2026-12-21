@@ -121,6 +121,8 @@ export class Store {
         projectId: row.project_id,
         directory: project?.workspaceRoot ?? row.directory,
         title: row.title,
+        summary: row.summary ?? '',
+        summaryUpdated: row.summary_updated ?? null,
         updated: row.updated,
         created: row.created ?? row.updated,
         turns: [],
@@ -153,6 +155,7 @@ export class Store {
         if (turn.model !== null) hydrated.model = turn.model;
         if (turn.finished !== null) hydrated.finished = turn.finished;
         if (turn.error !== null) hydrated.error = turn.error;
+        if (turn.images !== null && turn.images !== undefined) hydrated.images = JSON.parse(turn.images);
         return hydrated;
       });
       return record;
@@ -200,12 +203,14 @@ export class Store {
     const directory = project.workspaceRoot;
     this.db
       .prepare(
-        `INSERT INTO chats (id, project_id, directory, title, updated, created, parent_chat_id, session, selection, permission, queue_held)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chats (id, project_id, directory, title, summary, summary_updated, updated, created, parent_chat_id, session, selection, permission, queue_held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            project_id = excluded.project_id,
            directory = excluded.directory,
            title = excluded.title,
+           summary = excluded.summary,
+           summary_updated = excluded.summary_updated,
            updated = excluded.updated,
            created = excluded.created,
            parent_chat_id = excluded.parent_chat_id,
@@ -219,6 +224,8 @@ export class Store {
         project.id,
         directory,
         chat.title,
+        typeof chat.summary === 'string' && chat.summary ? chat.summary : null,
+        Number.isFinite(chat.summaryUpdated) ? chat.summaryUpdated : null,
         chat.updated,
         chat.created ?? chat.updated ?? Date.now(),
         chat.parentId ?? null,
@@ -283,16 +290,56 @@ export class Store {
     else this.writeMeta('current_project', String(id));
   }
 
+  writeMedia(turnId, media = []) {
+    const insert = this.db.prepare(
+      `INSERT INTO media (id, turn_id, name, mime, data)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         turn_id = excluded.turn_id,
+         name = excluded.name,
+         mime = excluded.mime,
+         data = excluded.data`,
+    );
+    for (const entry of media) {
+      if (!entry?.id || !entry?.name || !entry?.mime || !entry?.bytes) continue;
+      insert.run(entry.id, turnId, entry.name, entry.mime, Buffer.from(entry.bytes));
+    }
+  }
+
+  saveMedia(turnId, media = []) {
+    if (!media.length) return;
+    this.db.exec('BEGIN');
+    try {
+      this.writeMedia(turnId, media);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  loadMedia(id) {
+    const row = this.db.prepare('SELECT id, name, mime, data FROM media WHERE id = ?').get(id);
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      mime: row.mime,
+      bytes: Uint8Array.from(row.data),
+    };
+  }
+
   writeTurn(chatId, turn, position) {
     this.db
       .prepare(
-        `INSERT INTO turns (id, chat_id, position, text, attachments, status, model, created, finished, error, resume_attempts)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO turns (id, chat_id, position, text, attachments, images, status, model, created, finished, error, resume_attempts)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            chat_id = excluded.chat_id,
            position = excluded.position,
            text = excluded.text,
            attachments = excluded.attachments,
+           images = excluded.images,
            status = excluded.status,
            model = excluded.model,
            created = excluded.created,
@@ -306,6 +353,7 @@ export class Store {
         position,
         turn.text ?? '',
         JSON.stringify(turn.attachments ?? []),
+        turn.images?.length ? JSON.stringify(turn.images) : null,
         turn.status,
         turn.model ?? null,
         turn.created,
@@ -317,10 +365,11 @@ export class Store {
     (turn.items ?? []).forEach((item, index) => this.writeItem(turn.id, item, index));
   }
 
-  saveTurn(chatId, turn, position) {
+  saveTurn(chatId, turn, position, media = []) {
     this.db.exec('BEGIN');
     try {
       this.writeTurn(chatId, turn, position);
+      this.writeMedia(turn.id, media);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');

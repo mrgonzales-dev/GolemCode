@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { ArrowUp, ChevronDown, ChevronUp, FileText, ListPlus, Pencil, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronUp, ListPlus, Pencil, X } from 'lucide-react';
+import { localAttachmentMedia } from '../lib/attachments.js';
 import { QUEUE_VISIBLE_ROWS, visibleQueuedItems } from '../lib/queueDisplay.js';
+import { MessageAttachments } from './Attachments.jsx';
 
 export function QueuedMessages({
   queue,
@@ -38,6 +40,7 @@ export function QueuedMessages({
           const editing = editingId === item.id;
           const locked = editingId !== null && !editing;
           const sendDisabled = !editing && (locked || (busy && !canSteer));
+          const media = localAttachmentMedia(item.attachments ?? []);
           return (
             <li
               key={item.id}
@@ -51,16 +54,7 @@ export function QueuedMessages({
               </div>
               <div className="queue-bubble">
                 {item.text && <div>{item.text}</div>}
-                {item.attachments?.length > 0 && (
-                  <div className="message-files">
-                    {item.attachments.map((file, fileIndex) => (
-                      <span key={fileIndex}>
-                        <FileText size={13} aria-hidden="true" />
-                        {file.name}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                <MessageAttachments images={media.images} files={media.files} compact />
               </div>
               <div className="queue-actions">
                 {editing ? (

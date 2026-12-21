@@ -1,5 +1,7 @@
-import { ArrowUpRight, Bot, Square, X } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowUpRight, Bot, Compass, RefreshCw, Square, SquareMenu, Type, X } from 'lucide-react';
 import { agentRowView } from '../lib/agentDisplay.js';
+import { summarySectionView, titleSectionView } from '../lib/threadSummary.js';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
 
 export function RightPanel({
@@ -7,15 +9,153 @@ export function RightPanel({
   agents = [],
   selectedAgentId,
   handoffAgentId = null,
+  threadId = null,
+  threadTitle = '',
+  titleRegenerating = false,
+  titleHasContext = true,
+  onRegenerateTitle,
+  summary = '',
+  summaryUpdated = null,
+  summaryRegenerating = false,
+  summaryHasContext = true,
+  onRegenerateSummary,
   onSelect,
   onStop,
   onHandoff,
   onRemove,
 }) {
+  const summaryView = summarySectionView({
+    summary,
+    summaryUpdated,
+    summaryRegenerating,
+    hasContext: summaryHasContext,
+  });
+  const titleView = titleSectionView({
+    title: threadTitle,
+    titleRegenerating,
+    hasContext: titleHasContext,
+  });
+  const summaryIdentity = `${threadId ?? ''}:${summaryView.updated ?? summaryView.text}`;
+  const [reveal, setReveal] = useState({
+    initialized: false,
+    open: false,
+    threadId: null,
+    loading: false,
+    identity: null,
+    observing: false,
+    snapshot: null,
+    revealId: null,
+  });
+  let nextReveal = reveal;
+  if (
+    !reveal.initialized ||
+    reveal.open !== open ||
+    reveal.threadId !== threadId ||
+    reveal.loading !== summaryView.loading ||
+    reveal.identity !== summaryIdentity
+  ) {
+    let observing = reveal.observing;
+    let snapshot = reveal.snapshot;
+    let revealId = reveal.revealId;
+    const reset = !reveal.initialized || reveal.open !== open || reveal.threadId !== threadId;
+    if (reset || !open) {
+      revealId = null;
+      observing = false;
+      snapshot = null;
+      if (open && summaryView.loading) {
+        observing = true;
+        snapshot = summaryIdentity;
+      }
+    } else if (summaryView.loading) {
+      if (!observing) snapshot = summaryIdentity;
+      observing = true;
+    } else if (observing) {
+      observing = false;
+      if (summaryView.text && summaryIdentity !== snapshot) revealId = summaryIdentity;
+      snapshot = null;
+    }
+    nextReveal = {
+      initialized: true,
+      open,
+      threadId,
+      loading: summaryView.loading,
+      identity: summaryIdentity,
+      observing,
+      snapshot,
+      revealId,
+    };
+    setReveal(nextReveal);
+  }
   if (!open) return null;
+  const revealing = nextReveal.revealId === summaryIdentity;
   return (
-    <aside className="right-panel" aria-label="Right panel">
+    <aside className="right-panel" aria-label="Thread details">
       <div className="right-panel-header">
+        <SquareMenu size={14} aria-hidden="true" />
+        <span>Thread details</span>
+      </div>
+      {titleView.text && (
+        <section className="thread-details-title-row" aria-label="Thread title">
+          <Type size={13} aria-hidden="true" />
+          <h2 className="thread-details-title" title={titleView.text}>
+            {titleView.text}
+          </h2>
+          <button
+            type="button"
+            className={'thread-summary-action' + (titleView.loading ? ' thread-summary-action-loading' : '')}
+            aria-label={titleView.buttonLabel}
+            title={titleView.buttonTitle}
+            disabled={!titleView.canRegenerate}
+            onClick={() => onRegenerateTitle?.()}
+          >
+            <RefreshCw size={12} aria-hidden="true" />
+          </button>
+        </section>
+      )}
+      <section className="thread-summary-section" aria-label="Thread summary">
+        <div className="thread-summary-head">
+          <Compass size={13} aria-hidden="true" />
+          <span className={'thread-summary-title' + (summaryView.loading ? ' shimmer-text' : '')}>Summary</span>
+          <button
+            type="button"
+            className={'thread-summary-action' + (summaryView.loading ? ' thread-summary-action-loading' : '')}
+            aria-label={summaryView.buttonLabel}
+            title={summaryView.buttonTitle}
+            disabled={!summaryView.canRegenerate}
+            onClick={() => onRegenerateSummary?.()}
+          >
+            <RefreshCw size={12} aria-hidden="true" />
+          </button>
+        </div>
+        <div
+          className="thread-summary-body"
+          role="status"
+          aria-live="polite"
+          title={summaryView.updated ? 'Updated ' + new Date(summaryView.updated).toLocaleString() : undefined}
+        >
+          {summaryView.text && (
+            <p
+              key={summaryView.updated ?? summaryView.text}
+              className={
+                'thread-summary-text' +
+                (summaryView.loading ? ' shimmer-text' : revealing ? ' thread-summary-text-reveal' : '')
+              }
+            >
+              {summaryView.text}
+            </p>
+          )}
+          {!summaryView.text && summaryView.status === 'loading' && (
+            <p className="thread-summary-placeholder shimmer-text">{summaryView.message}</p>
+          )}
+          {!summaryView.text && summaryView.status === 'error' && (
+            <p className="thread-summary-placeholder thread-summary-error">{summaryView.message}</p>
+          )}
+          {!summaryView.text && summaryView.status === 'empty' && (
+            <p className="thread-summary-placeholder">{summaryView.message}</p>
+          )}
+        </div>
+      </section>
+      <div className="right-panel-section-head">
         <Bot size={14} aria-hidden="true" />
         <span>Agents</span>
         <span className="right-panel-count" aria-label={`${agents.length} agents`}>

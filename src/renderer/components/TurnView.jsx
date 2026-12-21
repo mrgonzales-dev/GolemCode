@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { CircleAlert, FileText, Square } from 'lucide-react';
+import { CircleAlert, Square } from 'lucide-react';
+import { splitNamedFiles } from '../lib/attachments.js';
 import { formatTime } from '../lib/format.js';
 import { buildTurnBlocks } from '../lib/turnFold.js';
 import { Activity } from './Activity.jsx';
+import { MessageAttachments, MessageFiles } from './Attachments.jsx';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { CompactionDivider } from './CompactionDivider.jsx';
 import { TurnFold } from './TurnFold.jsx';
@@ -35,24 +37,21 @@ function UserCopyButton({ text }) {
 export function TurnView({ turn, onReply, onError }) {
   const assistantItems = turn.items.filter((item) => !(item.kind === 'compaction' && item.source === 'manual'));
   const injected = turn.items.some((item) => item.kind === 'agent-poke');
+  const images = Array.isArray(turn.images) ? turn.images : [];
+  const files = splitNamedFiles(turn.attachments ?? [], images);
+  const hasBubble = Boolean(turn.text || files.length);
   const blocks = buildTurnBlocks({ ...turn, items: assistantItems });
   return (
     <article className="turn" data-turn tabIndex={-1}>
       {!injected && (
         <div className="user-turn">
-          <div className="user-message">
-            {turn.text && <div>{turn.text}</div>}
-            {turn.attachments.length > 0 && (
-              <div className="message-files">
-                {turn.attachments.map((file, index) => (
-                  <span key={index}>
-                    <FileText size={13} />
-                    {file}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
+          {images.length > 0 && <MessageAttachments images={images} />}
+          {hasBubble && (
+            <div className="user-message">
+              {turn.text && <div>{turn.text}</div>}
+              <MessageFiles files={files} />
+            </div>
+          )}
           <div className="turn-meta">
             <UserCopyButton text={turn.text} />
             <time className="turn-time">{formatTime(turn.created)}</time>

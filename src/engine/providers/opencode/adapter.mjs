@@ -266,6 +266,66 @@ export class OpenCode {
     return this.request(this.sessionPath(id, '/compact'), { method: 'POST', body: { id: inputID } });
   }
 
+  async generateText({ directory, model, prompt, timeoutMs = 45_000 } = {}) {
+    if (typeof directory !== 'string' || !directory.trim()) throw new Error('A workspace directory is required.');
+    if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('A prompt is required.');
+    let stream;
+    let sessionId;
+    let timer;
+    let settled = false;
+    let resolveResult;
+    let rejectResult;
+    const result = new Promise((resolve, reject) => {
+      resolveResult = resolve;
+      rejectResult = reject;
+    });
+    const settle = (error, value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (error) rejectResult(error);
+      else resolveResult(value);
+    };
+    const texts = new Map();
+    const onEvent = (event) => {
+      if (!event?.data || !sessionId) return;
+      const data = event.data;
+      if (data.sessionID !== sessionId) return;
+      if (event.type === 'session.text.ended' && typeof data.text === 'string') {
+        texts.set(`${data.assistantMessageID ?? 'a'}:${data.ordinal ?? 0}`, data.text);
+        return;
+      }
+      if (event.type === 'session.execution.succeeded') {
+        settle(undefined, [...texts.values()].join('\n').trim());
+        return;
+      }
+      if (event.type === 'session.execution.failed') {
+        settle(new Error(String(data.error?.message || 'The model could not generate a reply.').slice(0, 300)));
+        return;
+      }
+      if (event.type === 'session.execution.interrupted') {
+        settle(new Error('The model stopped while generating a reply.'));
+      }
+    };
+    try {
+      stream = await this.connectEvents(onEvent, (error) => {
+        settle(new Error(error?.message || 'OpenCode stopped sending events.'));
+      });
+      timer = setTimeout(() => settle(new Error('The model did not reply in time.')), timeoutMs);
+      sessionId = await this.create(directory, model, [{ action: '*', resource: '*', effect: 'deny' }]);
+      await this.prompt(sessionId, { text: prompt });
+    } catch (error) {
+      settle(error);
+    }
+    try {
+      return await result;
+    } finally {
+      if (timer) clearTimeout(timer);
+      stream?.close();
+      if (sessionId) await Promise.resolve(this.remove(sessionId)).catch(() => {});
+    }
+  }
+
   mcpPath(name, directory) {
     return (
       '/api/experimental/mcp/' + encodeURIComponent(name) + '?location%5Bdirectory%5D=' + encodeURIComponent(directory)

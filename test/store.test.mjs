@@ -28,7 +28,7 @@ function addProject(store, workspaceRoot = '/w', title = 'Workspace', overrides 
   return project;
 }
 
-test('store creates schema v4, is private, and round-trips project and chat metadata', async (t) => {
+test('store creates schema v6, is private, and round-trips project and chat metadata', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
   const one = addProject(store, '/work/one', 'One', { updated: 10 });
@@ -38,6 +38,8 @@ test('store creates schema v4, is private, and round-trips project and chat meta
     projectId: one.id,
     directory: one.workspaceRoot,
     title: 'Alpha',
+    summary: 'The user is fixing login.',
+    summaryUpdated: 350,
     updated: 200,
     session: 'ses_1',
     selection: { providerID: 'p', id: 'm', variant: 'high' },
@@ -58,7 +60,7 @@ test('store creates schema v4, is private, and round-trips project and chat meta
   const mode = (await stat(path)).mode & 0o777;
   assert.equal(mode, 0o600);
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 6);
   raw.close();
 
   store = new Store(path);
@@ -82,6 +84,10 @@ test('store creates schema v4, is private, and round-trips project and chat meta
   assert.deepEqual(loaded.records[0].selection, { providerID: 'p', id: 'm', variant: 'high' });
   assert.equal(loaded.records[0].session, 'ses_1');
   assert.equal(loaded.records[0].permission, 'supervised');
+  assert.equal(loaded.records[0].summary, 'The user is fixing login.');
+  assert.equal(loaded.records[0].summaryUpdated, 350);
+  assert.equal(loaded.records[1].summary, '');
+  assert.equal(loaded.records[1].summaryUpdated, null);
   assert.equal(loaded.records[1].session, undefined);
   assert.equal(loaded.records[1].selection, undefined);
   assert.equal(loaded.records[1].permission, undefined);
@@ -170,6 +176,37 @@ test('turns and items round-trip in position order and strip transient state', a
   assert.equal(loaded[0].items[4].replying, undefined);
   assert.equal(loaded[1].error, 'stopped');
   assert.equal('finished' in loaded[1], false);
+  store.close();
+});
+
+test('turn images and media round-trip and cascade with the chat', async (t) => {
+  const { path } = await tempDb(t);
+  const store = new Store(path);
+  const project = addProject(store, '/w');
+  store.saveChat({ id: 'a', projectId: project.id, directory: '/w', title: 'A', updated: 1 });
+  const image = { id: 'media-1', name: 'pic.png', mime: 'image/png', bytes: Uint8Array.of(137, 80, 78, 71) };
+  store.saveTurn(
+    'a',
+    {
+      id: 't1',
+      text: 'look',
+      attachments: ['pic.png'],
+      images: [{ id: image.id, name: image.name, mime: image.mime }],
+      status: 'completed',
+      created: 1,
+      items: [],
+    },
+    0,
+    [image],
+  );
+  const loaded = store.load().records[0].turns[0];
+  assert.deepEqual(loaded.images, [{ id: 'media-1', name: 'pic.png', mime: 'image/png' }]);
+  assert.deepEqual(store.loadMedia('media-1'), image);
+  assert.equal(store.loadMedia('missing'), null);
+  store.saveTurn('a', { ...loaded, status: 'stopped' }, 0);
+  assert.deepEqual(store.loadMedia('media-1'), image);
+  store.deleteChat('a');
+  assert.equal(store.loadMedia('media-1'), null);
   store.close();
 });
 
@@ -358,7 +395,7 @@ test('project store supports upsert, soft delete, and active-root uniqueness', a
   reopened.close();
 });
 
-test('opening a v1 database upgrades to v4 without losing transcript', async (t) => {
+test('opening a v1 database upgrades to v6 without losing transcript', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -396,7 +433,7 @@ test('opening a v1 database upgrades to v4 without losing transcript', async (t)
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 6);
   check.close();
   const loaded = store.load();
   const record = loaded.records[0];
@@ -408,6 +445,8 @@ test('opening a v1 database upgrades to v4 without losing transcript', async (t)
   assert.equal(loaded.currentProjectId, loaded.projects[0].id);
   assert.equal(record.queueHeld, false);
   assert.deepEqual(record.queue, []);
+  assert.equal(record.summary, '');
+  assert.equal(record.summaryUpdated, null);
   assert.equal(record.turns[0].items[0].text, 'reply');
   assert.equal(record.turns[0].resumeAttempts, 0);
   store.saveQueue({
@@ -618,7 +657,7 @@ test('schema v4 saves agents as child chats and cascades parent delete', async (
   raw.close();
 });
 
-test('v3 database upgrades to v4 with parent column and created backfill', async (t) => {
+test('v3 database upgrades to v6 with parent, summary, and image columns', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -663,13 +702,15 @@ test('v3 database upgrades to v4 with parent column and created backfill', async
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 6);
   const columns = check
     .prepare('PRAGMA table_info(chats)')
     .all()
     .map((row) => row.name);
   assert.ok(columns.includes('parent_chat_id'));
   assert.ok(columns.includes('created'));
+  assert.ok(columns.includes('summary'));
+  assert.ok(columns.includes('summary_updated'));
   check.close();
   const loaded = store.load();
   assert.equal(loaded.records.length, 1);

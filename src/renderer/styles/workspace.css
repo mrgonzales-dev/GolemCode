@@ -132,8 +132,27 @@
 .workspace-new-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
+}
+.workspace-new-actions .toolbar-spacer {
+  flex: 1;
+}
+.workspace-new-actions .icon-button {
+  width: 30px;
+  height: 30px;
+}
+.workspace-new-actions .send-button {
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+.workspace-new-thread .voice-notice {
+  max-width: 100%;
+  margin: 0 0 2px;
+}
+.workspace-new-thread .attachment-list {
+  padding: 0 2px 2px;
 }
 .workspace-new-hint {
   flex: 1;
@@ -317,115 +336,157 @@
   font-size: 10px;
   line-height: 1.5;
 }
-.workspace-card-agent-running {
-  color: var(--primary);
-  font-weight: 600;
+.workspace-card {
+  cursor: pointer;
 }
-.workspace-card-task {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--secondary);
-  font-size: 11px;
-  line-height: 1.35;
-}
-.workspace-card-tale {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-height: 44px;
-  max-height: 94px;
-  overflow: hidden;
-  padding-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: var(--soft);
-  mask-image: linear-gradient(to bottom, #000 70%, transparent);
-}
-.workspace-tale-row {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-}
-.workspace-tale-row.kind-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  color: var(--secondary);
-  white-space: normal;
-}
-.workspace-tale-row.kind-tool,
-.workspace-tale-row.kind-steer,
-.workspace-tale-row.kind-attention,
-.workspace-tale-row.kind-agent {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  white-space: nowrap;
-}
-.workspace-tale-label {
-  flex: none;
-  color: var(--soft);
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.workspace-tale-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--secondary);
-}
-.workspace-tale-state {
-  flex: none;
-  color: var(--soft);
-  font-size: 9.5px;
-}
-.workspace-tale-row.kind-attention .workspace-tale-state {
-  color: var(--primary);
-}
-.workspace-card-empty {
-  display: block;
-  padding-top: 2px;
-  color: var(--soft);
-  font-style: italic;
-}
-.workspace-card-foot {
+.workspace-card-actions {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  gap: 1px;
+  margin-left: auto;
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+  position: relative;
+  z-index: 2;
+}
+.workspace-card:hover .workspace-card-actions,
+.workspace-card:focus-within .workspace-card-actions {
+  opacity: 1;
+}
+.workspace-card-action {
+  width: 20px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--soft);
   font-size: 10px;
 }
-.workspace-card-status {
-  color: var(--secondary);
-  font-weight: 550;
-}
-.workspace-card-status.status-running,
-.workspace-card-status.status-waiting,
-.workspace-card-status.status-resuming,
-.workspace-card-status.status-compacting {
+.workspace-card-action:hover:not(:disabled) {
+  background: var(--border);
   color: var(--primary);
 }
-.workspace-card-status.status-stopped,
-.workspace-card-status.status-failed {
-  color: var(--soft);
+.workspace-card-action:disabled {
+  opacity: 0.45;
 }
-.workspace-card-meta {
-  color: var(--soft);
+.workspace-card-action.confirm {
+  width: auto;
+  padding: 0 6px;
+  background: color-mix(in srgb, var(--danger, var(--primary)) 18%, transparent);
+  color: var(--danger, var(--primary));
 }
-.workspace-card-meta::before {
-  content: '·';
-  margin-right: 7px;
-  color: var(--border);
+.workspace-card-title-input {
+  flex: 1;
+  min-width: 0;
+  height: 21px;
+  padding: 0 5px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+}
+.workspace-card-summary-title {
+  flex: none;
+  min-width: 0;
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+.workspace-card-summary-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.workspace-card-summary {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--secondary);
+  font-size: 11px;
+  line-height: 1.42;
+  padding-right: 2px;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.workspace-card-summary-action {
+  flex: none;
+  margin-top: 1px;
+}
+.workspace-card-summary-empty {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+}
+.workspace-card-generate {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--soft);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.workspace-card-generate:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--primary);
+}
+.workspace-card-generate:disabled {
+  opacity: 0.55;
+}
+.workspace-card-summary::-webkit-scrollbar {
+  display: none;
+}
+.workspace-card-foot {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  color: var(--soft);
+  font-size: 10px;
+  line-height: 1.3;
+}
+.workspace-card-change-files {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-card-change-stats {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-card-change-add {
+  color: var(--diff-add);
+}
+.workspace-card-change-del {
+  color: var(--diff-del);
 }
 .workspace-empty {
   display: flex;
@@ -460,4 +521,10 @@
 .chat-pane.workspace-mode > .footer,
 .chat-pane.workspace-mode > .agent-bar {
   display: none;
+}
+
+@media (hover: none) {
+  .workspace-card-actions {
+    opacity: 1;
+  }
 }

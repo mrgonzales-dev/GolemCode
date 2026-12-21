@@ -1,4 +1,5 @@
 import { agentsForRoot, agentSummary } from './agents.mjs';
+import { hasCompletedSummaryContext, hasSessionSummaryContext } from './summary.mjs';
 
 const PREVIEW_ITEMS = 5;
 const PREVIEW_TEXT_CLIP = 280;
@@ -53,6 +54,7 @@ export function workspaceThread(chat, record, isDraft = false) {
   else if (latest?.status === 'stopped' || latest?.status === 'interrupted') status = 'stopped';
   else if (latest?.status === 'running') status = 'running';
   else if (isDraft && !latest) status = 'draft';
+  const agentSummaries = agentsForRoot(chat, record.id).map((agent) => agentSummary(chat, agent));
   return {
     id: record.id,
     projectId: record.projectId,
@@ -66,8 +68,14 @@ export function workspaceThread(chat, record, isDraft = false) {
     queueLength: record.queue?.length ?? 0,
     queueHeld: Boolean(record.queueHeld),
     task: clip(latest?.text || '', PREVIEW_TASK_CLIP),
+    summary: typeof record.summary === 'string' ? record.summary : '',
+    summaryRegenerating: Boolean(chat.summaryRegenerations?.has?.(record.id)),
+    titleRegenerating: Boolean(chat.titleRegenerations?.has?.(record.id)),
+    summaryHasContext: hasSessionSummaryContext(record, { agents: agentSummaries }),
+    titleHasContext: hasCompletedSummaryContext(record),
+    changes: chat.workspaceChanges?.(record) ?? { files: 0, additions: 0, deletions: 0 },
     activity: activityFor(latest),
-    agents: agentsForRoot(chat, record.id).map((agent) => agentSummary(chat, agent)),
+    agents: agentSummaries,
   };
 }
 
@@ -76,15 +84,17 @@ export function workspaceSnapshot(chat) {
   const records = (chat.records ?? []).filter((record) => record.projectId === projectId);
   const threads = records.map((record) => workspaceThread(chat, record, false));
   const seen = new Set(threads.map((thread) => thread.id));
-  const draft = chat.projectDrafts?.get(projectId);
-  if (draft && !seen.has(draft.id)) {
-    threads.push(workspaceThread(chat, draft, true));
-    seen.add(draft.id);
-  }
-  const current = chat.current;
-  if (current?.projectId === projectId && !seen.has(current.id)) {
-    const isDraft = !records.some((record) => record.id === current.id);
-    threads.push(workspaceThread(chat, current, isDraft));
+  if (records.length === 0) {
+    const draft = chat.projectDrafts?.get(projectId);
+    if (draft && !seen.has(draft.id)) {
+      threads.push(workspaceThread(chat, draft, true));
+      seen.add(draft.id);
+    }
+    const current = chat.current;
+    if (current?.projectId === projectId && !seen.has(current.id)) {
+      const isDraft = !records.some((record) => record.id === current.id);
+      threads.push(workspaceThread(chat, current, isDraft));
+    }
   }
   return { projectId, threads };
 }

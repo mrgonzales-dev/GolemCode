@@ -425,6 +425,10 @@
   height: 24px;
   color: var(--muted);
 }
+.project-actions .workspace-project-toggle[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--primary);
+}
 .project-actions .sidebar-icon-button:hover:not(:disabled) {
   background: var(--hover);
   color: var(--primary);

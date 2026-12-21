@@ -12,6 +12,7 @@ export async function compact(chat, model) {
   const { selection } = chat.resolveModel(model);
   const run = { kind: 'compaction', chat: chatRecord, inputID: 'msg_' + randomUUID() };
   const session = chatRecord.session;
+  chat.cancelIdleSummary?.(chatRecord.parentId ?? chatRecord.id);
   chat.runs.set(chatRecord.id, run);
   chat.error = undefined;
   chat.setCompaction(chatRecord, { status: 'running', source: 'manual' });
@@ -104,4 +105,6 @@ export function finishCompaction(chat, run, status, message) {
   chat.emit();
   chat.scheduleDrain(run.chat);
   chat.flushAgentInjections?.(run.chat);
+  const root = run.chat.parentId ? chat.summaryRootRecord?.(run.chat.parentId) : run.chat;
+  if (root) chat.scheduleIdleSummary?.(root);
 }

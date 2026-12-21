@@ -199,6 +199,7 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
   };
   chat.setCompaction(chatRecord, undefined);
   dropPending();
+  chat.cancelIdleSummary?.(chatRecord.parentId ?? chatRecord.id);
   chat.runs.set(chatRecord.id, run);
   chat.persistChat(chatRecord);
   chat.persistTurn(chatRecord, turn);

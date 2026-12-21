@@ -129,12 +129,12 @@ export function applyRunEvent(chat, run, event) {
       if (item) {
         if ((!item.name || item.name === 'Tool') && data.name) {
           item.name = data.name;
-          if (run.accepted) chat.persistItem(run.turn, item);
+          if (run.accepted) chat.persistItem(run.turn, item, run.chat);
         }
       } else {
         item = { id, kind: 'tool', name: data.name || 'Tool', status: 'running' };
         items.push(item);
-        if (run.accepted) chat.persistItem(run.turn, item);
+        if (run.accepted) chat.persistItem(run.turn, item, run.chat);
       }
     } else {
       if (!item) return;
@@ -155,7 +155,7 @@ export function applyRunEvent(chat, run, event) {
         const fileChanges = extractToolFileChanges(data.metadata);
         if (fileChanges.length) item.fileChanges = fileChanges;
       } else return;
-      if (run.accepted) chat.persistItem(run.turn, item);
+      if (run.accepted) chat.persistItem(run.turn, item, run.chat);
     }
   } else if (type === 'permission.asked') {
     const item = {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { basename, extname } from 'node:path';
 
 export const MAX_FILES = 6;
@@ -15,6 +16,7 @@ export function prepareAttachments(attachments, supportsImages) {
   if (!Array.isArray(attachments) || attachments.length > MAX_FILES) throw new Error('Attach up to six files.');
   const files = [];
   const names = [];
+  const media = [];
   const notes = [];
   let textBytes = 0;
   for (const attachment of attachments) {
@@ -26,6 +28,7 @@ export function prepareAttachments(attachments, supportsImages) {
     if (mime) {
       if (!supportsImages) throw new Error('This model does not accept images. Choose a vision-capable model.');
       files.push({ name, uri: 'data:' + mime + ';base64,' + bytes.toString('base64') });
+      media.push({ id: randomUUID(), name, mime, bytes: Uint8Array.from(bytes) });
       continue;
     }
     if (/^\.(png|jpe?g|gif|webp|svg)$/i.test(extname(name))) throw new Error(name + ' is not a supported image.');
@@ -40,5 +43,10 @@ export function prepareAttachments(attachments, supportsImages) {
     if (text.includes('\0')) throw new Error(name + ' is not a UTF-8 text file or supported image.');
     notes.push({ name, text });
   }
-  return { files, names, context: notes.length ? 'Attached text files (JSON):\n' + JSON.stringify(notes) : '' };
+  return {
+    files,
+    names,
+    media,
+    context: notes.length ? 'Attached text files (JSON):\n' + JSON.stringify(notes) : '',
+  };
 }

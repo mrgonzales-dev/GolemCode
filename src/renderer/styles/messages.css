@@ -1,6 +1,11 @@
 .turn + .turn {
   margin-top: 30px;
 }
+.user-turn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
 .user-message {
   width: fit-content;
   max-width: 86%;

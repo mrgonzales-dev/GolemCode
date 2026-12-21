@@ -83,6 +83,27 @@ function migrateV4(db) {
   `);
 }
 
+function migrateV5(db) {
+  db.exec(`
+    ALTER TABLE chats ADD COLUMN summary TEXT;
+    ALTER TABLE chats ADD COLUMN summary_updated INTEGER;
+  `);
+}
+
+function migrateV6(db) {
+  db.exec(`
+    ALTER TABLE turns ADD COLUMN images TEXT;
+    CREATE TABLE media (
+      id TEXT PRIMARY KEY,
+      turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      data BLOB NOT NULL
+    );
+    CREATE INDEX media_turn_id ON media(turn_id);
+  `);
+}
+
 export const MIGRATIONS = [
   `
   CREATE TABLE meta (
@@ -138,4 +159,6 @@ export const MIGRATIONS = [
   `,
   migrateV3,
   migrateV4,
+  migrateV5,
+  migrateV6,
 ];

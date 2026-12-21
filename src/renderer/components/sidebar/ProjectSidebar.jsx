@@ -39,6 +39,8 @@ export function ProjectSidebar({
   onReorderChats,
   onOpenSettings,
   settingsButtonRef,
+  workspaceMode = false,
+  onToggleWorkspace,
   onSearchChats,
   searchHistory = [],
   onRememberSearch,
@@ -493,6 +495,8 @@ export function ProjectSidebar({
                     onToggle={() => onToggleProject(project.id)}
                     onNewChat={() => handleNewChat(project.id)}
                     onDelete={() => setDeleteTarget({ id: project.id, title: project.title, chatCount: chats.length })}
+                    workspaceActive={workspaceMode && project.id === currentProjectId}
+                    onWorkspace={() => onToggleWorkspace?.(project.id)}
                     onDragStart={(event) => beginProjectDrag(event, project.id)}
                     onDragEnd={resetDrag}
                     onDragOver={(event) => projectDragOver(event, project.id)}
