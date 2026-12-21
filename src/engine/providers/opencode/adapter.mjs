@@ -250,6 +250,22 @@ export class OpenCode {
     return this.request(this.sessionPath(id, '/prompt'), { method: 'POST', body, timeout: 30_000 });
   }
 
+  steer(id, inboxID, body) {
+    return this.request(this.sessionPath(id, '/prompt'), {
+      method: 'POST',
+      body: { ...body, id: inboxID, delivery: 'steer' },
+      timeout: 30_000,
+    });
+  }
+
+  cancelInbox(id, inboxID) {
+    return this.request(this.sessionPath(id, '/inbox/' + encodeURIComponent(inboxID)), { method: 'DELETE' });
+  }
+
+  compact(id, inputID) {
+    return this.request(this.sessionPath(id, '/compact'), { method: 'POST', body: { id: inputID } });
+  }
+
   async generateText({ directory, model, prompt, timeoutMs = 45_000 } = {}) {
     if (typeof directory !== 'string' || !directory.trim()) throw new Error('A workspace directory is required.');
     if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('A prompt is required.');
