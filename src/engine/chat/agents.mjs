@@ -40,7 +40,7 @@ export function isManagedSession(chat, sessionId) {
 }
 
 export function agentStatus(chat, agent) {
-  if (chat.runs?.has(agent.id)) return 'running';
+  if (chat.runs?.has(agent.id) || chat.resumePendingFor?.(agent)) return 'running';
   const latest = agent.turns?.at(-1);
   if (!latest) return 'idle';
   if (latest.status === 'running') return 'running';
@@ -82,7 +82,9 @@ export function selectAgent(chat, id) {
 export function removeAgent(chat, id) {
   const agent = (chat.agents ?? []).find((entry) => entry.id === id && entry.parentId === chat.current?.id);
   if (!agent) throw new Error('Agent is unavailable.');
-  if (chat.runs?.has(agent.id)) throw new Error('Stop the running agent before removing it.');
+  if (chat.runs?.has(agent.id) || chat.resumePendingFor?.(agent)) {
+    throw new Error('Stop the running agent before removing it.');
+  }
   chat.agents = chat.agents.filter((entry) => entry !== agent);
   chat.releaseMcp?.(agent.id);
   if (chat.selectedAgentId === agent.id) chat.selectedAgentId = null;

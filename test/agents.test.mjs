@@ -110,7 +110,7 @@ function makeHarness(options = {}) {
   };
 }
 
-function seedWorkspace(path, dir, agents = []) {
+function seedWorkspace(path, dir, agents = [], options = {}) {
   const root = resolve(dir);
   const store = new Store(path);
   const project = {
@@ -129,12 +129,28 @@ function seedWorkspace(path, dir, agents = []) {
     updated: 10,
     created: 10,
     session: 'root-session',
+    ...(options.root ?? {}),
   });
+  for (const [index, turn] of (options.rootTurns ?? []).entries()) store.saveTurn('root', turn, index);
+  for (const extra of options.extraRoots ?? []) {
+    store.saveChat({
+      id: extra.id,
+      projectId: extra.projectId ?? project.id,
+      directory: root,
+      title: extra.title ?? extra.id,
+      updated: extra.updated ?? 30,
+      created: extra.created ?? 30,
+      session: extra.session,
+      selection: extra.selection ?? model,
+      permission: extra.permission,
+    });
+    for (const [index, turn] of (extra.turns ?? []).entries()) store.saveTurn(extra.id, turn, index);
+  }
   for (const agent of agents) {
     store.saveChat({
       id: agent.id,
       parentId: agent.parentId ?? 'root',
-      projectId: project.id,
+      projectId: agent.projectId ?? project.id,
       directory: root,
       title: agent.title ?? 'Agent task',
       updated: agent.updated ?? 20,
@@ -441,7 +457,7 @@ test('stopAgent stops only that agent run and holds its queue', async (t) => {
   chat.close();
 });
 
-test('interruptForClose interrupts all runs and reopening preserves agents without auto-resuming them', async (t) => {
+test('reopening auto-resumes interrupted root and current-thread agents in parallel', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');
   seedWorkspace(path, dir, [{ id: 'agent-1', session: 'agent-session-1' }]);
@@ -452,6 +468,7 @@ test('interruptForClose interrupts all runs and reopening preserves agents witho
   await chat.send({ text: 'root task', model });
   chat.selectAgent('agent-1');
   await chat.send({ text: 'agent task', model });
+  await chat.send({ text: 'queued follow up', model, mode: 'queue' });
   chat.interruptForClose();
   chat.close();
 
@@ -461,33 +478,95 @@ test('interruptForClose interrupts all runs and reopening preserves agents witho
   assert.equal(loaded.records[0].turns[0].error, CLOSE_INTERRUPTION);
   assert.equal(loaded.agents[0].turns[0].status, 'interrupted');
   assert.equal(loaded.agents[0].turns[0].error, CLOSE_INTERRUPTION);
+  assert.equal(loaded.agents[0].queueHeld, true);
   stored.close();
 
   const second = makeHarness();
   const reopened = new Chat(second.adapter, path, dir);
   await reopened.init();
-  const snapshot = reopened.snapshot();
+  let snapshot = reopened.snapshot();
   assert.equal(snapshot.selectedAgentId, null);
   assert.equal(snapshot.resuming, true);
   assert.equal(snapshot.busy, true);
   assert.equal(snapshot.current.turns[0].status, 'interrupted');
-  assert.equal(snapshot.agents[0].status, 'stopped');
-  await reopened.refresh();
-  await settleUntil(() => second.calls.prompts.length === 1);
-  assert.equal(second.calls.prompts.length, 1);
-  assert.equal(second.calls.prompts[0][0], 'root-session');
-  assert.equal(second.calls.prompts[0][1].text, CONTINUATION_PROMPT);
+  assert.equal(snapshot.agents[0].status, 'running');
+  assert.equal(snapshot.agents[0].busy, true);
+  reopened.selectAgent('agent-1');
+  snapshot = reopened.snapshot();
+  assert.equal(snapshot.activeAgent.turns[0].status, 'interrupted');
+  assert.equal(snapshot.resuming, true);
+  assert.equal(snapshot.busy, true);
+  assert.equal(snapshot.activeAgent.queueHeld, true);
+  assert.equal(snapshot.activeAgent.queue.length, 1);
+
+  await Promise.all([reopened.refresh(), reopened.refresh()]);
+  await settleUntil(() => second.calls.prompts.length === 2);
+  assert.equal(second.calls.prompts.length, 2);
+  assert.equal(second.calls.creates.length, 0);
+  assert.deepEqual(
+    second.calls.prompts.map(([session, payload]) => [session, payload.text]),
+    [
+      ['root-session', CONTINUATION_PROMPT],
+      ['agent-session-1', CONTINUATION_PROMPT],
+    ].sort(([left], [right]) => (left === 'root-session' ? -1 : right === 'root-session' ? 1 : 0)),
+  );
+  assert.equal(
+    second.calls.selects.some(([session]) => session === 'agent-session-1'),
+    true,
+  );
+  assert.equal(
+    second.calls.permissions.some(([session]) => session === 'agent-session-1'),
+    true,
+  );
+  snapshot = reopened.snapshot();
+  assert.equal(snapshot.activeAgent.turns[0].status, 'running');
+  assert.equal(snapshot.activeAgent.turns[0].resumeAttempts, 1);
+  assert.equal(
+    snapshot.activeAgent.turns[0].items.some(
+      (item) => item.kind === 'notice' && item.text === 'Resumed after GolemCode closed',
+    ),
+    true,
+  );
+
+  second.emit('session.text.delta', {
+    sessionID: 'agent-session-1',
+    assistantMessageID: 'resumed-a',
+    ordinal: 0,
+    delta: 'agent resumed reply',
+  });
+  second.emit('session.execution.succeeded', { sessionID: 'agent-session-1' });
+  snapshot = reopened.snapshot();
+  assert.equal(snapshot.activeAgent.turns.length, 1);
+  assert.equal(snapshot.activeAgent.turns[0].status, 'completed');
+  assert.equal(snapshot.activeAgent.turns[0].resumeAttempts, 1);
+  assert.equal(
+    snapshot.activeAgent.turns[0].items.some((item) => item.kind === 'text' && item.text === 'agent resumed reply'),
+    true,
+  );
+  assert.equal(snapshot.agents[0].status, 'idle');
+  assert.equal(snapshot.agents[0].busy, false);
+
+  reopened.selectAgent(null);
+  assert.equal(reopened.snapshot().current.turns[0].status, 'running');
+  assert.equal(reopened.snapshot().busy, true);
+  second.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  assert.equal(reopened.snapshot().current.turns[0].status, 'completed');
 
   reopened.selectAgent('agent-1');
-  assert.equal(reopened.snapshot().activeAgent.turns[0].status, 'interrupted');
-  assert.equal(reopened.snapshot().busy, false);
-  await new Promise((resolveTick) => setTimeout(resolveTick, 5));
-  assert.equal(second.calls.prompts.length, 1);
-  assert.equal(
-    second.calls.prompts.some(([session]) => session === 'agent-session-1'),
-    false,
-  );
+  assert.equal(reopened.snapshot().activeAgent.queueHeld, true);
+  assert.equal(reopened.snapshot().activeAgent.queue.length, 1);
+  assert.equal(second.calls.prompts.length, 2);
   reopened.close();
+
+  const third = makeHarness();
+  const again = new Chat(third.adapter, path, dir);
+  await again.init();
+  assert.equal(again.snapshot().agents[0].status, 'idle');
+  assert.equal(again.snapshot().current.turns[0].status, 'completed');
+  await again.refresh();
+  await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+  assert.equal(third.calls.prompts.length, 0);
+  again.close();
 });
 
 test('hydrated running agent turns are normalized to interrupted on init', async (t) => {
@@ -513,12 +592,213 @@ test('hydrated running agent turns are normalized to interrupted on init', async
   const chat = new Chat(harness.adapter, path, dir);
   await chat.init();
   const agent = chat.snapshot().agents[0];
-  assert.equal(agent.status, 'stopped');
+  assert.equal(agent.status, 'running');
+  assert.equal(agent.busy, true);
   chat.selectAgent('agent-1');
   const turn = chat.snapshot().activeAgent.turns[0];
   assert.equal(turn.status, 'interrupted');
   assert.equal(turn.error, CLOSE_INTERRUPTION);
   assert.equal(turn.items[0].status, 'stopped');
+  assert.equal(chat.snapshot().resuming, true);
+  chat.close();
+});
+
+test('agent auto-resume failure, retry cap, and non-current scope are isolated per record', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  const interruptedTurn = (id, resumeAttempts = 0) => ({
+    id,
+    text: 'interrupted task',
+    attachments: [],
+    status: 'interrupted',
+    created: 1,
+    finished: 2,
+    error: CLOSE_INTERRUPTION,
+    resumeAttempts,
+    items: [],
+  });
+  seedWorkspace(
+    path,
+    dir,
+    [
+      {
+        id: 'agent-missing',
+        session: null,
+        turns: [interruptedTurn('missing-turn')],
+      },
+      {
+        id: 'agent-capped',
+        session: 'agent-capped-session',
+        turns: [interruptedTurn('capped-turn', 3)],
+      },
+      {
+        id: 'agent-ok',
+        session: 'agent-ok-session',
+        turns: [interruptedTurn('ok-turn', 2)],
+      },
+      {
+        id: 'agent-other',
+        parentId: 'other-root',
+        session: 'agent-other-session',
+        turns: [interruptedTurn('other-turn', 3)],
+      },
+    ],
+    {
+      root: { selection: model },
+      rootTurns: [interruptedTurn('root-turn')],
+      extraRoots: [{ id: 'other-root', title: 'Other thread', session: 'other-root-session' }],
+    },
+  );
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  assert.equal(chat.resumePendingFor(chat.agentById('agent-ok')), true);
+  assert.equal(chat.resumePendingFor(chat.agentById('agent-missing')), true);
+  assert.equal(chat.resumePendingFor(chat.agentById('agent-capped')), false);
+  assert.equal(chat.resumePendingFor(chat.agents.find((entry) => entry.id === 'agent-other')), false);
+  let snapshot = chat.snapshot();
+  const capped = snapshot.agents.find((entry) => entry.id === 'agent-capped');
+  assert.equal(capped.status, 'failed');
+  assert.equal(capped.busy, false);
+  assert.equal(
+    chat.agentById('agent-capped').turns[0].error,
+    'GolemCode closed while resuming this turn too many times.',
+  );
+  assert.equal(chat.agentById('agent-capped').turns[0].resumeAttempts, 3);
+
+  await chat.refresh();
+  await settleUntil(() => harness.calls.prompts.length === 2);
+  assert.equal(harness.calls.prompts.length, 2);
+  assert.deepEqual(
+    harness.calls.prompts.map(([session, payload]) => [session, payload.text]),
+    [
+      ['root-session', CONTINUATION_PROMPT],
+      ['agent-ok-session', CONTINUATION_PROMPT],
+    ],
+  );
+  assert.equal(harness.calls.creates.length, 0);
+  assert.equal(harness.calls.stops.length, 0);
+  assert.equal(
+    harness.calls.prompts.some(([session]) => session === 'agent-other-session'),
+    false,
+  );
+  const missing = chat.agentById('agent-missing');
+  assert.equal(missing.turns[0].status, 'failed');
+  assert.equal(missing.turns[0].error, 'OpenCode could not find this session to continue.');
+  assert.equal(missing.turns[0].resumeAttempts, 0);
+  assert.equal(chat.agentById('agent-ok').turns[0].status, 'running');
+  assert.equal(chat.agentById('agent-ok').turns[0].resumeAttempts, 3);
+
+  harness.emit('session.execution.succeeded', { sessionID: 'agent-ok-session' });
+  assert.equal(chat.agentById('agent-ok').turns[0].status, 'completed');
+  assert.equal(chat.agentById('agent-ok').turns[0].resumeAttempts, 3);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  assert.equal(chat.current.turns[0].status, 'completed');
+
+  chat.open('other-root');
+  snapshot = chat.snapshot();
+  assert.equal(snapshot.current.id, 'other-root');
+  const other = snapshot.agents.find((entry) => entry.id === 'agent-other');
+  assert.equal(other.status, 'stopped');
+  assert.equal(other.busy, false);
+  assert.equal(chat.agents.find((entry) => entry.id === 'agent-other').turns[0].status, 'interrupted');
+  assert.equal(chat.agents.find((entry) => entry.id === 'agent-other').turns[0].error, CLOSE_INTERRUPTION);
+  const stored = new Store(path);
+  assert.equal(stored.load().agents.find((entry) => entry.id === 'agent-other').turns[0].status, 'interrupted');
+  stored.close();
+  chat.close();
+});
+
+test('stopAgent cancels pending agent auto-resume and guards reject deletion while pending', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  const { project } = seedWorkspace(path, dir, [{ id: 'agent-1', session: 'agent-session-1' }]);
+  const first = makeHarness();
+  const chat = new Chat(first.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  chat.selectAgent('agent-1');
+  await chat.send({ text: 'agent task', model });
+  await chat.send({ text: 'queued follow up', model, mode: 'queue' });
+  chat.interruptForClose();
+  chat.close();
+
+  const second = makeHarness();
+  const reopened = new Chat(second.adapter, path, dir);
+  await reopened.init();
+  assert.equal(reopened.snapshot().resuming, false);
+  assert.equal(reopened.snapshot().agents[0].status, 'running');
+  assert.throws(() => reopened.removeAgent('agent-1'), /Stop the running agent/);
+  assert.throws(() => reopened.remove('root'), /Stop the running turn/);
+  assert.throws(() => reopened.deleteProject(project.id, { force: true }), /Stop the running turn/);
+  reopened.selectAgent('agent-1');
+  assert.equal(reopened.snapshot().busy, true);
+  assert.equal(reopened.snapshot().resuming, true);
+  await reopened.stopAgent('agent-1');
+  assert.equal(second.calls.stops.length, 0);
+  const snapshot = reopened.snapshot();
+  assert.equal(snapshot.activeAgent.turns[0].status, 'stopped');
+  assert.equal(snapshot.activeAgent.turns[0].error, undefined);
+  assert.equal(snapshot.activeAgent.queueHeld, true);
+  assert.equal(snapshot.activeAgent.queue.length, 1);
+  assert.equal(snapshot.agents[0].status, 'stopped');
+  assert.equal(snapshot.agents[0].busy, false);
+  assert.equal(snapshot.busy, false);
+  assert.equal(snapshot.resuming, false);
+  await reopened.refresh();
+  await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+  assert.equal(second.calls.prompts.length, 0);
+  reopened.close();
+
+  const third = makeHarness();
+  const again = new Chat(third.adapter, path, dir);
+  await again.init();
+  assert.equal(again.snapshot().agents[0].status, 'stopped');
+  await again.refresh();
+  await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+  assert.equal(third.calls.prompts.length, 0);
+  again.close();
+});
+
+test('pending agent auto-resume does not block navigation and resumes in background', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  const { project } = seedWorkspace(path, dir, [
+    {
+      id: 'agent-1',
+      session: 'agent-session-1',
+      turns: [
+        {
+          id: 'agent-turn-1',
+          text: 'unfinished',
+          attachments: [],
+          status: 'interrupted',
+          created: 1,
+          finished: 2,
+          error: CLOSE_INTERRUPTION,
+          items: [],
+        },
+      ],
+    },
+  ]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  assert.equal(chat.snapshot().resuming, false);
+  assert.equal(chat.snapshot().agents[0].status, 'running');
+  chat.newChat(project.id);
+  assert.equal(chat.snapshot().busy, false);
+  assert.equal(chat.snapshot().current.id !== 'root', true);
+  await chat.refresh();
+  await settleUntil(() => harness.calls.prompts.length === 1);
+  assert.equal(harness.calls.prompts.length, 1);
+  assert.equal(harness.calls.prompts[0][0], 'agent-session-1');
+  assert.equal(harness.calls.prompts[0][1].text, CONTINUATION_PROMPT);
+  harness.emit('session.execution.succeeded', { sessionID: 'agent-session-1' });
+  assert.equal(chat.snapshot().current.turns.length, 0);
+  const stored = new Store(path);
+  assert.equal(stored.load().agents[0].turns[0].status, 'completed');
+  stored.close();
   chat.close();
 });
 

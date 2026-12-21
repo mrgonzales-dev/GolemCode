@@ -212,9 +212,7 @@ export function deleteProject(chat, id, { force = false } = {}) {
   const chats = chat.records.filter((entry) => entry.projectId === id);
   const chatIds = new Set(chats.map((entry) => entry.id));
   const projectAgents = (chat.agents ?? []).filter((agent) => chatIds.has(agent.parentId));
-  const busy =
-    [...chats, ...projectAgents].some((entry) => chat.runs.has(entry.id)) ||
-    Boolean(chat.resumePending && chatIds.has(chat.current?.id));
+  const busy = [...chats, ...projectAgents].some((entry) => chat.runs.has(entry.id) || chat.resumePendingFor(entry));
   if (busy) throw new Error('Stop the running turn before deleting a project.');
   if (chats.length > 0 && force !== true) {
     throw new Error('Project still has chats. Delete them first or confirm removing its chats.');
@@ -260,7 +258,7 @@ export function deleteProject(chat, id, { force = false } = {}) {
 }
 
 export function openProject(chat, id) {
-  if (chat.resumePending) throw new Error('Stop the running turn before changing projects.');
+  if (chat.resumePendingFor(chat.current)) throw new Error('Stop the running turn before changing projects.');
   const project = chat.projects.find((entry) => entry.id === id);
   if (!project) throw new Error('Project is unavailable.');
   adoptCurrentBlankDraft(chat);
@@ -271,7 +269,7 @@ export function openProject(chat, id) {
 }
 
 export function openChat(chat, id, directory) {
-  if (chat.resumePending) throw new Error('Stop the running turn before changing chats.');
+  if (chat.resumePendingFor(chat.current)) throw new Error('Stop the running turn before changing chats.');
   if (id) {
     const chatRecord = chat.records.find((entry) => entry.id === id);
     if (chatRecord) {
@@ -308,7 +306,7 @@ export function openChat(chat, id, directory) {
 }
 
 export function newChat(chat, projectId = chat.currentProjectId) {
-  if (chat.resumePending) throw new Error('Stop the running turn before changing chats.');
+  if (chat.resumePendingFor(chat.current)) throw new Error('Stop the running turn before changing chats.');
   const project = chat.projects.find((entry) => entry.id === projectId);
   if (!project) throw new Error('Project is unavailable.');
   adoptCurrentBlankDraft(chat);
@@ -324,8 +322,8 @@ export function removeChat(chat, id) {
     const agents = (chat.agents ?? []).filter((agent) => agent.parentId === id);
     const busy =
       Boolean(chat.runs.get(id)) ||
-      agents.some((agent) => chat.runs.has(agent.id)) ||
-      Boolean(chat.resumePending && isCurrent);
+      Boolean(chat.resumePendingFor(chat.records[index])) ||
+      agents.some((agent) => chat.runs.has(agent.id) || chat.resumePendingFor(agent));
     if (busy) throw new Error('Stop the running turn before deleting this chat.');
     chat.releaseMcp?.(id);
     for (const agent of agents) chat.releaseMcp?.(agent.id);

@@ -30,7 +30,7 @@ import {
   projectDraftsForSnapshot,
   removeChat,
 } from './projects.mjs';
-import { interruptForClose, prepareRecoveryOnInit, resumeInterruptedTurn } from './recovery.mjs';
+import { interruptForClose, pendingResumeRecords, prepareRecoveryOnInit, resumeInterruptedTurn } from './recovery.mjs';
 import {
   beginQueuedEdit,
   cancelQueuedEdit,
@@ -77,7 +77,7 @@ export class Chat {
     this.followUpBehavior = 'steer';
     this.queueEdit = null;
     this.closing = false;
-    this.resumePending = false;
+    this.pendingResumes = new Set();
   }
 
   get run() {
@@ -118,7 +118,7 @@ export class Chat {
   }
 
   resumePendingFor(record = this.activeRecord()) {
-    return Boolean(this.resumePending && record?.id === this.current?.id);
+    return Boolean(record && this.pendingResumes?.has(record.id));
   }
 
   isManagedSession(sessionId) {
@@ -200,7 +200,7 @@ export class Chat {
       this.runs = new Map();
       this.compactions = new Map();
       this.selectedAgentId = null;
-      this.resumePending = false;
+      this.pendingResumes = new Set();
       this.storageError = 'Chat records could not be opened. The original file was preserved.';
       this.readOnlyRecords = true;
     }
@@ -211,8 +211,8 @@ export class Chat {
     interruptForClose(this);
   }
 
-  async resumeInterruptedTurn() {
-    return resumeInterruptedTurn(this);
+  async resumeInterruptedTurn(chatRecord = this.current) {
+    return resumeInterruptedTurn(this, chatRecord);
   }
 
   steerable() {
@@ -231,7 +231,7 @@ export class Chat {
     const active = this.activeRecord();
     const activeAgent = activeAgentRecord(this);
     const run = this.runOf(active);
-    const resumingRoot = Boolean(this.resumePending && active.id === this.current.id);
+    const resuming = this.resumePendingFor(active);
     return {
       current: this.current,
       activeAgent,
@@ -247,8 +247,8 @@ export class Chat {
       error: this.error,
       storageError: this.storageError,
       storageRecoverable: Boolean(this.readOnlyRecords),
-      busy: Boolean(run || resumingRoot),
-      resuming: Boolean(resumingRoot || run?.resume),
+      busy: Boolean(run || resuming),
+      resuming: Boolean(resuming || run?.resume),
       canSteer: this.steerable(),
       followUpBehavior: this.followUpBehavior,
       compaction: this.compactionOf(active),
@@ -350,7 +350,7 @@ export class Chat {
     this.draining.clear();
     this.selectedAgentId = null;
     this.queueEdit = null;
-    this.resumePending = false;
+    this.pendingResumes.clear();
     hydrateLoaded(this, data);
     for (const chat of [...this.records, ...this.agents]) {
       chat.queue ??= [];
@@ -367,7 +367,7 @@ export class Chat {
   close() {
     this.closing = true;
     this.queueEdit = null;
-    this.resumePending = false;
+    this.pendingResumes.clear();
     for (const run of [...this.runs.values()]) {
       if (run.kind === 'compaction') this.finishCompaction(run, 'stopped');
       else run.events?.close();
@@ -398,8 +398,8 @@ export class Chat {
     }
     this.emit();
     if (this.connection === 'ready') {
-      if (this.resumePending) void this.resumeInterruptedTurn();
-      else this.scheduleDrain(this.current);
+      for (const record of pendingResumeRecords(this)) void this.resumeInterruptedTurn(record);
+      this.scheduleDrain(this.current);
       for (const agent of this.agents) this.scheduleDrain(agent);
     }
   }
@@ -797,8 +797,8 @@ export class Chat {
 
   async stopRecord(record) {
     if (!record) return;
-    if (record.id === this.current?.id && this.resumePending) {
-      this.resumePending = false;
+    if (this.resumePendingFor(record)) {
+      this.pendingResumes.delete(record.id);
       const chat = record;
       const turn = chat?.turns?.at(-1);
       if (chat && turn?.status === 'interrupted') {
@@ -810,6 +810,7 @@ export class Chat {
       if (chat && chat.queue?.length) chat.queueHeld = true;
       if (chat) this.persistChat(chat);
       this.emit();
+      if (!record.parentId) this.flushAgentInjections?.(record);
       return;
     }
     const run = this.runs.get(record.id);

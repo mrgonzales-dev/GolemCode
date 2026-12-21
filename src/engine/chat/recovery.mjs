@@ -38,6 +38,7 @@ export function markTurnFailed(chat, chatRecord, turn, message) {
   chat.persistChat(chatRecord);
   chat.persistTurn(chatRecord, turn);
   chat.emit();
+  if (!chatRecord.parentId) chat.flushAgentInjections?.(chatRecord);
 }
 
 function normalizeRecord(chat, chatRecord) {
@@ -65,8 +66,18 @@ function normalizeRecord(chat, chatRecord) {
   }
 }
 
+export function pendingResumeRecords(chat) {
+  const records = [];
+  if (chat.current && chat.resumePendingFor(chat.current)) records.push(chat.current);
+  for (const agent of chat.agents ?? []) {
+    if (chat.resumePendingFor(agent)) records.push(agent);
+  }
+  return records;
+}
+
 export function prepareRecoveryOnInit(chat) {
   chat.agents ??= [];
+  chat.pendingResumes = new Set();
   for (const chatRecord of chat.records) normalizeRecord(chat, chatRecord);
   for (const agent of chat.agents) {
     normalizeRecord(chat, agent);
@@ -76,19 +87,25 @@ export function prepareRecoveryOnInit(chat) {
       chat.persistChat(agent);
     }
   }
-  chat.resumePending = false;
-  const latestTurn = chat.current?.turns?.at(-1);
-  if (latestTurn?.status === 'interrupted') {
-    chat.current.queueHeld = true;
-    chat.persistChat(chat.current);
+  const arm = (chatRecord) => {
+    const latestTurn = chatRecord?.turns?.at(-1);
+    if (latestTurn?.status !== 'interrupted') return;
+    if (!chatRecord.queueHeld) {
+      chatRecord.queueHeld = true;
+      chat.persistChat(chatRecord);
+    }
     if ((latestTurn.resumeAttempts ?? 0) >= MAX_AUTO_RESUMES) {
       latestTurn.status = 'failed';
       latestTurn.finished = Date.now();
       latestTurn.error = AUTO_RESUME_CAP_ERROR;
-      chat.persistTurn(chat.current, latestTurn);
+      chat.persistTurn(chatRecord, latestTurn);
     } else {
-      chat.resumePending = true;
+      chat.pendingResumes.add(chatRecord.id);
     }
+  };
+  arm(chat.current);
+  for (const agent of chat.agents) {
+    if (agent.parentId === chat.current?.id) arm(agent);
   }
 }
 
@@ -116,25 +133,29 @@ export function interruptForClose(chat) {
   if (changed) chat.emit();
 }
 
-export async function resumeInterruptedTurn(chat) {
-  if (chat.closing || chat.readOnlyRecords || chat.runs.get(chat.current.id) || !chat.resumePending) {
+export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
+  if (chat.closing || chat.readOnlyRecords || chat.runs.get(chatRecord.id) || !chat.resumePendingFor(chatRecord)) {
     return { resumed: false };
   }
-  const chatRecord = chat.current;
   const turn = chatRecord?.turns?.at(-1);
+  const dropPending = () => chat.pendingResumes?.delete?.(chatRecord.id);
+  const flushRoot = () => {
+    if (!chatRecord.parentId) chat.flushAgentInjections?.(chatRecord);
+  };
   if (!chatRecord || !turn || turn.status !== 'interrupted') {
-    chat.resumePending = false;
+    dropPending();
     chat.emit();
+    flushRoot();
     return { resumed: false };
   }
   if ((turn.resumeAttempts ?? 0) >= MAX_AUTO_RESUMES) {
-    chat.resumePending = false;
+    dropPending();
     markTurnFailed(chat, chatRecord, turn, AUTO_RESUME_CAP_ERROR);
     return { resumed: false };
   }
   const session = chatRecord.session;
   if (!session) {
-    chat.resumePending = false;
+    dropPending();
     markTurnFailed(chat, chatRecord, turn, AUTO_RESUME_SESSION_ERROR);
     return { resumed: false };
   }
@@ -142,7 +163,7 @@ export async function resumeInterruptedTurn(chat) {
   try {
     ({ selection } = chat.resolveModel(chatRecord.selection));
   } catch {
-    chat.resumePending = false;
+    dropPending();
     markTurnFailed(chat, chatRecord, turn, AUTO_RESUME_MODEL_ERROR);
     return { resumed: false };
   }
@@ -174,7 +195,7 @@ export async function resumeInterruptedTurn(chat) {
     promptMessageId: null,
   };
   chat.setCompaction(chatRecord, undefined);
-  chat.resumePending = false;
+  dropPending();
   chat.runs.set(chatRecord.id, run);
   chat.persistChat(chatRecord);
   chat.persistTurn(chatRecord, turn);
