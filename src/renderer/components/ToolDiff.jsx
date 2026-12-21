@@ -11,17 +11,19 @@ function DiffStat({ additions, deletions }) {
   );
 }
 
-export function ToolDiff({ diff, stat = true }) {
+export function ToolDiff({ diff, stat = true, showHead = true }) {
   return (
     <div className="tool-diff">
-      <div className="tool-diff-head">
-        {diff.path && (
-          <span className="tool-diff-path" title={diff.path}>
-            {diff.path}
-          </span>
-        )}
-        {stat && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
-      </div>
+      {showHead && (
+        <div className="tool-diff-head">
+          {diff.path && (
+            <span className="tool-diff-path" title={diff.path}>
+              {diff.path}
+            </span>
+          )}
+          {stat && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
+        </div>
+      )}
       <div className="tool-diff-body">
         {diff.lines.map((line, index) =>
           line.type === 'hunk' ? (
