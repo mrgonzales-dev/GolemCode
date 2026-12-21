@@ -11,6 +11,7 @@
   --secondary: #bebebe;
   --primary: #f3f3f3;
   --danger: #f87171;
+  --status-green: #4ade80;
   --diff-add: #4ade80;
   --diff-del: #f87171;
   --diff-add-bg: color-mix(in srgb, var(--diff-add) 12%, transparent);
