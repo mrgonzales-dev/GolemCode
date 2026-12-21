@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowUpRight, Bot, Compass, RefreshCw, Square, SquareMenu, Type, X } from 'lucide-react';
+import { ArrowUpRight, Bot, Compass, RefreshCw, Square, SquareMenu, X } from 'lucide-react';
 import { agentRowView } from '../lib/agentDisplay.js';
 import { summarySectionView, titleSectionView } from '../lib/threadSummary.js';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
@@ -96,7 +96,6 @@ export function RightPanel({
       </div>
       {titleView.text && (
         <section className="thread-details-title-row" aria-label="Thread title">
-          <Type size={13} aria-hidden="true" />
           <h2 className="thread-details-title" title={titleView.text}>
             {titleView.text}
           </h2>
