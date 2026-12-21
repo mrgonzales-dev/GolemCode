@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  DEFAULT_SIDEBAR_WIDTH,
+  clampSidebarWidth,
+  parseSidebarOpen,
+  parseSidebarWidth,
+  parseStringArray,
+  removeProjectFromList,
+  revealProjectInScope,
+  toggleCollapsedProject,
+  toggleScopeProject,
+} from '../src/renderer/lib/sidebarPreferences.js';
+import {
+  buildProjectSidebar,
+  draftPreviewText,
+  normalizeScopeProjectIds,
+  projectMonogram,
+} from '../src/renderer/lib/projectSidebar.js';
+
+test('sidebar width clamps and defaults safely', () => {
+  assert.equal(clampSidebarWidth(150), 200);
+  assert.equal(clampSidebarWidth('280'), 280);
+  assert.equal(clampSidebarWidth(999), 320);
+  assert.equal(clampSidebarWidth('nope'), 236);
+  assert.equal(clampSidebarWidth(undefined), DEFAULT_SIDEBAR_WIDTH);
+  assert.equal(parseSidebarWidth(null), 236);
+  assert.equal(parseSidebarWidth('250.4'), 250);
+  assert.equal(parseSidebarOpen(null), true);
+  assert.equal(parseSidebarOpen('true'), true);
+  assert.equal(parseSidebarOpen('false'), false);
+  assert.deepEqual(parseStringArray('["a","a",2,"b"]'), ['a', 'b']);
+  assert.deepEqual(parseStringArray('bad'), []);
+  assert.deepEqual(parseStringArray('{"a":1}'), []);
+});
+
+test('scope and collapse helpers toggle and reveal predictably', () => {
+  assert.deepEqual(toggleScopeProject([], 'a'), ['a']);
+  assert.deepEqual(toggleScopeProject(['a', 'b'], 'a'), ['b']);
+  assert.deepEqual(toggleScopeProject(['a'], 'a'), []);
+  assert.deepEqual(revealProjectInScope(['a'], 'b'), []);
+  assert.deepEqual(revealProjectInScope(['a', 'b'], 'b'), ['a', 'b']);
+  assert.deepEqual(revealProjectInScope([], 'b'), []);
+  assert.deepEqual(toggleCollapsedProject(['a'], 'a'), []);
+  assert.deepEqual(toggleCollapsedProject([], 'a'), ['a']);
+  assert.deepEqual(removeProjectFromList(['a', 'b'], 'a'), ['b']);
+  assert.deepEqual(removeProjectFromList(null, 'a'), []);
+});
+
+test('normalizeScopeProjectIds keeps valid active ids and treats all-invalid as all projects', () => {
+  const projects = [{ id: 'a' }, { id: 'b' }];
+  assert.deepEqual(normalizeScopeProjectIds(projects, []), []);
+  assert.deepEqual(normalizeScopeProjectIds(projects, ['b', 'missing', 'b', 'a']), ['b', 'a']);
+  assert.deepEqual(normalizeScopeProjectIds(projects, ['missing']), []);
+  assert.deepEqual(normalizeScopeProjectIds(projects, null), []);
+});
+
+test('buildProjectSidebar groups chats and drafts, sorts by activity, filters scope, and marks current', () => {
+  const projects = [
+    { id: 'p1', title: 'Alpha', updated: 100 },
+    { id: 'p2', title: 'Beta', updated: 200 },
+  ];
+  const history = [
+    { id: 'c1', projectId: 'p1', title: 'One', updated: 300 },
+    { id: 'c2', projectId: 'p2', title: 'Two', updated: 150 },
+    { id: 'c3', projectId: 'p1', title: 'Three', updated: 50 },
+  ];
+  const drafts = [{ id: 'd2', projectId: 'p2', updated: 400 }];
+  const model = buildProjectSidebar({
+    projects,
+    history,
+    drafts,
+    scopeProjectIds: [],
+    collapsedProjectIds: [],
+    currentId: 'c1',
+  });
+  assert.equal(model.totalProjects, 2);
+  assert.deepEqual(model.scopeProjectIds, []);
+  assert.deepEqual(
+    model.projects.map((entry) => entry.project.id),
+    ['p2', 'p1'],
+  );
+  const beta = model.projects[0];
+  assert.equal(beta.activityAt, 400);
+  assert.equal(beta.draft.id, 'd2');
+  assert.deepEqual(
+    beta.chats.map((entry) => entry.id),
+    ['c2'],
+  );
+  const alpha = model.projects[1];
+  assert.equal(alpha.expanded, true);
+  assert.equal(alpha.draft, null);
+  assert.deepEqual(
+    alpha.chats.map((entry) => [entry.id, entry.isCurrent]),
+    [
+      ['c1', true],
+      ['c3', false],
+    ],
+  );
+
+  const scoped = buildProjectSidebar({
+    projects,
+    history,
+    drafts,
+    scopeProjectIds: ['p1'],
+    collapsedProjectIds: ['p1'],
+    currentId: 'c1',
+  });
+  assert.deepEqual(scoped.scopeProjectIds, ['p1']);
+  assert.deepEqual(
+    scoped.projects.map((entry) => entry.project.id),
+    ['p1'],
+  );
+  assert.equal(scoped.projects[0].expanded, false);
+
+  const invalidScope = buildProjectSidebar({
+    projects,
+    history,
+    drafts,
+    scopeProjectIds: ['missing'],
+    collapsedProjectIds: [],
+    currentId: null,
+  });
+  assert.deepEqual(invalidScope.scopeProjectIds, []);
+  assert.equal(invalidScope.projects.length, 2);
+});
+
+test('buildProjectSidebar breaks activity ties by title and id', () => {
+  const model = buildProjectSidebar({
+    projects: [
+      { id: 'b', title: 'Beta', updated: 100 },
+      { id: 'a', title: 'Alpha', updated: 100 },
+    ],
+    history: [],
+    drafts: [],
+  });
+  assert.deepEqual(
+    model.projects.map((entry) => entry.project.id),
+    ['a', 'b'],
+  );
+});
+
+test('draftPreviewText prefers live current draft, then cached draft, then attachment/New chat fallback', () => {
+  const draft = { id: 'd1', projectId: 'p1' };
+  assert.equal(
+    draftPreviewText(draft, {
+      currentId: 'd1',
+      currentDraft: { text: '  line one\nline two ', attachments: [] },
+      cachedDrafts: new Map([['d1', { text: 'cached', attachments: [] }]]),
+    }),
+    'line one',
+  );
+  assert.equal(
+    draftPreviewText(draft, {
+      currentId: 'other',
+      currentDraft: { text: 'live', attachments: [] },
+      cachedDrafts: new Map([['d1', { text: 'cached line', attachments: [] }]]),
+    }),
+    'cached line',
+  );
+  assert.equal(
+    draftPreviewText(draft, {
+      currentId: 'other',
+      cachedDrafts: new Map([['d1', { text: '', attachments: [{ name: 'a.txt' }] }]]),
+    }),
+    '1 attachment',
+  );
+  assert.equal(
+    draftPreviewText(draft, {
+      currentId: 'other',
+      cachedDrafts: new Map([['d1', { text: ' ', attachments: [{ name: 'a' }, { name: 'b' }] }]]),
+    }),
+    '2 attachments',
+  );
+  assert.equal(draftPreviewText(draft, { currentId: 'other', cachedDrafts: new Map() }), 'New chat');
+  assert.equal(draftPreviewText(null), 'New chat');
+});
+
+test('projectMonogram derives short uppercase initials', () => {
+  assert.equal(projectMonogram('My App'), 'MA');
+  assert.equal(projectMonogram('GolemCode'), 'GO');
+  assert.equal(projectMonogram('  '), 'P');
+});
