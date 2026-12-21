@@ -45,10 +45,10 @@ test('parseThreadUpdate accepts strict/fenced JSON and sanitizes both fields', (
     summary: 'Fixing the login retry queue.',
     title: 'Login retry fix',
   });
-  assert.deepEqual(
-    parseThreadUpdate('```json\n{"summary":"Summary: Fixing retry.","title":"\\"Retry fix\\""}\n```'),
-    { summary: 'Fixing retry.', title: 'Retry fix' },
-  );
+  assert.deepEqual(parseThreadUpdate('```json\n{"summary":"Summary: Fixing retry.","title":"\\"Retry fix\\""}\n```'), {
+    summary: 'Fixing retry.',
+    title: 'Retry fix',
+  });
 });
 
 test('parseThreadUpdate rejects malformed, partial, and empty output', () => {

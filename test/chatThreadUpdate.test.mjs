@@ -496,12 +496,16 @@ test('automatic updates arriving during an in-flight update coalesce into one pe
     text: 'second reply',
   });
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
-  await settleUntil(() => chat.snapshot().current.turns.length === 2 && chat.snapshot().current.turns[1].status === 'completed');
+  await settleUntil(
+    () => chat.snapshot().current.turns.length === 2 && chat.snapshot().current.turns[1].status === 'completed',
+  );
 
   gates[0](json('First title', 'First summary.'));
   await settleUntil(() => gates.length === 2 && chat.snapshot().summaryRegenerating);
   gates[1](json('Second title', 'Second summary.'));
-  await settleUntil(() => chat.snapshot().current.summary === 'Second summary.' && !chat.snapshot().summaryRegenerating);
+  await settleUntil(
+    () => chat.snapshot().current.summary === 'Second summary.' && !chat.snapshot().summaryRegenerating,
+  );
   assert.equal(harness.calls.generated.length, 2);
   assert.equal(chat.snapshot().current.title, 'Second title');
 });

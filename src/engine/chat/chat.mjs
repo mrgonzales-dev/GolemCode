@@ -56,11 +56,7 @@ import {
 } from './queue.mjs';
 import { blankChat } from './state.mjs';
 import { collectSessionChangeStats, combineSessionChangeStats, summarizeNodeChanges } from './sessionChanges.mjs';
-import {
-  SUMMARY_IDLE_DELAY_MS,
-  hasCompletedSummaryContext,
-  hasSessionSummaryContext,
-} from './summary.mjs';
+import { SUMMARY_IDLE_DELAY_MS, hasCompletedSummaryContext, hasSessionSummaryContext } from './summary.mjs';
 import { searchChats as searchRecords } from './search.mjs';
 import { buildThreadUpdatePrompt, parseThreadUpdate } from './threadUpdate.mjs';
 import { workspaceSnapshot } from './workspace.mjs';

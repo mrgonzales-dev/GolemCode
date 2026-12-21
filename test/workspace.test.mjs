@@ -721,7 +721,11 @@ test('workspace threads expose one unified update loading and context flag', asy
     await new Promise((resolveTick) => setTimeout(resolveTick, 0));
   }
   resolveText(JSON.stringify({ summary: 'Parser tests are fixed.', title: 'Parser fix' }));
-  for (let index = 0; index < 100 && chat.snapshot().workspace.threads.find((thread) => thread.id === 'root-a').summaryRegenerating; index += 1) {
+  for (
+    let index = 0;
+    index < 100 && chat.snapshot().workspace.threads.find((thread) => thread.id === 'root-a').summaryRegenerating;
+    index += 1
+  ) {
     await new Promise((resolveTick) => setTimeout(resolveTick, 0));
   }
   const done = chat.snapshot().workspace.threads.find((thread) => thread.id === 'root-a');
