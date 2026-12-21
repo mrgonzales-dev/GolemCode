@@ -38,7 +38,9 @@ function makeHarness() {
   };
   const state = {
     active: false,
+    activeGate: null,
     catalogError: null,
+    catalogModels: [model],
     selectError: null,
     promptError: null,
     promptGate: null,
@@ -48,7 +50,7 @@ function makeHarness() {
     async catalog() {
       calls.catalog += 1;
       if (state.catalogError) throw state.catalogError;
-      return { version: '2.6.4', models: [model] };
+      return { version: '2.6.4', models: state.catalogModels };
     },
     async connectEvents(fn, onLost) {
       listener = fn;
@@ -68,6 +70,7 @@ function makeHarness() {
     },
     async active() {
       calls.active += 1;
+      if (state.activeGate) await state.activeGate;
       if (state.active instanceof Error) throw state.active;
       return Boolean(state.active);
     },
@@ -335,4 +338,271 @@ test('completed or stopped latest turns are not auto-resumed', async (t) => {
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(second.calls.prompts.length, 0);
   reopened.close();
+});
+
+test('resume is not steerable until the continuation prompt is dispatched', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const second = makeHarness();
+  const activeGate = deferred();
+  second.state.activeGate = activeGate.promise;
+  const chat = new Chat(second.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await settleUntil(() => second.calls.active === 1);
+  assert.equal(chat.snapshot().resuming, true);
+  assert.equal(chat.snapshot().canSteer, false);
+  const queued = await chat.send({ text: 'follow up', model, mode: 'steer' });
+  assert.equal(queued.queued, true);
+  assert.equal(second.calls.steers.length, 0);
+  assert.equal(chat.snapshot().current.queue.length, 1);
+  activeGate.resolve();
+  await settleUntil(() => second.calls.prompts.length === 1);
+  assert.equal(chat.snapshot().canSteer, true);
+  second.emit('session.execution.succeeded');
+  await settleUntil(() => chat.snapshot().current.turns[0].status === 'completed');
+  assert.equal(chat.snapshot().current.queue.length, 1);
+  assert.equal(second.calls.prompts.length, 1);
+  assert.equal(chat.snapshot().current.queueHeld, true);
+  chat.close();
+});
+
+test('stop cancels a pending startup resume and never prompts', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const second = makeHarness();
+  let chat = new Chat(second.adapter, path, dir);
+  await chat.init();
+  assert.equal(chat.snapshot().resuming, true);
+  await chat.stop();
+  assert.equal(chat.snapshot().resuming, false);
+  assert.equal(chat.snapshot().busy, false);
+  assert.equal(chat.snapshot().current.turns[0].status, 'stopped');
+  assert.equal(chat.snapshot().current.turns[0].error, undefined);
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(second.calls.prompts.length, 0);
+  chat.close();
+
+  const third = makeHarness();
+  chat = new Chat(third.adapter, path, dir);
+  await chat.init();
+  assert.equal(chat.snapshot().resuming, false);
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(third.calls.prompts.length, 0);
+  assert.equal(chat.snapshot().current.turns[0].status, 'stopped');
+  chat.close();
+});
+
+test('stop during an active resume calls adapter.stop and prevents next-launch resume', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const second = makeHarness();
+  const promptGate = deferred();
+  second.state.promptGate = promptGate.promise;
+  let chat = new Chat(second.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await settleUntil(() => second.calls.prompts.length === 1);
+  const stopping = chat.stop();
+  await stopping;
+  assert.deepEqual(second.calls.stops, [['native']]);
+  assert.equal(chat.snapshot().current.turns[0].status, 'stopped');
+  assert.equal(chat.snapshot().resuming, false);
+  assert.equal(chat.snapshot().busy, false);
+  promptGate.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(chat.snapshot().current.turns[0].status, 'stopped');
+  chat.close();
+
+  const third = makeHarness();
+  chat = new Chat(third.adapter, path, dir);
+  await chat.init();
+  assert.equal(chat.snapshot().resuming, false);
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(third.calls.prompts.length, 0);
+  chat.close();
+});
+
+test('missing session fails without creating a new session', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const second = makeHarness();
+  second.state.selectError = Object.assign(new Error('Missing'), { status: 404 });
+  let chat = new Chat(second.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await settleUntil(() => chat.snapshot().current.turns[0].status === 'failed');
+  const turn = chat.snapshot().current.turns[0];
+  assert.equal(turn.status, 'failed');
+  assert.equal(turn.error, 'OpenCode could not find this session to continue.');
+  assert.equal(second.calls.creates.length, 0);
+  assert.equal(second.calls.prompts.length, 0);
+  assert.equal(second.calls.stops.length, 0);
+  chat.close();
+
+  const third = makeHarness();
+  chat = new Chat(third.adapter, path, dir);
+  await chat.init();
+  assert.equal(chat.snapshot().resuming, false);
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(third.calls.prompts.length, 0);
+  chat.close();
+});
+
+test('active session fails without stopping or duplicating the prompt', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const second = makeHarness();
+  second.state.active = true;
+  const chat = new Chat(second.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await settleUntil(() => chat.snapshot().current.turns[0].status === 'failed');
+  const turn = chat.snapshot().current.turns[0];
+  assert.equal(turn.status, 'failed');
+  assert.equal(turn.error, 'OpenCode is still running this chat. Review it before trying again.');
+  assert.equal(second.calls.stops.length, 0);
+  assert.equal(second.calls.prompts.length, 0);
+  assert.equal(second.calls.creates.length, 0);
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(second.calls.prompts.length, 0);
+  chat.close();
+});
+
+test('unavailable model fails without prompting', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const second = makeHarness();
+  second.state.catalogModels = [{ providerID: 'test', id: 'replacement' }];
+  const chat = new Chat(second.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await settleUntil(() => chat.snapshot().current.turns[0].status === 'failed');
+  const turn = chat.snapshot().current.turns[0];
+  assert.equal(turn.status, 'failed');
+  assert.equal(turn.error, 'The model used by this turn is no longer available.');
+  assert.equal(second.calls.prompts.length, 0);
+  assert.equal(second.calls.creates.length, 0);
+  chat.close();
+});
+
+test('prompt rejection fails the turn cleanly and persists', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const second = makeHarness();
+  second.state.promptError = new Error('Provider rejected');
+  let chat = new Chat(second.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await settleUntil(() => chat.snapshot().current.turns[0].status === 'failed');
+  const turn = chat.snapshot().current.turns[0];
+  assert.equal(turn.status, 'failed');
+  assert.equal(turn.error, 'Provider rejected');
+  assert.equal(second.calls.creates.length, 0);
+  assert.equal(second.calls.prompts.length, 1);
+  chat.close();
+
+  const third = makeHarness();
+  chat = new Chat(third.adapter, path, dir);
+  await chat.init();
+  assert.equal(chat.snapshot().resuming, false);
+  assert.equal(chat.snapshot().current.turns[0].status, 'failed');
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(third.calls.prompts.length, 0);
+  chat.close();
+});
+
+test('retry cap stops crash loops after three interrupted continuation attempts', async (t) => {
+  const { dir, path } = await tempDir(t);
+  const first = makeHarness();
+  let chat = new Chat(first.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'long task', model });
+  chat.interruptForClose();
+  chat.close();
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const next = makeHarness();
+    chat = new Chat(next.adapter, path, dir);
+    await chat.init();
+    assert.equal(chat.snapshot().resuming, true);
+    await chat.refresh();
+    await settleUntil(() => next.calls.prompts.length === 1);
+    assert.equal(next.calls.prompts.length, 1);
+    assert.equal(chat.snapshot().current.turns[0].resumeAttempts, attempt);
+    chat.interruptForClose();
+    chat.close();
+  }
+
+  const fourth = makeHarness();
+  chat = new Chat(fourth.adapter, path, dir);
+  await chat.init();
+  assert.equal(chat.snapshot().resuming, false);
+  const turn = chat.snapshot().current.turns[0];
+  assert.equal(turn.status, 'failed');
+  assert.equal(turn.error, 'GolemCode closed while resuming this turn too many times.');
+  assert.equal(turn.resumeAttempts, 3);
+  await chat.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(fourth.calls.prompts.length, 0);
+  chat.close();
+});
+
+test('pending resume blocks context changes and queues follow-ups without draining', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const second = makeHarness();
+  let chat = new Chat(second.adapter, path, dir);
+  await chat.init();
+  const before = chat.snapshot();
+  const currentChatId = before.current.id;
+  const projectId = before.currentProjectId;
+  const queued = chat.sendQueuedNow('missing');
+  await assert.rejects(queued, /unavailable/);
+  assert.throws(() => chat.open(currentChatId), /Stop the running turn before changing chats/);
+  assert.throws(() => chat.open(null), /Stop the running turn before changing chats/);
+  assert.throws(() => chat.open(null, dir), /Stop the running turn before changing chats/);
+  assert.throws(() => chat.openProject(projectId), /Stop the running turn before changing projects/);
+  assert.throws(() => chat.remove(currentChatId), /Stop the running turn before deleting this chat/);
+  assert.throws(() => chat.deleteProject(projectId), /Stop the running turn before deleting a project/);
+  assert.throws(() => chat.pick(model), /Stop the running turn before changing models/);
+  await assert.rejects(chat.compact(model), /Stop the current operation/);
+  await assert.rejects(chat.setPermission('full-access'), /Stop the running turn before changing permissions/);
+
+  chat.models = [{ ...model, variants: [], images: false }];
+  const sendResult = await chat.send({ text: 'queued during pending', model, mode: 'steer' });
+  assert.equal(sendResult.queued, true);
+  assert.equal(chat.snapshot().current.queue.length, 1);
+  assert.equal(chat.snapshot().canSteer, false);
+  assert.equal(second.calls.steers.length, 0);
+  assert.equal(second.calls.prompts.length, 0);
+  await assert.rejects(chat.sendQueuedNow(sendResult.id), /Wait for the current operation/);
+  chat.close();
+
+  const stored = new Store(path);
+  const saved = stored.load().records.find((record) => record.id === currentChatId);
+  assert.equal(saved.turns[0].status, 'interrupted');
+  assert.equal(saved.turns[0].resumeAttempts, 0);
+  assert.equal(saved.queueHeld, true);
+  stored.close();
+});
+
+test('offline refresh keeps pending recovery until a ready refresh succeeds', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const second = makeHarness();
+  second.state.catalogError = new Error('offline');
+  const chat = new Chat(second.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  assert.equal(chat.snapshot().connection, 'offline');
+  assert.equal(chat.snapshot().resuming, true);
+  assert.equal(chat.snapshot().busy, true);
+  assert.equal(second.calls.prompts.length, 0);
+  second.state.catalogError = null;
+  await chat.refresh();
+  await settleUntil(() => second.calls.prompts.length === 1);
+  assert.equal(second.calls.prompts.length, 1);
+  assert.equal(second.calls.prompts[0][1].text, CONTINUATION_PROMPT);
+  second.emit('session.execution.succeeded');
+  await settleUntil(() => chat.snapshot().current.turns[0].status === 'completed');
+  chat.close();
 });
