@@ -90,6 +90,11 @@ export function removeAgent(chat, id) {
     throw new Error('Stop the running agent before removing it.');
   }
   chat.agents = chat.agents.filter((entry) => entry !== agent);
+  for (const [rootId, queue] of [...(chat.pendingAgentInjections ?? [])]) {
+    const next = queue.filter((entry) => entry.agentId !== agent.id);
+    if (next.length) chat.pendingAgentInjections.set(rootId, next);
+    else chat.pendingAgentInjections.delete(rootId);
+  }
   chat.releaseMcp?.(agent.id);
   if (chat.selectedAgentId === agent.id) chat.selectedAgentId = null;
   if (chat.queueEdit?.chatId === agent.id) chat.queueEdit = null;
@@ -177,20 +182,53 @@ export function canDeliverInjection(chat, root) {
   return true;
 }
 
+function removeInjectionEntry(chat, rootId, entry) {
+  const queue = chat.pendingAgentInjections?.get(rootId);
+  if (!queue) return;
+  const index = queue.indexOf(entry);
+  if (index !== -1) queue.splice(index, 1);
+  if (!queue.length) chat.pendingAgentInjections.delete(rootId);
+}
+
+function liveInjectionEntries(chat, rootId) {
+  const queue = chat.pendingAgentInjections?.get(rootId);
+  if (!queue?.length) {
+    if (queue) chat.pendingAgentInjections.delete(rootId);
+    return [];
+  }
+  const live = queue.filter(
+    (entry) =>
+      entry.kind !== 'poke' ||
+      (chat.agentPokeEnabled &&
+        chat.agentPokeAutoStart &&
+        (chat.agents ?? []).some((agent) => agent.id === entry.agentId && agent.parentId === rootId)),
+  );
+  if (live.length !== queue.length) {
+    if (live.length) chat.pendingAgentInjections.set(rootId, live);
+    else chat.pendingAgentInjections.delete(rootId);
+  }
+  return live;
+}
+
 export function deliverInjection(chat, root, entry) {
-  void chat.startTurn(entry.prepared, root).catch((error) => {
-    chat.error = error?.message || 'Could not deliver the agent handoff.';
-    chat.emit();
-  });
+  void chat.startTurn(entry.prepared, root).then(
+    () => removeInjectionEntry(chat, root.id, entry),
+    (error) => {
+      delete entry.delivering;
+      chat.error = error?.message || 'Could not deliver the agent handoff.';
+      chat.emit();
+    },
+  );
 }
 
 export function flushAgentInjections(chat, root) {
   if (!root || root.parentId || chat.closing) return;
-  const queue = chat.pendingAgentInjections?.get(root.id);
-  if (!queue?.length) return;
+  const queue = liveInjectionEntries(chat, root.id);
+  if (!queue.length) return;
   if (!canDeliverInjection(chat, root)) return;
-  const entry = queue.shift();
-  if (!queue.length) chat.pendingAgentInjections.delete(root.id);
+  const entry = queue.find((item) => !item.delivering);
+  if (!entry) return;
+  entry.delivering = true;
   deliverInjection(chat, root, entry);
 }
 
@@ -206,7 +244,12 @@ export async function handoffAgent(chat, id) {
   const { entry, selection } = resolveHandoffModel(chat, root, agent);
   const active = Boolean(run || resuming);
   const mode = active ? 'takeover' : 'handoff';
-  if (active) await chat.stopRecord(agent);
+  if (active) {
+    await chat.stopRecord(agent);
+    while (chat.runs.has(agent.id)) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
   const status = mode === 'takeover' ? 'stopped' : agentStatus(chat, agent);
   const prepared = {
     entry,

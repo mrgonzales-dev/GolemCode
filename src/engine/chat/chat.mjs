@@ -540,6 +540,20 @@ export class Chat {
     if (!nextEnabled || (nextAutoStart && !previousAutoStart)) {
       for (const agent of this.agents ?? []) agent.pokeUnseen = false;
     }
+    if ((!nextEnabled || !nextAutoStart) && this.pendingAgentInjections) {
+      for (const [rootId, queue] of [...this.pendingAgentInjections]) {
+        const kept = queue.filter((entry) => {
+          if (entry.kind !== 'poke') return true;
+          if (nextEnabled && !nextAutoStart) {
+            const agent = (this.agents ?? []).find((item) => item.id === entry.agentId);
+            if (agent && this.selectedAgentId !== agent.id) agent.pokeUnseen = true;
+          }
+          return false;
+        });
+        if (kept.length) this.pendingAgentInjections.set(rootId, kept);
+        else this.pendingAgentInjections.delete(rootId);
+      }
+    }
     this.emit();
   }
 
@@ -683,12 +697,14 @@ export class Chat {
       run.accepted = true;
       chat.turns.push(turn);
       chat.selection = selection;
-      if (chat.turns.length === 1) chat.title = (prompt || names[0]).replace(/\s+/g, ' ').slice(0, 58);
+      if (chat.turns.length === 1 && !injection) {
+        chat.title = (prompt || names[0]).replace(/\s+/g, ' ').slice(0, 58);
+      }
       chat.updated = Date.now();
       if (!chat.parentId) {
         this.records = [chat, ...this.records.filter((record) => record !== chat)];
         forgetProjectDraft(this, chat.id);
-        this.persist((store) => store.setCurrent(chat.id));
+        if (this.current?.id === chat.id) this.persist((store) => store.setCurrent(chat.id));
       } else {
         const parent = this.records.find((record) => record.id === chat.parentId);
         if (parent) {

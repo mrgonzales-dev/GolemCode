@@ -1662,10 +1662,15 @@ test('completed agent auto-pokes the idle main thread with a compact indicator t
   assert.equal(pokeTurn.items[0].kind, 'agent-poke');
   assert.equal(pokeTurn.items[0].agentId, 'agent-1');
   assert.equal(pokeTurn.items[0].title, 'Inspect tests');
+  assert.match(pokeTurn.items[0].summary, /^\*\*Original task:\*\* Inspect tests/);
+  assert.match(pokeTurn.items[0].summary, /\*\*What it did:\*\* Fixed parser test and verified suite\./);
+  assert.match(pokeTurn.items[0].summary, /\*\*Tools used:\*\* `edit`/);
+  assert.equal(pokeTurn.items[0].summary.includes('secret chain of thought'), false);
 
   const stored = new Store(path);
   const loaded = stored.load();
   assert.equal(loaded.records[0].turns.at(-1).items[0].kind, 'agent-poke');
+  assert.match(loaded.records[0].turns.at(-1).items[0].summary, /\*\*What it did:\*\* Fixed parser test/);
   assert.equal(loaded.agents.length, 1);
   stored.close();
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
@@ -1755,6 +1760,13 @@ test('agent poke waits for busy root and queued root messages to finish first', 
   await settleUntil(() => harness.calls.prompts.length === 4);
   assert.match(harness.calls.prompts[3][1].text, /Background agent poke from "agent task"/);
   assert.equal(chat.pendingAgentInjections.has('root'), false);
+  await settleUntil(
+    () =>
+      chat.records.find((record) => record.id === 'root')?.turns.at(-1)?.items?.[0]?.kind === 'agent-poke',
+  );
+  const pokeTurn = chat.records.find((record) => record.id === 'root').turns.at(-1);
+  assert.match(pokeTurn.items[0].summary, /^\*\*Original task:\*\* agent task/);
+  assert.match(pokeTurn.items[0].summary, /\*\*What it did:\*\* _\(no visible output\)__/);
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   chat.close();
 });
@@ -1813,6 +1825,8 @@ test('agent poke targets the parent root after switching to another chat', async
   assert.equal(chat.runs.has('root'), true);
   assert.equal(chat.snapshot().activeAgent, null);
   assert.equal(chat.snapshot().current.turns.length, 0);
+  assert.equal(chat.store.getMeta('current_chat'), chat.current.id);
+  assert.equal(chat.records.find((record) => record.id === 'root').title, 'Main thread');
   assert.equal(
     chat.snapshot().history.some((record) => record.id === 'root'),
     true,
@@ -1841,10 +1855,112 @@ test('queued agent poke delivery failure reports chat.error without crashing', a
     return { data: { id: 'msg_dup' } };
   };
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
-  await settleUntil(() => chat.runs.has('root') === false && chat.pendingAgentInjections.has('root') === false);
+  await settleUntil(() => chat.runs.has('root') === false && chat.error !== undefined && chat.error !== null);
   harness.adapter.prompt = originalPrompt;
   assert.match(chat.error, /root unavailable/);
   assert.equal(chat.runs.has('root'), false);
+  assert.equal(chat.pendingAgentInjections.get('root').length, 1);
   assert.equal(chat.snapshot().agents.length, 1);
+  await chat.refresh();
+  await settleUntil(() => harness.calls.prompts.length === 3 && !chat.pendingAgentInjections.has('root'));
+  assert.equal(harness.calls.prompts[2][0], 'root-session');
+  assert.equal(chat.pendingAgentInjections.has('root'), false);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  chat.close();
+});
+
+test('queued pokes are dropped when Agent Poke changes or the agent is removed', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', session: 'agent-session-1' }]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'root busy', model });
+  chat.selectAgent('agent-1');
+  await chat.send({ text: 'agent task', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'agent-session-1' });
+  assert.equal(chat.pendingAgentInjections.get('root').length, 1);
+  chat.setAgentPoke({ enabled: false });
+  assert.equal(chat.pendingAgentInjections.has('root'), false);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+  assert.equal(harness.calls.prompts.length, 2);
+
+  // Auto-start off converts a queued poke into the done shimmer.
+  chat.selectAgent(null);
+  chat.setAgentPoke({ enabled: true, autoStart: true });
+  await chat.send({ text: 'root busy again', model });
+  chat.selectAgent('agent-1');
+  await chat.send({ text: 'second agent task', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'agent-session-1' });
+  assert.equal(chat.pendingAgentInjections.get('root').length, 1);
+  chat.selectAgent(null);
+  chat.setAgentPoke({ autoStart: false });
+  assert.equal(chat.pendingAgentInjections.has('root'), false);
+  assert.equal(chat.snapshot().agents[0].pokeUnseen, true);
+  assert.equal(harness.calls.prompts.length, 4);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+  assert.equal(harness.calls.prompts.length, 4);
+
+  // Removing an idle agent drops its queued poke/pending face reference.
+  chat.setAgentPoke({ autoStart: true });
+  await chat.send({ text: 'root busy third', model });
+  chat.selectAgent('agent-1');
+  await chat.send({ text: 'third agent task', model });
+  harness.emit('session.execution.succeeded', { sessionID: 'agent-session-1' });
+  assert.equal(chat.pendingAgentInjections.get('root').length, 1);
+  chat.selectAgent(null);
+  chat.removeAgent('agent-1');
+  assert.equal(chat.pendingAgentInjections.has('root'), false);
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+  assert.equal(harness.calls.prompts.filter(([session]) => session === 'root-session').length, 3);
+  chat.close();
+});
+
+test('handoffAgent waits for an in-flight agent prompt to stop before snapshotting', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', title: 'Inspect tests', session: 'agent-session-1' }]);
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  chat.selectAgent('agent-1');
+  const originalPrompt = harness.adapter.prompt;
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  harness.adapter.prompt = async (...args) => {
+    if (args[0] === 'agent-session-1' && args[1].text.includes('in-flight agent work')) {
+      harness.calls.prompts.push(args);
+      await gate;
+      return { data: { id: 'msg_agent_inflight' } };
+    }
+    return originalPrompt(...args);
+  };
+  const sending = chat.send({ text: 'in-flight agent work', model });
+  await settleUntil(() => harness.calls.prompts.length === 1);
+  let settled = false;
+  const takeover = chat.handoffAgent('agent-1').then((result) => {
+    settled = true;
+    return result;
+  });
+  await new Promise((resolveTick) => setTimeout(resolveTick, 20));
+  assert.equal(settled, false);
+  assert.equal(harness.calls.prompts.length, 1);
+  release();
+  await sending;
+  const result = await takeover;
+  assert.equal(result.queued, false);
+  assert.equal(harness.calls.prompts.length, 2);
+  assert.equal(harness.calls.prompts[1][0], 'root-session');
+  assert.match(harness.calls.prompts[1][1].text, /in-flight agent work/);
+  assert.match(harness.calls.prompts[1][1].text, /\n\nTake over from agent "in-flight agent work"\.$/);
+  assert.deepEqual(harness.calls.stops, [['agent-session-1']]);
+  assert.equal(chat.agentById('agent-1').turns[0].status, 'stopped');
+  harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   chat.close();
 });
