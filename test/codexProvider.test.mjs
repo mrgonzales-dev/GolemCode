@@ -217,6 +217,327 @@ test('signed-out catalog rejects with auth_required and does not leak raw accoun
   });
 });
 
+const waitFor = async (predicate, timeout = 2000) => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error('Timed out waiting for condition.');
+};
+
+test('openThread starts a thread with mapped permissions and startTurn emits text and reasoning events', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'turn/start': { turn: { id: 'turn-1' } },
+    },
+    afterRequest: {
+      'turn/start': [
+        { method: 'turn/started', params: { threadId: 'codex-thread-1', turn: { id: 'turn-1' }, emittedAtMs: 1000 } },
+        {
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'codex-thread-1', turnId: 'turn-1', itemId: 'msg-1', delta: 'Hel', emittedAtMs: 1100 },
+        },
+        {
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'codex-thread-1', turnId: 'turn-1', itemId: 'msg-1', delta: 'lo', emittedAtMs: 1110 },
+        },
+        {
+          method: 'item/completed',
+          params: {
+            threadId: 'codex-thread-1',
+            turnId: 'turn-1',
+            item: { type: 'agentMessage', id: 'msg-1', text: 'Hello' },
+            completedAtMs: 1200,
+          },
+        },
+        {
+          method: 'item/completed',
+          params: {
+            threadId: 'codex-thread-1',
+            turnId: 'turn-1',
+            item: { type: 'reasoning', id: 'rs-1', summary: ['thinking'], content: ['detail'] },
+            completedAtMs: 1300,
+          },
+        },
+        {
+          method: 'turn/completed',
+          params: { threadId: 'codex-thread-1', turn: { id: 'turn-1', status: 'completed' }, emittedAtMs: 1400 },
+        },
+      ],
+    },
+  });
+  const events = [];
+  const stream = await provider.connectEvents({ onEvent: (event) => events.push(event), onLost: () => {} });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', driver: 'codex', providerID: 'codex', id: 'gpt-6-luna', variant: 'high' };
+  const opened = await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'auto-accept-edits',
+  });
+  assert.deepEqual(opened, { nativeThreadId: 'codex-thread-1' });
+  const admitted = await provider.startTurn({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    directory: '/work',
+    selection,
+    permission: 'auto-accept-edits',
+    message: { id: 'u1', text: 'hello', files: [{ uri: 'data:image/png;base64,abc' }] },
+  });
+  assert.deepEqual(admitted, { messageId: 'turn-1' });
+  await waitFor(() => events.some((event) => event.type === 'turn.completed'));
+  const log = await readLog();
+  assert.deepEqual(log.find((entry) => entry.method === 'thread/start').params, {
+    cwd: '/work',
+    model: 'gpt-6-luna',
+    approvalPolicy: 'on-request',
+    approvalsReviewer: 'user',
+    sandbox: 'workspace-write',
+  });
+  assert.deepEqual(log.find((entry) => entry.method === 'turn/start').params, {
+    threadId: 'codex-thread-1',
+    input: [
+      { type: 'text', text: 'hello' },
+      { type: 'image', url: 'data:image/png;base64,abc' },
+    ],
+    model: 'gpt-6-luna',
+    effort: 'high',
+    approvalPolicy: 'on-request',
+    approvalsReviewer: 'user',
+    sandboxPolicy: {
+      type: 'workspaceWrite',
+      writableRoots: [],
+      networkAccess: false,
+      excludeTmpdirEnvVar: false,
+      excludeSlashTmp: false,
+    },
+    summary: 'auto',
+  });
+  assert.ok(events.every((event) => event.threadId === 'chat-1'));
+  assert.ok(events.every((event) => typeof event.id === 'string' && event.id.length > 0));
+  assert.equal(new Set(events.map((event) => event.id)).size, events.length);
+  assert.deepEqual(
+    events.map((event) => [event.type, event.created]),
+    [
+      ['text.delta', 1100],
+      ['text.delta', 1110],
+      ['text.completed', 1200],
+      ['reasoning.completed', 1300],
+      ['turn.completed', undefined],
+    ],
+  );
+  const deltas = events.filter((event) => event.type === 'text.delta');
+  assert.deepEqual(
+    deltas.map((event) => [event.textId, event.delta]),
+    [
+      ['msg-1', 'Hel'],
+      ['msg-1', 'lo'],
+    ],
+  );
+  assert.equal(events.find((event) => event.type === 'text.completed').text, 'Hello');
+  assert.equal(events.find((event) => event.type === 'reasoning.completed').text, 'thinking\ndetail');
+  assert.equal(events.at(-1).status, 'completed');
+});
+
+test('startTurn resumes unloaded persisted threads and maps missing threads to provider.not_found', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/resume': { thread: { id: 'persisted-1' } },
+      'turn/start': { turn: { id: 'turn-2' } },
+    },
+  });
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  const admitted = await provider.startTurn({
+    threadId: 'chat-p',
+    nativeThreadId: 'persisted-1',
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+    message: { id: 'u1', text: 'continue', files: [] },
+  });
+  assert.deepEqual(admitted, { messageId: 'turn-2' });
+  const log = await readLog();
+  assert.deepEqual(log.find((entry) => entry.method === 'thread/resume').params, {
+    threadId: 'persisted-1',
+    excludeTurns: true,
+    model: 'gpt-6-luna',
+    approvalPolicy: 'never',
+    approvalsReviewer: 'user',
+    sandbox: 'danger-full-access',
+  });
+  assert.equal(
+    log.findIndex((entry) => entry.method === 'thread/resume') <
+      log.findIndex((entry) => entry.method === 'turn/start'),
+    true,
+  );
+  provider.close();
+
+  const { provider: missing } = await makeProvider(t, {
+    responses: { 'thread/resume': { error: { code: -32000, message: 'no rollout found for thread' } } },
+  });
+  await assert.rejects(
+    missing.startTurn({
+      threadId: 'chat-missing',
+      nativeThreadId: 'gone-1',
+      directory: '/work',
+      selection,
+      permission: 'full-access',
+      message: { id: 'u1', text: 'hello', files: [] },
+    }),
+    (error) => error.code === PROVIDER_ERROR_CODES.NOT_FOUND,
+  );
+});
+
+test('stop interrupts active turn and isThreadActive tracks turn lifecycle', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'turn/start': { turn: { id: 'turn-1' } },
+      'turn/interrupt': {},
+    },
+    afterRequest: {
+      'turn/start': [
+        { method: 'turn/started', params: { threadId: 'codex-thread-1', turn: { id: 'turn-1' }, emittedAtMs: 1000 } },
+      ],
+      'turn/interrupt': [
+        {
+          method: 'turn/completed',
+          params: { threadId: 'codex-thread-1', turn: { id: 'turn-1', status: 'interrupted' }, emittedAtMs: 1200 },
+        },
+      ],
+    },
+  });
+  const events = [];
+  const stream = await provider.connectEvents({ onEvent: (event) => events.push(event), onLost: () => {} });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await provider.startTurn({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+    message: { id: 'u1', text: 'work', files: [] },
+  });
+  assert.equal(await provider.isThreadActive({ nativeThreadId: 'codex-thread-1' }), true);
+  await provider.stop({ threadId: 'chat-1', nativeThreadId: 'codex-thread-1' });
+  await waitFor(() => events.some((event) => event.type === 'turn.completed'));
+  assert.deepEqual(events.find((event) => event.type === 'turn.completed').status, 'stopped');
+  assert.equal(await provider.isThreadActive({ nativeThreadId: 'codex-thread-1' }), false);
+  const log = await readLog();
+  assert.deepEqual(log.find((entry) => entry.method === 'turn/interrupt').params, {
+    threadId: 'codex-thread-1',
+    turnId: 'turn-1',
+  });
+  const before = log.filter((entry) => entry.method === 'turn/interrupt').length;
+  await provider.stop({ threadId: 'chat-1', nativeThreadId: 'codex-thread-1' });
+  const after = (await readLog()).filter((entry) => entry.method === 'turn/interrupt').length;
+  assert.equal(after, before);
+});
+
+test('process exit fails active turn, calls onLost, and next start reopens', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'turn/start': { turn: { id: 'turn-1' } },
+    },
+    afterRequest: {
+      'turn/start': [
+        { method: 'turn/started', params: { threadId: 'codex-thread-1', turn: { id: 'turn-1' }, emittedAtMs: 1000 } },
+      ],
+    },
+    exitAfterRequest: 'model/list',
+  });
+  const events = [];
+  const lost = [];
+  const stream = await provider.connectEvents({
+    onEvent: (event) => events.push(event),
+    onLost: (error) => lost.push(error),
+  });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await provider.startTurn({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+    message: { id: 'u1', text: 'work', files: [] },
+  });
+  assert.equal(await provider.isThreadActive({ nativeThreadId: 'codex-thread-1' }), true);
+  await provider.rpc.request('model/list', { includeHidden: false }).catch(() => {});
+  await waitFor(() => lost.length === 1);
+  assert.equal(lost[0] instanceof Error, true);
+  const terminal = events.find((event) => event.type === 'turn.completed');
+  assert.equal(terminal.status, 'failed');
+  assert.equal(typeof terminal.error.message, 'string');
+  assert.ok(terminal.error.message.length > 0 && terminal.error.message.length <= 500);
+  assert.equal(await provider.isThreadActive({ nativeThreadId: 'codex-thread-1' }), false);
+  const restarted = await provider.start();
+  assert.equal(restarted.version, '0.179.0');
+  await waitFor(async () => (await readLog()).filter((entry) => entry.method === 'initialize').length === 2);
+});
+
+test('notifications for unknown threads are ignored', async (t) => {
+  const { provider } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'model/list': { data: [], nextCursor: null },
+    },
+    afterRequest: {
+      'model/list': [
+        {
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'other-thread', itemId: 'x', delta: 'wrong', emittedAtMs: 1 },
+        },
+        {
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'codex-thread-1', itemId: 'msg-1', delta: 'right', emittedAtMs: 2 },
+        },
+      ],
+    },
+  });
+  const events = [];
+  const stream = await provider.connectEvents({ onEvent: (event) => events.push(event), onLost: () => {} });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await provider.rpc.request('model/list', { includeHidden: false });
+  await waitFor(() => events.some((event) => event.type === 'text.delta' && event.delta === 'right'));
+  assert.equal(
+    events.some((event) => event.delta === 'wrong'),
+    false,
+  );
+  assert.deepEqual(
+    events.map((event) => [event.type, event.threadId, event.delta]),
+    [['text.delta', 'chat-1', 'right']],
+  );
+});
+
 test('provider start failure resets so a later start retries', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golem-codex-retry-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
