@@ -1,0 +1,475 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { OpenCodeProvider } from '../src/engine/providers/opencode/provider.mjs';
+import { mapOpenCodeForm, opencodePermissionRules } from '../src/engine/providers/opencode/mapping.mjs';
+
+const selection = { providerID: 'openai', id: 'm' };
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function makeClient(overrides = {}) {
+  const calls = {
+    catalog: [],
+    connectEvents: [],
+    create: [],
+    active: [],
+    select: [],
+    setPermissions: [],
+    prompt: [],
+    stop: [],
+    generateText: [],
+    ensureMcpServer: [],
+    removeMcpServer: [],
+    fork: [],
+    remove: [],
+    session: [],
+    reply: [],
+    close: [],
+    streamClose: [],
+  };
+  let onRaw;
+  let onLost;
+  const client = {
+    calls,
+    async catalog(directory) {
+      calls.catalog.push(directory);
+      return {
+        version: '2.6.4',
+        models: [
+          { id: 'm', providerID: 'openai', providerName: 'OpenAI', name: 'M', variants: ['high'], images: true },
+        ],
+      };
+    },
+    async connectEvents(onEvent, lost) {
+      calls.connectEvents.push();
+      onRaw = onEvent;
+      onLost = lost;
+      return {
+        close() {
+          calls.streamClose.push(true);
+        },
+      };
+    },
+    async create(...args) {
+      calls.create.push(args);
+      return 'ses_1';
+    },
+    async active(id) {
+      calls.active.push(id);
+      return false;
+    },
+    async select(...args) {
+      calls.select.push(args);
+    },
+    async setPermissions(...args) {
+      calls.setPermissions.push(args);
+    },
+    async prompt(...args) {
+      calls.prompt.push(args);
+      return { data: { id: 'msg_1' } };
+    },
+    async stop(...args) {
+      calls.stop.push(args);
+    },
+    async generateText(...args) {
+      calls.generateText.push(args);
+      return 'generated';
+    },
+    async ensureMcpServer(...args) {
+      calls.ensureMcpServer.push(args);
+    },
+    async removeMcpServer(...args) {
+      calls.removeMcpServer.push(args);
+    },
+    async fork(...args) {
+      calls.fork.push(args);
+      return 'ses_fork';
+    },
+    async remove(...args) {
+      calls.remove.push(args);
+    },
+    async session(id) {
+      calls.session.push(id);
+      return null;
+    },
+    async reply(...args) {
+      calls.reply.push(args);
+    },
+    close() {
+      calls.close.push(true);
+    },
+    emit(event) {
+      onRaw?.(event);
+    },
+    lose(error) {
+      onLost?.(error);
+    },
+    ...overrides,
+  };
+  return client;
+}
+
+test('constructor identity and catalog maps models and updates version capabilities', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  assert.equal(provider.instanceId, 'opencode');
+  assert.equal(provider.driver, 'opencode');
+  assert.equal(provider.displayName, 'OpenCode');
+  assert.equal(provider.capabilities.backgroundCompaction, false);
+  assert.equal(provider.capabilities.forkBeforeTurn, true);
+  assert.equal(provider.capabilities.steer, undefined);
+
+  const snapshot = await provider.catalog({ directory: '/w' });
+  assert.deepEqual(client.calls.catalog, ['/w']);
+  assert.equal(snapshot.instanceId, 'opencode');
+  assert.equal(snapshot.driver, 'opencode');
+  assert.equal(snapshot.displayName, 'OpenCode');
+  assert.equal(snapshot.version, '2.6.4');
+  assert.equal(snapshot.status, 'ready');
+  assert.deepEqual(snapshot.models, [
+    {
+      id: 'm',
+      providerID: 'openai',
+      providerName: 'OpenAI',
+      name: 'M',
+      variants: ['high'],
+      images: true,
+      instanceId: 'opencode',
+      driver: 'opencode',
+    },
+  ]);
+  assert.equal(provider.capabilities.backgroundCompaction, true);
+  assert.equal(provider.capabilities.forkBeforeTurn, true);
+  assert.equal(snapshot.capabilities, provider.capabilities);
+
+  const custom = new OpenCodeProvider({ client, instanceId: 'work', displayName: 'Work OpenCode' });
+  assert.equal(custom.instanceId, 'work');
+  assert.equal(custom.driver, 'opencode');
+  assert.equal(custom.displayName, 'Work OpenCode');
+  const customSnapshot = await custom.catalog({ directory: '/other' });
+  assert.equal(customSnapshot.instanceId, 'work');
+  assert.equal(customSnapshot.models[0].instanceId, 'work');
+});
+
+test('openThread creates a session with mapped permissions and startTurn selects, applies permissions, prompts and returns messageId', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  const opened = await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: null,
+    directory: '/w',
+    selection,
+    permission: 'auto-accept-edits',
+  });
+  assert.equal(opened.nativeThreadId, 'ses_1');
+  assert.deepEqual(client.calls.create[0], ['/w', selection, opencodePermissionRules('auto-accept-edits')]);
+  assert.deepEqual(client.calls.create[0][2], opencodePermissionRules('auto-accept-edits'));
+
+  const admitted = await provider.startTurn({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+    message: { id: 'u1', text: 'hello', files: [] },
+  });
+  assert.deepEqual(admitted, { messageId: 'msg_1' });
+  assert.deepEqual(client.calls.active, ['ses_1']);
+  assert.deepEqual(client.calls.select[0], ['ses_1', selection]);
+  assert.deepEqual(client.calls.setPermissions[0], ['ses_1', opencodePermissionRules('supervised')]);
+  assert.deepEqual(client.calls.prompt[0], ['ses_1', { text: 'hello' }]);
+
+  const mcpServer = { name: 'golem', directory: '/w', url: 'http://127.0.0.1/mcp', headers: { a: 'b' } };
+  const files = [{ name: 'a.png', mime: 'image/png', data: 'abc' }];
+  const second = await provider.startTurn({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'full-access',
+    message: { id: 'u2', text: 'again', files },
+    mcpServer,
+  });
+  assert.deepEqual(second, { messageId: 'msg_1' });
+  assert.deepEqual(client.calls.setPermissions[1], ['ses_1', opencodePermissionRules('full-access')]);
+  assert.deepEqual(client.calls.ensureMcpServer[0], [mcpServer]);
+  assert.deepEqual(client.calls.prompt[1], ['ses_1', { text: 'again', files }]);
+
+  const existing = await provider.openThread({
+    threadId: 'chat-2',
+    nativeThreadId: 'ses_existing',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  assert.deepEqual(existing, { nativeThreadId: 'ses_existing' });
+  assert.equal(client.calls.create.length, 1);
+});
+
+test('startTurn maps busy and missing sessions to neutral errors', async () => {
+  const busy = makeClient({ active: async () => true });
+  const busyProvider = new OpenCodeProvider({ client: busy });
+  await assert.rejects(
+    busyProvider.startTurn({
+      threadId: 'chat-1',
+      nativeThreadId: 'ses_1',
+      directory: '/w',
+      selection,
+      permission: 'supervised',
+      message: { id: 'u1', text: 'hello', files: [] },
+    }),
+    (error) => {
+      assert.equal(error.code, 'provider.thread_busy');
+      assert.match(error.message, /still running/i);
+      return true;
+    },
+  );
+  assert.equal(busy.calls.prompt.length, 0);
+
+  const missingSelect = makeClient({
+    async select(...args) {
+      this.calls.select.push(args);
+      throw Object.assign(new Error('OpenCode returned HTTP 404.'), { status: 404 });
+    },
+  });
+  const selectProvider = new OpenCodeProvider({ client: missingSelect });
+  await assert.rejects(
+    selectProvider.startTurn({
+      threadId: 'chat-1',
+      nativeThreadId: 'ses_1',
+      directory: '/w',
+      selection,
+      permission: 'supervised',
+      message: { id: 'u1', text: 'hello', files: [] },
+    }),
+    (error) => {
+      assert.equal(error.code, 'provider.not_found');
+      return true;
+    },
+  );
+
+  const missingPermissions = makeClient({
+    async setPermissions(...args) {
+      this.calls.setPermissions.push(args);
+      throw Object.assign(new Error('OpenCode returned HTTP 404.'), { status: 404 });
+    },
+  });
+  const permissionsProvider = new OpenCodeProvider({ client: missingPermissions });
+  await assert.rejects(
+    permissionsProvider.startTurn({
+      threadId: 'chat-1',
+      nativeThreadId: 'ses_1',
+      directory: '/w',
+      selection,
+      permission: 'supervised',
+      message: { id: 'u1', text: 'hello', files: [] },
+    }),
+    (error) => error.code === 'provider.not_found',
+  );
+
+  const otherError = makeClient({
+    async select() {
+      throw Object.assign(new Error('server error'), { status: 500 });
+    },
+  });
+  const otherProvider = new OpenCodeProvider({ client: otherError });
+  await assert.rejects(
+    otherProvider.startTurn({
+      threadId: 'chat-1',
+      nativeThreadId: 'ses_1',
+      directory: '/w',
+      selection,
+      permission: 'supervised',
+      message: { id: 'u1', text: 'hello', files: [] },
+    }),
+    /server error/,
+  );
+});
+
+test('connectEvents translates raw events with threadId and adopts child sessions', async () => {
+  const client = makeClient({
+    async session(id) {
+      this.calls.session.push(id);
+      if (id === 'child-1') return { parentID: 'ses_1' };
+      if (id === 'ghost') return { parentID: 'ses_1' };
+      if (id === 'grandchild') return { parentID: 'ghost' };
+      if (id === 'foreign') return { parentID: 'elsewhere' };
+      if (id === 'orphan') return {};
+      throw Object.assign(new Error('OpenCode returned HTTP 404.'), { status: 404 });
+    },
+  });
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  const events = [];
+  const lost = [];
+  const stream = await provider.connectEvents({
+    onEvent: (event) => events.push(event),
+    onLost: (error) => lost.push(error),
+  });
+
+  client.emit({
+    type: 'session.text.delta',
+    id: 'raw-1',
+    data: { sessionID: 'ses_1', assistantMessageID: 'a', ordinal: 0, delta: 'hi' },
+  });
+  assert.deepEqual(events[0], { id: 'raw-1', type: 'text.delta', threadId: 'chat-1', textId: 'a:0', delta: 'hi' });
+
+  // Child session created without parentID on the event resolves through client.session.
+  client.emit({ type: 'session.created', id: 'sc-1', data: { sessionID: 'child-1' } });
+  client.emit({
+    type: 'session.tool.input.started',
+    id: 'tool-1',
+    data: { sessionID: 'child-1', id: 'call_1', name: 'read' },
+  });
+  client.emit({
+    type: 'session.tool.called',
+    id: 'tool-2',
+    data: { sessionID: 'child-1', id: 'call_1', input: { path: 'a.js' } },
+  });
+
+  // Child session created with parentID adopts immediately without a session lookup.
+  client.emit({ type: 'session.created', id: 'sc-2', data: { sessionID: 'child-2', parentID: 'ses_1' } });
+  client.emit({
+    type: 'session.tool.input.started',
+    id: 'tool-3',
+    data: { sessionID: 'child-2', id: 'call_2', name: 'grep' },
+  });
+
+  // Grandchild resolves through a chain of parent lookups.
+  client.emit({
+    type: 'session.tool.input.started',
+    id: 'grand-1',
+    data: { sessionID: 'grandchild', id: 'call_3', name: 'bash' },
+  });
+  // Foreign and orphan sessions are dropped.
+  client.emit({
+    type: 'session.tool.input.started',
+    id: 'foreign-1',
+    data: { sessionID: 'foreign', id: 'call_4', name: 'bash' },
+  });
+  client.emit({
+    type: 'session.tool.input.started',
+    id: 'orphan-1',
+    data: { sessionID: 'orphan', id: 'call_5', name: 'bash' },
+  });
+  await tick();
+  await tick();
+
+  const byId = new Map(events.map((event) => [event.id, event]));
+  assert.equal(byId.get('raw-1').threadId, 'chat-1');
+  assert.equal(byId.get('tool-1').threadId, 'chat-1');
+  assert.equal(byId.get('tool-1').toolId, 'tool:child-1:call_1');
+  assert.equal(byId.get('tool-1').name, 'read');
+  assert.deepEqual(byId.get('tool-2').input, { path: 'a.js' });
+  assert.equal(byId.get('tool-2').toolId, 'tool:child-1:call_1');
+  assert.equal(byId.get('tool-3').threadId, 'chat-1');
+  assert.equal(byId.get('tool-3').toolId, 'tool:child-2:call_2');
+  assert.equal(byId.get('grand-1').threadId, 'chat-1');
+  assert.equal(byId.get('grand-1').toolId, 'tool:grandchild:call_3');
+  assert.equal(byId.has('foreign-1'), false);
+  assert.equal(byId.has('orphan-1'), false);
+  assert.equal(client.calls.session.includes('child-2'), false);
+  assert.equal(client.calls.session.includes('child-1'), true);
+  assert.equal(client.calls.session.filter((id) => id === 'ghost').length, 1);
+  assert.equal(client.calls.session.filter((id) => id === 'grandchild').length, 1);
+
+  // Foreign lookups are cached and foreign events remain dropped.
+  client.emit({
+    type: 'session.tool.input.started',
+    id: 'foreign-2',
+    data: { sessionID: 'foreign', id: 'call_6', name: 'bash' },
+  });
+  await tick();
+  assert.equal(
+    events.some((event) => event.id === 'foreign-2'),
+    false,
+  );
+  assert.equal(client.calls.session.filter((id) => id === 'foreign').length, 1);
+
+  client.lose(new Error('lost'));
+  assert.equal(lost.length, 1);
+  assert.equal(lost[0].message, 'lost');
+
+  stream.close();
+  assert.equal(client.calls.streamClose.length, 1);
+});
+
+test('unsupported forms are declined natively while supported forms are surfaced', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  const events = [];
+  await provider.connectEvents({ onEvent: (event) => events.push(event) });
+
+  const unsupportedForm = {
+    id: 'form_1',
+    sessionID: 'ses_1',
+    title: 'Unsupported',
+    fields: [{ key: 'link', type: 'external', title: 'Link' }],
+  };
+  client.emit({ type: 'form.created', id: 'e1', data: { form: unsupportedForm } });
+  await tick();
+  assert.deepEqual(client.calls.reply[0], ['ses_1', 'form', 'form_1', null]);
+  const unsupported = events.find((event) => event.id === 'e1');
+  assert.equal(unsupported.type, 'question.requested');
+  assert.deepEqual(unsupported.request.questions, []);
+  assert.match(unsupported.request.error, /link to open/);
+
+  const supportedForm = {
+    id: 'form_2',
+    sessionID: 'ses_1',
+    title: 'Supported',
+    fields: [
+      {
+        key: 'q0',
+        type: 'string',
+        title: 'Color',
+        custom: true,
+        options: [{ label: 'Red', description: 'Red', value: 'Red' }],
+      },
+    ],
+  };
+  client.emit({ type: 'form.created', id: 'e2', data: { form: supportedForm } });
+  const supported = events.find((event) => event.id === 'e2');
+  assert.equal(supported.type, 'question.requested');
+  assert.equal(supported.request.id, 'form_2');
+  assert.equal(supported.request.title, 'Supported');
+  assert.deepEqual(supported.request.questions, mapOpenCodeForm(supportedForm).questions);
+  assert.equal(supported.request.error, undefined);
+  assert.equal(client.calls.reply.length, 1);
+
+  client.emit({
+    type: 'permission.asked',
+    id: 'e3',
+    data: { sessionID: 'ses_1', id: 'perm_1', action: 'shell', resources: ['ls'], save: [] },
+  });
+  const permission = events.find((event) => event.id === 'e3');
+  assert.deepEqual(permission.request, { id: 'perm_1', name: 'shell', resources: ['ls'], save: [] });
+  assert.equal(permission.threadId, 'chat-1');
+});
+
+test('isThreadActive and stop delegate to the low-level client and close closes it', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  assert.equal(await provider.isThreadActive({ threadId: 'chat-1', nativeThreadId: 'ses_1' }), false);
+  assert.deepEqual(client.calls.active, ['ses_1']);
+  await provider.stop({ threadId: 'chat-1', nativeThreadId: 'ses_1' });
+  assert.deepEqual(client.calls.stop, [['ses_1']]);
+  provider.close();
+  assert.equal(client.calls.close.length, 1);
+
+  const activeClient = makeClient({ active: async () => true });
+  const activeProvider = new OpenCodeProvider({ client: activeClient });
+  assert.equal(await activeProvider.isThreadActive({ nativeThreadId: 'ses_2' }), true);
+});
