@@ -325,7 +325,7 @@ function WorkspaceCard({
               onUpdateThreadSummary?.(thread.id);
             }}
           >
-            {updating ? <BrailleSpinner /> : <RefreshCw size={11} aria-hidden="true" />}
+            <RefreshCw size={11} aria-hidden="true" className={updating ? 'workspace-card-spin' : undefined} />
           </button>
           <button
             type="button"
@@ -463,7 +463,7 @@ function WorkspaceCard({
                   onUpdateThreadSummary?.(thread.id);
                 }}
               >
-                {updating ? <BrailleSpinner /> : <Sparkles size={12} aria-hidden="true" />}
+                <Sparkles size={12} aria-hidden="true" className={updating ? 'workspace-card-spin' : undefined} />
                 {updating ? 'Updating thread summary…' : 'Update thread summary'}
               </button>
             </div>

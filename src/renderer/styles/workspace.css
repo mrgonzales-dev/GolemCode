@@ -381,6 +381,14 @@
   background: color-mix(in srgb, var(--danger, var(--primary)) 18%, transparent);
   color: var(--danger, var(--primary));
 }
+.workspace-card-spin {
+  animation: workspace-card-spin 900ms linear infinite;
+}
+@keyframes workspace-card-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .workspace-card-title-input {
   flex: 1;
   min-width: 0;
