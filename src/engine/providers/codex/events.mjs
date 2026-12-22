@@ -101,13 +101,15 @@ export function mapCodexNotification(method, params, context = {}) {
       }
       if (item.type === 'reasoning') {
         if (typeof item.id !== 'string' || !item.id) return [];
+        const text = textFromReasoning(item);
+        if (!text) return [];
         return [
           withCreated(
             {
               type: 'reasoning.completed',
               threadId,
               reasoningId: item.id,
-              text: textFromReasoning(item),
+              text,
             },
             created,
           ),

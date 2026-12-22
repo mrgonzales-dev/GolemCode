@@ -87,7 +87,7 @@ test('maps reasoning deltas and completed summaries/content', () => {
       { threadId: 'codex-thread-1', item: { type: 'reasoning', id: 'rs-2', summary: [], content: [] } },
       context,
     ),
-    [{ type: 'reasoning.completed', threadId: 'chat-1', reasoningId: 'rs-2', text: '' }],
+    [],
   );
   assert.deepEqual(
     mapCodexNotification('item/reasoning/textDelta', { threadId: 'codex-thread-1', itemId: 'rs', delta: '' }, context),
