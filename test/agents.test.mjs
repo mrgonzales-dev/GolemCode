@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Chat, CLOSE_INTERRUPTION, CONTINUATION_PROMPT } from '../src/engine/chat/index.mjs';
+import { providerCapabilities } from '../src/engine/providers/contracts.mjs';
+import { ProviderRegistry } from '../src/engine/providers/registry.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
+import { createProviderHarness } from './helpers/providerHarness.mjs';
 
 const model = { providerID: 'test', id: 'demo' };
 
@@ -36,75 +39,241 @@ function makeHarness(options = {}) {
     cancels: [],
     compacts: [],
     replies: [],
+    generateText: [],
   };
-  const parents = options.sessionParents ?? {};
+  const modelEntry = {
+    ...model,
+    instanceId: 'opencode',
+    driver: 'opencode',
+    name: 'Demo',
+    variants: ['high'],
+    images: true,
+  };
+  const threadByNative = new Map();
   let forkCount = 0;
-  const adapter = {
+  const capabilities = providerCapabilities(options.capabilities ?? {});
+  const provider = {
+    instanceId: 'opencode',
+    driver: 'opencode',
+    displayName: 'Test',
+    capabilities,
     async catalog() {
       calls.catalog += 1;
-      return { version: '2.6.4', models: [{ ...model, variants: ['high'], images: true }] };
+      return {
+        instanceId: 'opencode',
+        driver: 'opencode',
+        displayName: 'Test',
+        version: '2.6.4',
+        status: 'ready',
+        error: null,
+        models: [modelEntry],
+        capabilities,
+      };
     },
-    async connectEvents(fn) {
-      listeners.add(fn);
+    async connectEvents({ onEvent, onLost } = {}) {
+      const entry = { onEvent, onLost };
+      listeners.add(entry);
       return {
         close() {
-          listeners.delete(fn);
+          listeners.delete(entry);
         },
       };
     },
-    async create(...args) {
-      calls.creates.push(args);
-      return options.createResult?.(args, calls) ?? `native-${calls.creates.length}`;
+    async openThread(input) {
+      calls.creates.push([input.directory, input.selection, input.permission]);
+      const nativeThreadId =
+        options.createResult?.(input.directory, input.selection, input.permission, calls) ??
+        `native-${calls.creates.length}`;
+      threadByNative.set(nativeThreadId, input.threadId);
+      return { nativeThreadId };
     },
-    async fork(sessionID, input = {}) {
-      calls.forks.push([sessionID, input]);
+    async startTurn(input) {
+      const payload = {
+        text: input.message.text,
+        ...(input.message.files?.length ? { files: input.message.files } : {}),
+      };
+      calls.prompts.push([input.nativeThreadId, payload]);
+      calls.selects.push([input.nativeThreadId, input.selection]);
+      calls.permissions.push([input.nativeThreadId, input.permission]);
+      threadByNative.set(input.nativeThreadId, input.threadId);
+      if (options.promptError) throw options.promptError;
+      if (options.promptResult) {
+        const admitted = options.promptResult([input.nativeThreadId, payload], calls);
+        return { messageId: admitted?.messageId ?? admitted?.data?.id ?? admitted?.id ?? null };
+      }
+      return { messageId: `msg_${calls.prompts.length}` };
+    },
+    async forkThread(input) {
+      const forkInput = input.before ? { before: input.before } : {};
+      calls.forks.push([input.sourceNativeThreadId, forkInput]);
       if (options.forkError) throw options.forkError;
       forkCount += 1;
-      return options.forkResult?.(sessionID, input, calls) ?? `forked-${forkCount}`;
+      const nativeThreadId =
+        options.forkResult?.(input.sourceNativeThreadId, forkInput, calls) ?? `forked-${forkCount}`;
+      threadByNative.set(nativeThreadId, input.targetThreadId);
+      return { nativeThreadId };
     },
-    async remove(sessionID) {
-      calls.removes.push(sessionID);
+    async removeThread(input) {
+      calls.removes.push(input.nativeThreadId);
+      if (options.removeError) throw options.removeError;
     },
-    async select(...args) {
-      calls.selects.push(args);
+    async steer(input) {
+      threadByNative.set(input.nativeThreadId, input.threadId);
+      calls.steers.push([
+        input.nativeThreadId,
+        input.steerId,
+        {
+          text: input.message.text,
+          ...(input.message.files?.length ? { files: input.message.files } : {}),
+        },
+      ]);
     },
-    async setPermissions(...args) {
-      calls.permissions.push(args);
+    async cancelSteer(input) {
+      threadByNative.set(input.nativeThreadId, input.threadId);
+      calls.cancels.push([input.nativeThreadId, input.steerId]);
     },
-    async active() {
+    async stop(input) {
+      threadByNative.set(input.nativeThreadId, input.threadId);
+      calls.stops.push([input.nativeThreadId]);
+    },
+    async compact(input) {
+      threadByNative.set(input.nativeThreadId, input.threadId);
+      calls.compacts.push([input.nativeThreadId, input.inputId]);
+    },
+    async respond(input) {
+      threadByNative.set(input.nativeThreadId, input.threadId);
+      calls.replies.push([input.nativeThreadId, input.requestId, input.decision ?? input.answers]);
+    },
+    async isThreadActive() {
       calls.active += 1;
       return options.active?.(calls) ?? false;
     },
-    async prompt(...args) {
-      calls.prompts.push(args);
-      if (options.promptError) throw options.promptError;
-      const admitted = options.promptResult?.(args, calls) ?? { data: { id: `msg_${calls.prompts.length}` } };
-      return admitted;
+    async generateText(input) {
+      calls.generateText.push(input);
+      return options.generatedText ?? '{"summary":"summary","title":"title"}';
     },
-    async steer(...args) {
-      calls.steers.push(args);
-    },
-    async cancelInbox(...args) {
-      calls.cancels.push(args);
-    },
-    async reply(...args) {
-      calls.replies.push(args);
-    },
-    async stop(...args) {
-      calls.stops.push(args);
-    },
-    async compact(...args) {
-      calls.compacts.push(args);
-    },
-    async session(id) {
-      return { parentID: parents[id] ?? undefined };
-    },
+    async removeMcpServer() {},
+    configureBackgroundCompaction() {},
+    close() {},
+  };
+  const registry = new ProviderRegistry([provider]);
+  const translate = (type, data = {}) => {
+    const sessionID = data.sessionID;
+    const threadId = threadByNative.get(sessionID);
+    if (!threadId) return null;
+    const toolId = `tool:${sessionID}:${data.id}`;
+    const textId = `${data.assistantMessageID}:${data.ordinal ?? 0}`;
+    const reasoningId = `reasoning:${data.assistantMessageID}:${data.ordinal ?? 0}`;
+    switch (type) {
+      case 'session.execution.succeeded':
+        return { type: 'turn.completed', threadId, status: 'completed' };
+      case 'session.execution.failed':
+        return {
+          type: 'turn.completed',
+          threadId,
+          status: 'failed',
+          error: data.error ?? { message: 'failed' },
+        };
+      case 'session.execution.interrupted':
+        return { type: 'turn.completed', threadId, status: 'stopped' };
+      case 'session.text.delta':
+        return { type: 'text.delta', threadId, textId, delta: data.delta };
+      case 'session.text.ended':
+        return { type: 'text.completed', threadId, textId, text: data.text };
+      case 'session.reasoning.delta':
+        return { type: 'reasoning.delta', threadId, reasoningId, delta: data.delta };
+      case 'session.reasoning.ended':
+        return { type: 'reasoning.completed', threadId, reasoningId, text: data.text };
+      case 'session.tool.input.started':
+        return { type: 'tool.started', threadId, toolId, name: data.name };
+      case 'session.tool.called':
+        return { type: 'tool.input', threadId, toolId, input: data.input };
+      case 'session.tool.input.ended':
+        return { type: 'tool.input', threadId, toolId, input: data.text };
+      case 'session.tool.success':
+        return { type: 'tool.completed', threadId, toolId, content: data.content, metadata: data.metadata };
+      case 'session.tool.failed':
+        return {
+          type: 'tool.failed',
+          threadId,
+          toolId,
+          error: data.error ?? { message: 'Tool failed' },
+          content: data.content,
+          metadata: data.metadata,
+        };
+      case 'session.compaction.started':
+        return {
+          type: 'compaction.started',
+          threadId,
+          reason: data.reason,
+          ...(data.inputID ? { inputId: data.inputID } : {}),
+        };
+      case 'session.compaction.ended':
+        return {
+          type: 'compaction.completed',
+          threadId,
+          reason: data.reason,
+          ...(data.inputID ? { inputId: data.inputID } : {}),
+        };
+      case 'session.compaction.failed':
+        return {
+          type: 'compaction.failed',
+          threadId,
+          reason: data.reason,
+          ...(data.inputID ? { inputId: data.inputID } : {}),
+          ...(data.error ? { error: data.error } : {}),
+        };
+      case 'session.inbox.delivered':
+        return { type: 'steer.delivered', threadId, steerId: data.inboxID };
+      case 'session.inbox.cancelled':
+        return { type: 'steer.cancelled', threadId, steerId: data.inboxID };
+      case 'permission.asked':
+        return {
+          type: 'permission.requested',
+          threadId,
+          request: {
+            id: data.id,
+            name: data.action,
+            resources: data.resources ?? [],
+            save: data.save ?? [],
+          },
+        };
+      case 'permission.replied':
+        return {
+          type: 'permission.resolved',
+          threadId,
+          requestId: data.requestID ?? data.id,
+          ...(data.reply ? { decision: data.reply } : {}),
+        };
+      case 'form.created':
+        return {
+          type: 'question.requested',
+          threadId,
+          request: {
+            id: data.form.id,
+            title: data.form.title,
+            questions: [],
+            error: 'Unsupported form in test harness.',
+          },
+        };
+      case 'form.replied':
+        return { type: 'question.resolved', threadId, requestId: data.requestID ?? data.id };
+      case 'form.cancelled':
+        return { type: 'question.resolved', threadId, requestId: data.requestID ?? data.id, declined: true };
+      default:
+        return null;
+    }
   };
   return {
-    adapter,
+    adapter: registry,
+    registry,
+    provider,
     calls,
     emit(type, data = {}, id = crypto.randomUUID()) {
-      for (const listener of [...listeners]) listener({ type, id, data });
+      const neutral = translate(type, data);
+      if (!neutral) return;
+      const { type: eventType, ...fields } = neutral;
+      for (const listener of [...listeners]) listener.onEvent({ id, ...fields, type: eventType });
     },
     listeners,
   };
@@ -178,7 +347,7 @@ test('hydrates agents separately from sidebar history and resolves active select
       session: 'agent-session-1',
       created: 20,
       updated: 25,
-      selection: { providerID: 'test', id: 'demo', variant: 'high' },
+      selection: { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' },
     },
     {
       id: 'agent-2',
@@ -394,10 +563,7 @@ test('managed agent sessions are never adopted into the parent run', async (t) =
     name: 'bash',
   });
   const rootItems = chat.snapshot().current.turns[0].items;
-  assert.deepEqual(
-    rootItems.map((item) => [item.id, item.output]),
-    [['tool:native-task:call_native', 'native child output']],
-  );
+  assert.deepEqual(rootItems, []);
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   chat.close();
 });
@@ -698,7 +864,7 @@ test('startup auto-resume covers every interrupted thread and agent with isolate
   assert.equal(harness.calls.stops.length, 0);
   const missing = chat.agentById('agent-missing');
   assert.equal(missing.turns[0].status, 'failed');
-  assert.equal(missing.turns[0].error, 'OpenCode could not find this session to continue.');
+  assert.equal(missing.turns[0].error, 'The provider could not find this session to continue.');
   assert.equal(missing.turns[0].resumeAttempts, 0);
   assert.equal(chat.agentById('agent-ok').turns[0].status, 'running');
   assert.equal(chat.agentById('agent-ok').turns[0].resumeAttempts, 3);
@@ -984,17 +1150,10 @@ test('spawnAgent idle forks full parent session and inherits selection and permi
   assert.equal(harness.calls.prompts.length, 2);
   assert.equal(harness.calls.prompts[1][0], 'forked-1');
   assert.deepEqual(harness.calls.prompts[1][1], { text: 'inspect   tests' });
-  assert.deepEqual(harness.calls.selects, [['forked-1', { providerID: 'test', id: 'demo', variant: 'high' }]]);
-  assert.deepEqual(harness.calls.permissions, [
-    [
-      'forked-1',
-      [
-        { action: 'shell', resource: '*', effect: 'ask' },
-        { action: 'edit', resource: '*', effect: 'ask' },
-        { action: 'external_directory', resource: '*', effect: 'ask' },
-      ],
-    ],
+  assert.deepEqual(harness.calls.selects, [
+    ['forked-1', { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' }],
   ]);
+  assert.deepEqual(harness.calls.permissions, [['forked-1', 'supervised']]);
 
   let snapshot = chat.snapshot();
   assert.equal(snapshot.selectedAgentId, null);
@@ -1006,15 +1165,25 @@ test('spawnAgent idle forks full parent session and inherits selection and permi
   assert.equal(summary.parentId, 'root');
   assert.equal(summary.busy, true);
   assert.equal(summary.status, 'running');
-  assert.deepEqual(summary.selection, { providerID: 'test', id: 'demo', variant: 'high' });
+  assert.deepEqual(summary.selection, { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' });
 
   const stored = new Store(path);
   const saved = stored.load().agents[0];
   assert.equal(saved.parentId, 'root');
   assert.equal(saved.permission, 'supervised');
-  assert.deepEqual(saved.selection, { providerID: 'test', id: 'demo', variant: 'high' });
+  assert.deepEqual(saved.selection, { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' });
   assert.equal(saved.turns[0].text, 'inspect   tests');
   assert.equal(saved.session, 'forked-1');
+  assert.equal(saved.providerThreads.length, 1);
+  assert.equal(saved.activeProviderThreadId, saved.providerThreads[0].id);
+  assert.equal(saved.providerThreads[0].instanceId, 'opencode');
+  assert.equal(saved.providerThreads[0].nativeThreadId, 'forked-1');
+  assert.deepEqual(saved.providerThreads[0].selection, {
+    instanceId: 'opencode',
+    providerID: 'test',
+    id: 'demo',
+    variant: 'high',
+  });
   stored.close();
 
   chat.selectAgent(result.id);
@@ -1026,6 +1195,56 @@ test('spawnAgent idle forks full parent session and inherits selection and permi
   assert.equal(chat.snapshot().activeAgent.turns[0].status, 'completed');
   assert.equal(chat.snapshot().busy, false);
   chat.close();
+});
+
+test('spawnAgent falls back to handoff when provider cannot fork or parent and child instances differ', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir);
+  const noFork = makeHarness({ capabilities: { fork: false } });
+  const chat = new Chat(noFork.adapter, path, dir);
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'first turn', model });
+  noFork.emit('session.execution.succeeded', { sessionID: 'root-session' });
+  await chat.spawnAgent({ query: 'child task', model });
+  assert.equal(noFork.calls.forks.length, 0);
+  assert.equal(noFork.calls.creates.length, 1);
+  assert.equal(noFork.calls.prompts.length, 2);
+  assert.match(noFork.calls.prompts[1][1].text, /first turn/);
+  assert.match(noFork.calls.prompts[1][1].text, /child task/);
+  chat.close();
+
+  const otherDir = await tempDir(t);
+  const otherPath = join(otherDir, 'chats.db');
+  const rootHarness = createProviderHarness({
+    instanceId: 'opencode',
+    models: [{ ...model, name: 'Demo', variants: [], images: false }],
+  });
+  const childHarness = createProviderHarness({
+    instanceId: 'codex',
+    models: [{ providerID: 'codex', id: 'gpt-x', name: 'Codex', variants: [], images: false }],
+  });
+  const registry = new ProviderRegistry([rootHarness.provider, childHarness.provider]);
+  const cross = new Chat(registry, otherPath, otherDir);
+  await cross.init();
+  await cross.refresh();
+  await cross.send({ text: 'first request', model });
+  const rootId = cross.snapshot().current.id;
+  rootHarness.emit('text.completed', { textId: 'a:0', text: 'first answer' }, { threadId: rootId });
+  rootHarness.emit('turn.completed', { status: 'completed' }, { threadId: rootId });
+  await cross.spawnAgent({
+    query: 'child task',
+    model: { instanceId: 'codex', providerID: 'codex', id: 'gpt-x' },
+  });
+  assert.equal(rootHarness.calls.forkThread.length, 0);
+  assert.equal(childHarness.calls.openThread.length, 1);
+  assert.equal(childHarness.calls.startTurn.length, 1);
+  const childText = childHarness.calls.startTurn[0].message.text;
+  assert.match(childText, /first request/);
+  assert.match(childText, /first answer/);
+  assert.match(childText, /child task/);
+  cross.close();
 });
 
 test('spawnAgent while busy snapshots live turn and forks completed history before active prompt', async (t) => {
@@ -1447,7 +1666,7 @@ test('spawnAgentForRoot spawns under explicit root while another chat and agent 
   const agent = chat.agents.find((entry) => entry.id === result.id);
   assert.equal(agent.parentId, 'root');
   assert.equal(agent.origin, 'mcp');
-  assert.deepEqual(agent.selection, model);
+  assert.deepEqual(agent.selection, { ...model, instanceId: 'opencode' });
   const stored = new Store(path);
   assert.equal(stored.load().agents.find((entry) => entry.id === result.id).origin, 'mcp');
   stored.close();
@@ -1484,8 +1703,11 @@ test('spawnAgentForRoot accepts title and validated model override', async (t) =
   });
   assert.equal(result.title, 'Custom name');
   const agent = chat.agents.find((entry) => entry.id === result.id);
-  assert.deepEqual(agent.selection, { providerID: 'test', id: 'demo', variant: 'high' });
-  assert.deepEqual(harness.calls.selects.at(-1), ['forked-1', { providerID: 'test', id: 'demo', variant: 'high' }]);
+  assert.deepEqual(agent.selection, { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' });
+  assert.deepEqual(harness.calls.selects.at(-1), [
+    'forked-1',
+    { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' },
+  ]);
   chat.close();
 });
 
@@ -1820,15 +2042,19 @@ test('queued completion survives Agent Poke toggles, retries after failure, and 
   assert.equal(chat.pendingAgentInjections.get('root').length, 1);
   assert.equal(chat.pendingAgentInjections.get('root')[0].kind, 'completion');
 
-  const originalPrompt = harness.adapter.prompt;
-  harness.adapter.prompt = async (...args) => {
+  const originalStartTurn = harness.provider.startTurn;
+  harness.provider.startTurn = async (input) => {
+    const args = [
+      input.nativeThreadId,
+      { text: input.message.text, ...(input.message.files?.length ? { files: input.message.files } : {}) },
+    ];
     harness.calls.prompts.push(args);
     if (args[0] === 'root-session') throw new Error('root unavailable');
-    return { data: { id: 'msg_dup' } };
+    return { messageId: 'msg_dup' };
   };
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   await settleUntil(() => chat.error !== undefined && chat.error !== null);
-  harness.adapter.prompt = originalPrompt;
+  harness.provider.startTurn = originalStartTurn;
   assert.match(chat.error, /root unavailable/);
   assert.equal(chat.runs.has('root'), false);
   assert.equal(chat.pendingAgentInjections.get('root').length, 1);
@@ -1944,7 +2170,7 @@ test('failed auto-resume of a delegated agent wakes its parent with a failed com
     /^Delegated agent "Agent task" \(agent ID: agent-1\) finished with status failed\./,
   );
   assert.equal(chat.agentById('agent-1').turns[0].status, 'failed');
-  assert.equal(chat.agentById('agent-1').turns[0].error, 'OpenCode could not find this session to continue.');
+  assert.equal(chat.agentById('agent-1').turns[0].error, 'The provider could not find this session to continue.');
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   chat.close();
 });
@@ -2112,6 +2338,20 @@ test('removeAgent deletes idle agent, calls adapter.remove, and returns selected
   chat.close();
 });
 
+test('removeAgent ignores provider removeThread failures while cleaning up', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, [{ id: 'agent-1', session: 'agent-session-1' }]);
+  const harness = makeHarness({ removeError: new Error('remove failed') });
+  const chat = new Chat(harness.adapter, path, dir);
+  await chat.init();
+  chat.removeAgent('agent-1');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(harness.calls.removes, ['agent-session-1']);
+  assert.deepEqual(chat.snapshot().agents, []);
+  chat.close();
+});
+
 test('removeAgentForRoot deletes scoped idle agent and rejects running and cross-root agents', async (t) => {
   const dir = await tempDir(t);
   const path = join(dir, 'chats.db');
@@ -2207,15 +2447,11 @@ test('handoffAgent takes over a running agent by stopping it and continuing in t
   assert.match(rootText, /npm test/);
   assert.equal(rootText.includes('private chain of thought'), false);
   assert.match(rootText, /\n\nTake over from agent "Fix the parser test"\.$/);
-  assert.deepEqual(harness.calls.selects.at(-1), ['root-session', { providerID: 'test', id: 'demo', variant: 'high' }]);
-  assert.deepEqual(harness.calls.permissions.at(-1), [
+  assert.deepEqual(harness.calls.selects.at(-1), [
     'root-session',
-    [
-      { action: 'shell', resource: '*', effect: 'ask' },
-      { action: 'edit', resource: '*', effect: 'ask' },
-      { action: 'external_directory', resource: '*', effect: 'ask' },
-    ],
+    { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' },
   ]);
+  assert.deepEqual(harness.calls.permissions.at(-1), ['root-session', 'supervised']);
 
   const snapshot = chat.snapshot();
   const agent = snapshot.agents.find((entry) => entry.id === 'agent-1');
@@ -2410,13 +2646,17 @@ test('handoffAgent leaves the agent stopped and clears the root run when startin
   await chat.refresh();
   chat.selectAgent('agent-1');
   await chat.send({ text: 'agent task', model });
-  const originalPrompt = harness.adapter.prompt;
-  harness.adapter.prompt = async (...args) => {
+  const originalStartTurn = harness.provider.startTurn;
+  harness.provider.startTurn = async (input) => {
+    const args = [
+      input.nativeThreadId,
+      { text: input.message.text, ...(input.message.files?.length ? { files: input.message.files } : {}) },
+    ];
     harness.calls.prompts.push(args);
     throw new Error('root prompt failed');
   };
   await assert.rejects(chat.handoffAgent('agent-1'), /root prompt failed/);
-  harness.adapter.prompt = originalPrompt;
+  harness.provider.startTurn = originalStartTurn;
   assert.equal(chat.agentById('agent-1').turns.at(-1).status, 'stopped');
   assert.equal(
     chat.snapshot().agents.some((entry) => entry.id === 'agent-1'),
@@ -2742,15 +2982,19 @@ test('queued agent poke delivery failure reports chat.error without crashing', a
   await chat.send({ text: 'agent task', model });
   harness.emit('session.execution.succeeded', { sessionID: 'agent-session-1' });
   assert.equal(chat.pendingAgentInjections.get('root').length, 1);
-  const originalPrompt = harness.adapter.prompt;
-  harness.adapter.prompt = async (...args) => {
+  const originalStartTurn = harness.provider.startTurn;
+  harness.provider.startTurn = async (input) => {
+    const args = [
+      input.nativeThreadId,
+      { text: input.message.text, ...(input.message.files?.length ? { files: input.message.files } : {}) },
+    ];
     harness.calls.prompts.push(args);
     if (args[0] === 'root-session') throw new Error('root unavailable');
-    return { data: { id: 'msg_dup' } };
+    return { messageId: 'msg_dup' };
   };
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   await settleUntil(() => chat.runs.has('root') === false && chat.error !== undefined && chat.error !== null);
-  harness.adapter.prompt = originalPrompt;
+  harness.provider.startTurn = originalStartTurn;
   assert.match(chat.error, /root unavailable/);
   assert.equal(chat.runs.has('root'), false);
   assert.equal(chat.pendingAgentInjections.get('root').length, 1);
@@ -2824,16 +3068,16 @@ test('handoffAgent waits for an in-flight agent prompt to stop before snapshotti
   await chat.init();
   await chat.refresh();
   chat.selectAgent('agent-1');
-  const originalPrompt = harness.adapter.prompt;
+  const originalStartTurn = harness.provider.startTurn;
   let release;
   const gate = new Promise((resolve) => (release = resolve));
-  harness.adapter.prompt = async (...args) => {
-    if (args[0] === 'agent-session-1' && args[1].text.includes('in-flight agent work')) {
-      harness.calls.prompts.push(args);
+  harness.provider.startTurn = async (input) => {
+    if (input.nativeThreadId === 'agent-session-1' && input.message.text.includes('in-flight agent work')) {
+      harness.calls.prompts.push([input.nativeThreadId, { text: input.message.text }]);
       await gate;
-      return { data: { id: 'msg_agent_inflight' } };
+      return { messageId: 'msg_agent_inflight' };
     }
-    return originalPrompt(...args);
+    return originalStartTurn(input);
   };
   const sending = chat.send({ text: 'in-flight agent work', model });
   await settleUntil(() => harness.calls.prompts.length === 1);

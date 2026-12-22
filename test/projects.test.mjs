@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Chat } from '../src/engine/chat/index.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
+import { createProviderHarness } from './helpers/providerHarness.mjs';
 import { test } from 'node:test';
 import {
   PROJECT_TITLE_MAX,
@@ -49,40 +50,36 @@ test('project titles infer from folder, truncate defaults, and validate renames'
 const model = { providerID: 'test', id: 'demo' };
 
 function projectAdapter() {
-  let listener;
-  const calls = { creates: [], prompts: [], selects: [], stops: [] };
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
+  const harness = createProviderHarness({
+    models: [{ ...model, name: 'Demo', variants: [], images: false }],
+  });
+  const calls = {
+    get creates() {
+      return harness.calls.openThread;
     },
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
+    get prompts() {
+      return harness.calls.startTurn.map((input) => [
+        input.nativeThreadId,
+        {
+          text: input.message.text,
+          ...(input.message.files?.length ? { files: input.message.files } : {}),
+        },
+      ]);
     },
-    async create(...args) {
-      calls.creates.push(args);
-      return 'native';
-    },
-    async select(...args) {
-      calls.selects.push(args);
-    },
-    async setPermissions() {},
-    async active() {
-      return false;
-    },
-    async prompt(...args) {
-      calls.prompts.push(args);
-    },
-    async reply() {},
-    async stop(...args) {
-      calls.stops.push(args);
+    selects: [],
+    get stops() {
+      return harness.calls.stop;
     },
   };
   return {
-    adapter,
+    adapter: harness.registry,
+    registry: harness.registry,
+    harness,
     calls,
     emit(type, data = {}) {
-      listener({ type, id: crypto.randomUUID(), data: { sessionID: 'native', ...data } });
+      if (type === 'session.execution.succeeded') {
+        harness.emit('turn.completed', { status: 'completed' }, data);
+      }
     },
   };
 }
@@ -190,6 +187,7 @@ test('deleting a non-empty project requires force and never removes its folder',
   await chat.refresh();
   const workProject = chat.createProject({ workspaceRoot: work }).project;
   await chat.open(null, work);
+  await waitReady(chat);
   await chat.send({ text: 'work chat', model });
   emit('session.execution.succeeded');
   const workChat = chat.snapshot().current.id;
@@ -222,6 +220,31 @@ test('deleting a non-empty project requires force and never removes its folder',
     false,
   );
   store.close();
+  chat.close();
+});
+
+test('deleting a project removes native provider threads for chats and agents best effort', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-chat-projects-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const harness = projectAdapter();
+  const chat = new Chat(harness.adapter, join(dir, 'chats.db'), dir);
+  await chat.init();
+  await chat.refresh();
+  const projectId = chat.snapshot().currentProjectId;
+  chat.setAgentPoke({ enabled: false, autoStart: false });
+  await chat.send({ text: 'root work', model });
+  harness.emit('session.execution.succeeded');
+  await chat.spawnAgent({ query: 'agent work', model });
+  harness.emit('session.execution.succeeded');
+  harness.harness.state.removeThreadError = new Error('remove failed');
+  const removed = chat.deleteProject(projectId, { force: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(removed.deletedChatIds.length, 2);
+  assert.deepEqual(harness.harness.calls.removeThread.map((input) => input.nativeThreadId).sort(), [
+    'forked-1',
+    'native',
+  ]);
+  assert.deepEqual(chat.snapshot().agents, []);
   chat.close();
 });
 
@@ -482,7 +505,7 @@ test('hydrate registers a startup blank as the current project draft and preserv
   assert.equal(blankSnapshot.current.projectId, blankSnapshot.drafts[0].projectId);
   await second.refresh();
   const secondAdapter = projectAdapter();
-  second.adapter = secondAdapter.adapter;
+  second.registry = secondAdapter.adapter;
   await second.send({ text: 'persisted', model });
   secondAdapter.emit('session.execution.succeeded');
   const persistedId = second.snapshot().current.id;

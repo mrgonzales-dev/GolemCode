@@ -8,6 +8,7 @@ import { Chat } from '../src/engine/chat/index.mjs';
 import { McpService, mcpServerName } from '../src/engine/mcp/index.mjs';
 import { registerMcpTools } from '../src/engine/mcp/tools.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
+import { createProviderHarness } from './helpers/providerHarness.mjs';
 
 const tokenOf = (config) => config.authorizationHeader.replace(/^Bearer\s+/, '');
 
@@ -108,31 +109,14 @@ test('update_thread_summary returns immediately while real chat generation updat
   store.close();
 
   let resolveText;
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents() {
-      return { close() {} };
-    },
-    async create() {
-      return 'native';
-    },
-    async select() {},
-    async setPermissions() {},
-    async active() {
-      return false;
-    },
-    async prompt() {},
-    async reply() {},
-    async stop() {},
-    async generateText() {
-      return new Promise((resolve) => {
-        resolveText = resolve;
-      });
-    },
-  };
-  const chat = new Chat(adapter, path, dir);
+  const harness = createProviderHarness({
+    models: [{ ...model, name: 'Demo', variants: [], images: false }],
+  });
+  harness.state.generatedText = () =>
+    new Promise((resolve) => {
+      resolveText = resolve;
+    });
+  const chat = new Chat(harness.registry, path, dir);
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
@@ -382,68 +366,68 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
   store.setCurrentProject(project.id);
   store.close();
 
-  const listeners = new Set();
-  const calls = { creates: [], forks: [], prompts: [], stops: [], removes: [] };
   const mcpAuth = new Map();
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [{ ...model, variants: ['high'], images: true }] };
+  const harness = createProviderHarness({
+    models: [{ ...model, name: 'Demo', variants: ['high'], images: true }],
+    capabilities: { mcp: true },
+  });
+  harness.state.startTurnHook = (input) => {
+    if (input.mcpServer) mcpAuth.set(input.mcpServer.name, input.mcpServer.headers.Authorization);
+  };
+  const calls = {
+    get forks() {
+      return harness.calls.forkThread.map((input) => [
+        input.sourceNativeThreadId,
+        input.before ? { before: input.before } : {},
+      ]);
     },
-    async connectEvents(fn) {
-      listeners.add(fn);
-      return {
-        close() {
-          listeners.delete(fn);
+    get prompts() {
+      return harness.calls.startTurn.map((input) => [
+        input.nativeThreadId,
+        {
+          text: input.message.text,
+          ...(input.message.files?.length ? { files: input.message.files } : {}),
         },
-      };
+      ]);
     },
-    async create(...args) {
-      calls.creates.push(args);
-      return `native-${calls.creates.length}`;
+    get stops() {
+      return harness.calls.stop.map((input) => [input.nativeThreadId]);
     },
-    async fork(sessionID, input = {}) {
-      calls.forks.push([sessionID, input]);
-      return `forked-${calls.forks.length}`;
+    get removes() {
+      return harness.calls.removeThread.map((input) => [input.nativeThreadId]);
     },
-    async remove(...args) {
-      calls.removes.push(args);
-    },
-    async select() {},
-    async setPermissions() {},
-    async active() {
-      return false;
-    },
-    async prompt(...args) {
-      calls.prompts.push(args);
-      return { data: { id: `msg_${calls.prompts.length}` } };
-    },
-    async steer() {},
-    async cancelInbox() {},
-    async reply() {},
-    async stop(...args) {
-      calls.stops.push(args);
-    },
-    async compact() {},
-    async session() {
-      return {};
-    },
-    async ensureMcpServer({ name, headers }) {
-      mcpAuth.set(name, headers.Authorization);
-    },
-    async removeMcpServer() {},
   };
 
   const service = new McpService();
   await service.start();
   t.after(() => service.close());
-  const chat = new Chat(adapter, path, dir, () => {}, service);
+  const chat = new Chat(harness.registry, path, dir, () => {}, service);
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
   chat.setAgentPoke({ enabled: false });
   registerMcpTools(service, { chat });
+  let childId = null;
+  let secondChildId = null;
   const emit = (type, data = {}) => {
-    for (const listener of [...listeners]) listener({ type, id: randomUUID(), data });
+    const threadId =
+      data.sessionID === 'root-session'
+        ? 'root'
+        : data.sessionID === 'forked-1'
+          ? childId
+          : data.sessionID === 'forked-2'
+            ? secondChildId
+            : null;
+    if (!threadId) return;
+    if (type === 'session.execution.succeeded') {
+      harness.emit('turn.completed', { status: 'completed' }, { threadId });
+    } else if (type === 'session.text.delta') {
+      harness.emit(
+        'text.delta',
+        { textId: `${data.assistantMessageID}:${data.ordinal ?? 0}`, delta: data.delta },
+        { threadId },
+      );
+    }
   };
 
   await chat.send({ text: 'root active task', model });
@@ -463,6 +447,7 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
     },
   });
   const child = JSON.parse(spawned.body.result.content[0].text);
+  childId = child.agentId;
   assert.equal(child.title, 'Delegated child');
   assert.equal(child.status, 'running');
   assert.equal(child.parentId, 'root');
@@ -476,7 +461,7 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
   const childRecord = chat.agents.find((agent) => agent.id === child.agentId);
   assert.equal(childRecord.origin, 'mcp');
   assert.equal(childRecord.parentId, 'root');
-  assert.deepEqual(childRecord.selection, { providerID: 'test', id: 'demo', variant: 'high' });
+  assert.deepEqual(childRecord.selection, { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' });
 
   const status = await rpc(service, rootToken, {
     jsonrpc: '2.0',
@@ -509,6 +494,7 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
     params: { name: 'spawn_agent', arguments: { task: 'cancel me' } },
   });
   const secondChild = JSON.parse(second.body.result.content[0].text);
+  secondChildId = secondChild.agentId;
   assert.equal(secondChild.status, 'running');
   assert.equal(calls.prompts.length, 3);
   const cancelled = await rpc(service, rootToken, {

@@ -9,10 +9,17 @@ import {
   buildAgentPokeSummary,
 } from './handoff.mjs';
 import { permissionLevel } from './permissions.mjs';
+import { selectionInstanceId } from '../providers/contracts.mjs';
+import {
+  activateProviderThread,
+  activeProviderThread,
+  buildProviderHandoff,
+  createProviderThreadRecord,
+  hydrateProviderThreads,
+} from './providerThreads.mjs';
 
 export function messageIdOf(admitted) {
-  const id = admitted?.data?.id ?? admitted?.id;
-  return typeof id === 'string' ? id : null;
+  return admitted?.messageId ?? null;
 }
 
 export function hydrateAgents(chat, agents = []) {
@@ -38,14 +45,6 @@ export function activeAgentRecord(chat) {
   return (
     (chat.agents ?? []).find((agent) => agent.id === chat.selectedAgentId && agent.parentId === chat.current?.id) ??
     null
-  );
-}
-
-export function isManagedSession(chat, sessionId) {
-  return (
-    typeof sessionId === 'string' &&
-    Boolean(sessionId) &&
-    (chat.agents ?? []).some((agent) => agent.session === sessionId)
   );
 }
 
@@ -168,20 +167,18 @@ function removeAgentRecord(chat, agent) {
   if (chat.runs?.has(agent.id) || chat.resumePendingFor?.(agent)) {
     throw new Error('Stop the running agent before removing it.');
   }
-  chat.agents = chat.agents.filter((entry) => entry !== agent);
   for (const [rootId, queue] of [...(chat.pendingAgentInjections ?? [])]) {
     const next = queue.filter((entry) => entry.agentId !== agent.id);
     if (next.length) chat.pendingAgentInjections.set(rootId, next);
     else chat.pendingAgentInjections.delete(rootId);
   }
   chat.releaseMcp?.(agent.id);
+  chat.agents = chat.agents.filter((entry) => entry !== agent);
   chat.deferredAgentCompletions?.delete?.(agent.id);
   if (chat.selectedAgentId === agent.id) chat.selectedAgentId = null;
   if (chat.queueEdit?.chatId === agent.id) chat.queueEdit = null;
+  void Promise.resolve(chat.removeProviderThreads?.(agent)).catch(() => {});
   chat.persist((store) => store.deleteChat(agent.id));
-  if (agent.session && typeof chat.adapter.remove === 'function') {
-    void Promise.resolve(chat.adapter.remove(agent.session)).catch(() => {});
-  }
   chat.emit();
 }
 
@@ -497,43 +494,74 @@ async function spawnAgentRecord(
   const { entry, selection, prompt, files, names, context, media } = prepared;
   const permission = permissionLevel(parent.permission ?? 'full-access');
 
-  let childSession;
-  let handoff;
+  const agentId = randomUUID();
+  const now = Date.now();
+  hydrateProviderThreads(parent);
+  const parentThread = activeProviderThread(parent);
+  const capabilities = chat.providerCapabilities(selection);
+  const sameProvider =
+    Boolean(parentThread?.nativeThreadId) && parentThread.instanceId === selectionInstanceId(selection);
+  const canFork = sameProvider && capabilities?.fork === true;
+  const childThread = createProviderThreadRecord(agentId, selection, {
+    permission,
+    directory: parent.directory,
+  });
+  const liveHandoff = parentRun ? buildLiveHandoff(parentRun) : null;
+  let providerHandoff = null;
+  let shouldFork = false;
+  let before = null;
+
   if (parentRun) {
     if (parent.turns.length > 1) {
-      if (!parent.session) throw new Error('Could not find the parent thread session.');
+      if (!parentThread?.nativeThreadId) throw new Error('Could not find the parent thread session.');
       if (!parentRun.promptMessageId) {
         throw new Error('Could not snapshot the running thread. Try again when the turn finishes.');
       }
-      childSession = await chat.adapter.fork(parent.session, { before: parentRun.promptMessageId });
-    } else {
-      childSession = await chat.adapter.create(parent.directory, selection, permission);
+      shouldFork = canFork;
+      before = parentRun.promptMessageId;
     }
-    handoff = buildLiveHandoff(parentRun);
   } else if (parent.turns.length > 0) {
-    if (!parent.session) throw new Error('Could not find the parent thread session.');
-    childSession = await chat.adapter.fork(parent.session);
-  } else {
-    childSession = await chat.adapter.create(parent.directory, selection, permission);
+    if (!parentThread?.nativeThreadId) throw new Error('Could not find the parent thread session.');
+    shouldFork = canFork;
   }
 
-  const now = Date.now();
+  if (shouldFork) {
+    const forked = await chat.registry.forkThread({
+      instanceId: parentThread.instanceId,
+      sourceThreadId: parent.id,
+      sourceNativeThreadId: parentThread.nativeThreadId,
+      before,
+      targetThreadId: agentId,
+      directory: parent.directory,
+      selection,
+      permission,
+    });
+    if (typeof forked?.nativeThreadId !== 'string' || !forked.nativeThreadId) {
+      throw new Error('The provider did not fork the thread.');
+    }
+    childThread.nativeThreadId = forked.nativeThreadId;
+  } else {
+    providerHandoff = buildProviderHandoff(parent);
+  }
+  const handoff = [providerHandoff, liveHandoff].filter(Boolean).join('\n\n') || null;
+
   const agent = {
-    id: randomUUID(),
+    id: agentId,
     parentId: parent.id,
     projectId: parent.projectId,
     directory: parent.directory,
     title: agentTitle(title || prompt || names[0]),
     updated: now,
     created: now,
-    session: childSession,
     selection,
     permission,
+    providerThreads: [childThread],
     ...(origin ? { origin } : {}),
     turns: [],
     queue: [],
     queueHeld: false,
   };
+  activateProviderThread(agent, childThread, childThread.nativeThreadId ?? null);
 
   let draftProjectId = null;
   let promoted = false;
@@ -598,12 +626,10 @@ async function spawnAgentRecord(
       });
     }
     chat.releaseMcp?.(agent.id);
-    if (childSession && typeof chat.adapter.remove === 'function') {
-      try {
-        await chat.adapter.remove(childSession);
-      } catch {
-        /* Best effort cleanup for an unsaved agent session. */
-      }
+    try {
+      await chat.removeProviderThreads?.(agent);
+    } catch {
+      /* Best effort cleanup for an unsaved agent session. */
     }
     chat.emit();
     throw error;

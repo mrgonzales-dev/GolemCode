@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Chat } from '../src/engine/chat/index.mjs';
 import { McpService } from '../src/engine/mcp/index.mjs';
+import { ProviderRegistry } from '../src/engine/providers/registry.mjs';
+import { createProviderHarness } from './helpers/providerHarness.mjs';
 
 const model = { providerID: 'test', id: 'demo' };
 
@@ -207,55 +208,39 @@ test('MCP server exposes registered tools by scope and dispatches calls with cal
   assert.equal(badArgs.body.error.code, -32602);
 });
 
-function chatHarness() {
-  const calls = { order: [], mcpEnsure: [], mcpRemove: [], prompts: [], removes: [] };
-  let listener;
-  let promptCount = 0;
-  let forkCount = 0;
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
+function chatHarness(options = {}) {
+  const harness = createProviderHarness({
+    models: [{ ...model, name: 'Demo', variants: [], images: false }],
+    capabilities: { mcp: options.mcp ?? true },
+  });
+  const calls = {
+    order: [],
+    get mcpEnsure() {
+      return harness.calls.startTurn.map((input) => input.mcpServer).filter(Boolean);
     },
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
+    get mcpRemove() {
+      return harness.calls.removeMcpServer.map((input) => ({ name: input.name, directory: input.directory }));
     },
-    async create() {
-      return 'native';
+    get prompts() {
+      return harness.calls.startTurn.map((input) => [input.nativeThreadId, { text: input.message.text }]);
     },
-    async fork() {
-      forkCount += 1;
-      return 'child-' + forkCount;
+    get removes() {
+      return harness.calls.removeThread;
     },
-    async remove(id) {
-      calls.removes.push(id);
-    },
-    async ensureMcpServer(config) {
-      calls.order.push('ensureMcp:' + config.name);
-      calls.mcpEnsure.push(config);
-    },
-    async removeMcpServer(config) {
-      calls.mcpRemove.push(config);
-    },
-    async select() {},
-    async setPermissions() {},
-    async active() {
-      return false;
-    },
-    async prompt(session, payload) {
-      calls.order.push('prompt:' + session);
-      calls.prompts.push([session, payload]);
-      promptCount += 1;
-      return { data: { id: 'msg_' + promptCount } };
-    },
-    async reply() {},
-    async stop() {},
+  };
+  harness.state.startTurnHook = (input) => {
+    if (input.mcpServer) calls.order.push('ensureMcp:' + input.mcpServer.name);
+    calls.order.push('prompt:' + input.nativeThreadId);
   };
   return {
-    adapter,
+    adapter: harness.registry,
+    registry: harness.registry,
+    harness,
     calls,
-    emit(type, data) {
-      listener({ type, id: randomUUID(), data });
+    emit(type, data = {}) {
+      if (type === 'session.execution.succeeded') {
+        harness.emit('turn.completed', { status: 'completed' }, data);
+      }
     },
   };
 }
@@ -293,7 +278,7 @@ test('Chat registers MCP servers per conversation with role-scoped credentials a
   );
   assert.deepEqual(harness.calls.order.slice(0, 2), ['ensureMcp:' + rootConfig.name, 'prompt:native']);
 
-  harness.emit('session.execution.succeeded', { sessionID: 'native' });
+  harness.emit('session.execution.succeeded');
   assert.equal(chat.snapshot().busy, false);
 
   const agentResult = await chat.spawnAgent({ query: 'help out', model });
@@ -311,8 +296,8 @@ test('Chat registers MCP servers per conversation with role-scoped credentials a
       role: 'agent',
     },
   );
-  assert.deepEqual(harness.calls.order.slice(2), ['ensureMcp:' + agentConfig.name, 'prompt:child-1']);
-  harness.emit('session.execution.succeeded', { sessionID: 'child-1' });
+  assert.deepEqual(harness.calls.order.slice(2), ['ensureMcp:' + agentConfig.name, 'prompt:forked-1']);
+  harness.emit('session.execution.succeeded');
   assert.equal(chat.snapshot().agents[0].status, 'idle');
 
   chat.removeAgent(agentResult.id);
@@ -322,4 +307,67 @@ test('Chat registers MCP servers per conversation with role-scoped credentials a
   chat.remove(rootId);
   assert.equal(service.resolveToken(tokenOf(rootConfig.headers.Authorization)), undefined);
   assert.deepEqual(harness.calls.mcpRemove.at(-1), { name: rootConfig.name, directory: dir });
+});
+
+test('Chat omits MCP descriptors when provider capability mcp is false and ignores MCP setup failures', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-mcp-chat-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const service = new McpService();
+  await service.start();
+  t.after(() => service.close());
+
+  const disabled = chatHarness({ mcp: false });
+  const chat = new Chat(disabled.adapter, join(dir, 'disabled.db'), dir, () => {}, service);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'no mcp', model });
+  assert.equal(disabled.calls.mcpEnsure.length, 0);
+  assert.equal('mcpServer' in disabled.harness.calls.startTurn[0], false);
+
+  const failing = chatHarness();
+  failing.harness.provider.capabilities = { ...failing.harness.provider.capabilities, mcp: true };
+  const broken = {
+    async ensureCredential() {
+      throw new Error('mcp down');
+    },
+    revoke() {
+      return undefined;
+    },
+  };
+  const fallback = new Chat(failing.adapter, join(dir, 'fallback.db'), dir, () => {}, broken);
+  t.after(() => fallback.close());
+  await fallback.init();
+  await fallback.refresh();
+  await fallback.send({ text: 'still works', model });
+  assert.equal(failing.calls.mcpEnsure.length, 0);
+  assert.equal(failing.harness.calls.startTurn.length, 1);
+  assert.equal('mcpServer' in failing.harness.calls.startTurn[0], false);
+});
+
+test('Chat releases MCP server config on the matching provider instance only', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-mcp-chat-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const service = new McpService();
+  await service.start();
+  t.after(() => service.close());
+  const one = createProviderHarness({
+    instanceId: 'one',
+    models: [{ ...model, name: 'Demo', variants: [], images: false }],
+  });
+  const two = createProviderHarness({
+    instanceId: 'two',
+    models: [{ ...model, providerID: 'other', id: 'other-demo', name: 'Other', variants: [], images: false }],
+  });
+  const registry = new ProviderRegistry([one.provider, two.provider]);
+  const chat = new Chat(registry, join(dir, 'chats.db'), dir, () => {}, service);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'root work', model: { ...model, instanceId: 'one' } });
+  const rootId = chat.snapshot().current.id;
+  one.emit('turn.completed', { status: 'completed' }, { threadId: rootId });
+  chat.remove(rootId);
+  assert.equal(one.calls.removeMcpServer.length, 1);
+  assert.equal(two.calls.removeMcpServer.length, 0);
 });

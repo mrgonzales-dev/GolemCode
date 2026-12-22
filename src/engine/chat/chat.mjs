@@ -5,7 +5,6 @@ import {
   PROVIDER_ERROR_CODES,
   isProviderError,
   providerCapabilities as defaultProviderCapabilities,
-  sameSelection,
   selectionInstanceId,
 } from '../providers/contracts.mjs';
 import { Store } from '../storage/index.mjs';
@@ -204,9 +203,62 @@ export class Chat {
     }
   }
 
+  providerRecordById(id) {
+    if (!id) return null;
+    if (this.current?.id === id) return this.current;
+    const record = (this.records ?? []).find((entry) => entry.id === id);
+    if (record) return record;
+    const agent = (this.agents ?? []).find((entry) => entry.id === id);
+    if (agent) return agent;
+    for (const draft of this.projectDrafts?.values() ?? []) {
+      if (draft.id === id) return draft;
+    }
+    return null;
+  }
+
   releaseMcp(conversationId) {
     if (!this.mcp || !conversationId) return undefined;
-    return this.mcp.revoke(conversationId);
+    const removed = this.mcp.revoke(conversationId);
+    if (!removed) return removed;
+    const record = this.providerRecordById(conversationId);
+    if (!record) return removed;
+    this.normalizeProviderThreads(record);
+    const thread = activeProviderThread(record);
+    const capabilities = this.providerCapabilities(thread?.selection ?? record.selection);
+    if (thread?.instanceId && capabilities?.mcp === true) {
+      try {
+        void Promise.resolve(
+          this.registry.removeMcpServer({
+            instanceId: thread.instanceId,
+            name: removed.serverName,
+            directory: removed.directory,
+          }),
+        ).catch(() => {});
+      } catch {
+        /* MCP cleanup is best effort. */
+      }
+    }
+    return removed;
+  }
+
+  removeProviderThreads(record) {
+    if (!record) return Promise.resolve();
+    this.normalizeProviderThreads(record);
+    const tasks = [];
+    for (const thread of record.providerThreads ?? []) {
+      if (!thread?.instanceId || !thread?.nativeThreadId) continue;
+      try {
+        const task = this.registry.removeThread({
+          instanceId: thread.instanceId,
+          threadId: record.id,
+          nativeThreadId: thread.nativeThreadId,
+        });
+        tasks.push(Promise.resolve(task).catch(() => {}));
+      } catch {
+        /* Provider cleanup is best effort. */
+      }
+    }
+    return Promise.all(tasks);
   }
 
   async init() {
@@ -679,11 +731,13 @@ export class Chat {
   }
 
   resolveModel(input) {
-    const entry =
-      this.models.find((model) => sameSelection(model, input)) ??
-      (input?.instanceId
-        ? undefined
-        : this.models.find((model) => model.providerID === input?.providerID && model.id === input?.id));
+    const requestedInstance = typeof input?.instanceId === 'string' ? input.instanceId : null;
+    const entry = this.models.find(
+      (model) =>
+        model.id === input?.id &&
+        model.providerID === input?.providerID &&
+        (!requestedInstance || selectionInstanceId(model) === requestedInstance),
+    );
     if (!entry) throw new Error('Choose an available model.');
     if (input.variant && !entry.variants.includes(input.variant)) throw new Error('This effort is unavailable.');
     return {
@@ -917,7 +971,7 @@ export class Chat {
         if (run.lost) throw run.lost;
         if (run.cancelled) throw new Error('Send stopped.');
         run.dispatched = true;
-        const mcpServer = run.providerCapabilities?.mcp !== false ? await this.ensureMcp(chat) : undefined;
+        const mcpServer = run.providerCapabilities?.mcp === true ? await this.ensureMcp(chat) : undefined;
         if (run.lost) throw run.lost;
         if (run.cancelled) throw new Error('Send stopped.');
         return await this.registry.startTurn({

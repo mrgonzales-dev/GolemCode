@@ -166,11 +166,10 @@ export function hydrateLoaded(chat, data) {
   });
 }
 
-function removeSessions(chat, records) {
-  if (typeof chat.adapter?.remove !== 'function') return;
+function removeProviderThreads(chat, records) {
   for (const record of records) {
-    if (!record?.session) continue;
-    void Promise.resolve(chat.adapter.remove(record.session)).catch(() => {});
+    if (!record) continue;
+    void Promise.resolve(chat.removeProviderThreads?.(record)).catch(() => {});
   }
 }
 
@@ -232,7 +231,7 @@ export function deleteProject(chat, id, { force = false } = {}) {
   }
   chat.records = chat.records.filter((entry) => entry.projectId !== id);
   chat.agents = (chat.agents ?? []).filter((agent) => !chatIds.has(agent.parentId));
-  removeSessions(chat, projectAgents);
+  removeProviderThreads(chat, [...chats, ...projectAgents, ...projectDrafts]);
   if (chat.selectedAgentId && !chat.agents.some((agent) => agent.id === chat.selectedAgentId)) {
     chat.selectedAgentId = null;
   }
@@ -329,9 +328,10 @@ export function removeChat(chat, id) {
     chat.cancelIdleSummary?.(id);
     chat.threadUpdates?.delete(id);
     for (const agent of agents) chat.releaseMcp?.(agent.id);
+    const removedRecord = chat.records[index];
+    removeProviderThreads(chat, [removedRecord, ...agents]);
     const [removed] = chat.records.splice(index, 1);
     chat.agents = (chat.agents ?? []).filter((agent) => agent.parentId !== id);
-    removeSessions(chat, agents);
     if (chat.selectedAgentId && !chat.agents.some((agent) => agent.id === chat.selectedAgentId)) {
       chat.selectedAgentId = null;
     }
@@ -358,6 +358,7 @@ export function removeChat(chat, id) {
   chat.releaseMcp?.(id);
   chat.cancelIdleSummary?.(id);
   chat.threadUpdates?.delete(id);
+  void Promise.resolve(chat.removeProviderThreads?.(draftEntry[1])).catch(() => {});
   chat.persist((store) => store.deleteChat(id));
   if (!isCurrent) {
     chat.emit();
