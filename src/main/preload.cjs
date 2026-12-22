@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('golem', {
   recoverStorage: () => call('chat:recover-storage'),
   pickFiles: (limit) => call('chat:pick-files', limit),
   media: (id) => call('chat:media', id),
+  workspaceImage: (path) => call('chat:workspace-image', { path }),
   editor: {
     read: (path) => call('editor:read', { path }),
     list: (path = '') => call('editor:list', { path }),
