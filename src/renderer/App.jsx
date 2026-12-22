@@ -39,6 +39,7 @@ import { useRightPanelState } from './hooks/useRightPanelState.js';
 import { useSidebarState } from './hooks/useSidebarState.js';
 import { useVoiceInput } from './hooks/useVoiceInput.js';
 import { composerSubmitRoute, resolveComposerDispatch } from './lib/composerDispatch.js';
+import { formatDirectory } from './lib/format.js';
 import { insertDictation } from './lib/dictation.js';
 import { dictationSubmitCopy, dictationSubmitMode } from './lib/voiceUi.js';
 import {
@@ -266,6 +267,8 @@ export function App() {
     : [];
   const workspaceThreads = orderWorkspaceThreads(state.workspace?.threads ?? [], workspaceOrder);
   const workspaceProject = (state.projects ?? []).find((project) => project.id === state.currentProjectId);
+  const workspaceRoot = workspaceProject?.workspaceRoot ?? current?.directory ?? '';
+  const workspaceName = workspaceProject?.title?.trim() || (workspaceRoot ? formatDirectory(workspaceRoot) : '');
   if (!state.busy && stopping) setStopping(false);
   const busy = state.busy || sending;
   const selection = current?.selection;
@@ -1287,7 +1290,16 @@ export function App() {
 
           <footer className="footer" ref={footer}>
             <div className="composer-region">
-              {!current?.turns.length && <h1 className="composer-heading">What should Golem do?</h1>}
+              {!current?.turns.length && (
+                <div className="composer-welcome">
+                  <h1 className="composer-heading">What should Golem do?</h1>
+                  {workspaceName && (
+                    <p className="composer-workspace" title={workspaceRoot || undefined}>
+                      {workspaceName}
+                    </p>
+                  )}
+                </div>
+              )}
               {error && (
                 <div className="notice" role="alert">
                   <CircleAlert size={15} />

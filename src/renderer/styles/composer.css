@@ -18,14 +18,27 @@
   max-width: var(--column);
   pointer-events: auto;
 }
-.composer-heading {
+.composer-welcome {
   margin: 0 0 23px;
+}
+.composer-heading {
+  margin: 0;
   text-align: center;
   color: var(--primary);
   font-size: clamp(24px, 4.2vw, 40px);
   font-weight: 500;
   line-height: 1.16;
   letter-spacing: -0.045em;
+}
+.composer-workspace {
+  margin: 6px 0 0;
+  overflow: hidden;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .notice {
   display: flex;
