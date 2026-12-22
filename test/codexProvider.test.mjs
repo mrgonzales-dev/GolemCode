@@ -1148,3 +1148,151 @@ test('forkThread registers target mapping and removeThread deletes best effort',
   });
   await errors.provider.removeThread({ threadId: 'chat-e', nativeThreadId: 'codex-thread-2' });
 });
+
+test('generateText uses an ephemeral read-only thread and returns final answer text', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'ephemeral-1' } },
+      'turn/start': { turn: { id: 'text-turn-1' } },
+    },
+    afterRequest: {
+      'turn/start': [
+        {
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'ephemeral-1', itemId: 'm-commentary', delta: 'draft', emittedAtMs: 10 },
+        },
+        {
+          method: 'item/completed',
+          params: {
+            threadId: 'ephemeral-1',
+            item: { type: 'agentMessage', id: 'm-commentary', text: 'draft', phase: 'commentary' },
+            completedAtMs: 20,
+          },
+        },
+        {
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'ephemeral-1', itemId: 'm-final', delta: 'do', emittedAtMs: 30 },
+        },
+        {
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'ephemeral-1', itemId: 'm-final', delta: 'ne', emittedAtMs: 31 },
+        },
+        {
+          method: 'item/completed',
+          params: {
+            threadId: 'ephemeral-1',
+            item: { type: 'agentMessage', id: 'm-final', text: 'done', phase: 'final_answer' },
+            completedAtMs: 40,
+          },
+        },
+        {
+          method: 'turn/completed',
+          params: { threadId: 'ephemeral-1', turn: { id: 'text-turn-1', status: 'completed' }, emittedAtMs: 50 },
+        },
+      ],
+    },
+  });
+  const chatEvents = [];
+  const stream = await provider.connectEvents({ onEvent: (event) => chatEvents.push(event), onLost: () => {} });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', driver: 'codex', providerID: 'codex', id: 'gpt-6-luna', variant: 'high' };
+  const text = await provider.generateText({ directory: '/work', selection, prompt: 'Summarize' });
+  assert.equal(text, 'done');
+  await waitFor(async () => (await readLog()).some((entry) => entry.method === 'thread/unsubscribe'));
+  assert.deepEqual(chatEvents, []);
+  const log = await readLog();
+  assert.deepEqual(log.find((entry) => entry.method === 'thread/start').params, {
+    cwd: '/work',
+    model: 'gpt-6-luna',
+    ephemeral: true,
+    approvalPolicy: 'never',
+    approvalsReviewer: 'user',
+    sandbox: 'read-only',
+  });
+  assert.deepEqual(log.find((entry) => entry.method === 'turn/start').params, {
+    threadId: 'ephemeral-1',
+    input: [{ type: 'text', text: 'Summarize' }],
+    model: 'gpt-6-luna',
+    effort: 'high',
+    approvalPolicy: 'never',
+    approvalsReviewer: 'user',
+    sandboxPolicy: { type: 'readOnly', networkAccess: false },
+    summary: 'auto',
+  });
+  assert.deepEqual(log.find((entry) => entry.method === 'thread/unsubscribe').params, {
+    threadId: 'ephemeral-1',
+  });
+});
+
+test('generateText rejects timeout and failed/interrupted turns', async (t) => {
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+
+  const slow = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'ephemeral-slow' } },
+      'turn/start': { turn: { id: 'turn-slow' } },
+    },
+    afterRequest: {
+      'turn/start': [
+        {
+          delayMs: 150,
+          method: 'turn/completed',
+          params: { threadId: 'ephemeral-slow', turn: { id: 'turn-slow', status: 'completed' } },
+        },
+      ],
+    },
+  });
+  await assert.rejects(
+    slow.provider.generateText({ directory: '/work', selection, prompt: 'slow', timeoutMs: 30 }),
+    /did not reply in time/,
+  );
+  await waitFor(async () =>
+    (await slow.readLog()).some(
+      (entry) => entry.method === 'turn/interrupt' && entry.params?.threadId === 'ephemeral-slow',
+    ),
+  );
+  assert.ok(
+    (await slow.readLog()).some((entry) => entry.method === 'turn/interrupt' && entry.params?.turnId === 'turn-slow'),
+  );
+
+  const failed = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'ephemeral-failed' } },
+      'turn/start': { turn: { id: 'turn-failed' } },
+    },
+    afterRequest: {
+      'turn/start': [
+        {
+          method: 'turn/completed',
+          params: {
+            threadId: 'ephemeral-failed',
+            turn: { id: 'turn-failed', status: 'failed', error: { message: 'quota exceeded' } },
+          },
+        },
+      ],
+    },
+  });
+  await assert.rejects(
+    failed.provider.generateText({ directory: '/work', selection, prompt: 'fail', timeoutMs: 1000 }),
+    /quota exceeded/,
+  );
+
+  const interrupted = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'ephemeral-interrupted' } },
+      'turn/start': { turn: { id: 'turn-interrupted' } },
+    },
+    afterRequest: {
+      'turn/start': [
+        {
+          method: 'turn/completed',
+          params: { threadId: 'ephemeral-interrupted', turn: { id: 'turn-interrupted', status: 'interrupted' } },
+        },
+      ],
+    },
+  });
+  await assert.rejects(
+    interrupted.provider.generateText({ directory: '/work', selection, prompt: 'stop', timeoutMs: 1000 }),
+    /stopped while generating/,
+  );
+});

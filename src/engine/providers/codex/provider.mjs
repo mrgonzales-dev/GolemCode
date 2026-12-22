@@ -72,6 +72,8 @@ export class CodexProvider {
     this.completedTurns = new Set();
     this.compactions = new Map();
     this.pendingRequests = new Map();
+    this.internalListeners = new Set();
+    this.internalThreads = new Set();
   }
 
   bindRpc(rpc) {
@@ -116,6 +118,13 @@ export class CodexProvider {
 
   handleNotification(method, params) {
     if (!params || typeof params !== 'object') return;
+    for (const listener of [...this.internalListeners]) {
+      try {
+        listener.onNotification?.(method, params);
+      } catch {
+        /* Internal generateText listeners must not break protocol handling. */
+      }
+    }
     if (method === 'serverRequest/resolved') {
       this.resolveServerRequest(params);
       return;
@@ -277,6 +286,14 @@ export class CodexProvider {
   handleExit(error) {
     const failure = error instanceof Error ? error : new Error(String(error ?? 'Codex stopped.'));
     const message = (failure.message || 'Codex stopped.').slice(0, ERROR_MESSAGE_LIMIT);
+    for (const listener of [...this.internalListeners]) {
+      try {
+        listener.onExit?.(failure);
+      } catch {
+        /* Internal exit settlement is best effort. */
+      }
+    }
+    this.internalThreads.clear();
     const active = [...this.activeTurns.values()];
     this.activeTurns.clear();
     this.loaded.clear();
@@ -619,8 +636,159 @@ export class CodexProvider {
     }
   }
 
+  async generateText({ directory, selection, prompt, timeoutMs = 45_000 } = {}) {
+    if (typeof directory !== 'string' || !directory.trim()) throw new Error('A workspace directory is required.');
+    if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('A prompt is required.');
+    if (typeof selection?.id !== 'string' || !selection.id.trim()) throw new Error('Choose a Codex model first.');
+    await this.start();
+    let started;
+    try {
+      started = await this.rpc.request(
+        'thread/start',
+        {
+          cwd: directory,
+          model: selection.id,
+          ephemeral: true,
+          approvalPolicy: 'never',
+          approvalsReviewer: 'user',
+          sandbox: 'read-only',
+        },
+        { timeout: 30_000 },
+      );
+    } catch (error) {
+      throw boundedError(error, 'Codex could not start text generation.');
+    }
+    const nativeThreadId = started?.thread?.id;
+    if (typeof nativeThreadId !== 'string' || !nativeThreadId) {
+      throw new Error('Codex did not return a thread.');
+    }
+    this.internalThreads.add(nativeThreadId);
+
+    let turnId = null;
+    let settled = false;
+    let timer;
+    let resolveResult;
+    let rejectResult;
+    const result = new Promise((resolve, reject) => {
+      resolveResult = resolve;
+      rejectResult = reject;
+    });
+    const completedMessages = [];
+    const deltas = new Map();
+    const complete = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      this.internalListeners.delete(listener);
+      this.internalThreads.delete(nativeThreadId);
+      if (error) rejectResult(boundedError(error, 'Codex could not generate a reply.'));
+      else resolveResult(value);
+    };
+    const listener = {
+      onNotification: (method, params) => {
+        if (!params || params.threadId !== nativeThreadId) return;
+        if (
+          method === 'item/agentMessage/delta' &&
+          typeof params.itemId === 'string' &&
+          typeof params.delta === 'string'
+        ) {
+          deltas.set(params.itemId, (deltas.get(params.itemId) ?? '') + params.delta);
+          return;
+        }
+        if (method === 'item/completed' && params.item?.type === 'agentMessage') {
+          const text = typeof params.item.text === 'string' ? params.item.text : (deltas.get(params.item.id) ?? '');
+          completedMessages.push({ text, phase: params.item.phase ?? null });
+          return;
+        }
+        if (method !== 'turn/completed') return;
+        const status = params.turn?.status;
+        if (status === 'completed') {
+          const final = [...completedMessages].reverse().find((message) => message.phase === 'final_answer');
+          const chosen = final ?? completedMessages.at(-1);
+          const text = chosen?.text ?? [...deltas.values()].join('\n');
+          complete(undefined, String(text ?? '').trim());
+          return;
+        }
+        if (status === 'interrupted') {
+          complete(new Error('The model stopped while generating a reply.'));
+          return;
+        }
+        if (status === 'failed') {
+          const message =
+            typeof params.turn?.error?.message === 'string' && params.turn.error.message.trim()
+              ? params.turn.error.message
+              : 'The model could not generate a reply.';
+          complete(new Error(message));
+        }
+      },
+      onExit: (failure) => {
+        complete(
+          new Error(
+            (failure instanceof Error ? failure.message : String(failure ?? 'Codex stopped.')) ||
+              'Codex stopped while generating a reply.',
+          ),
+        );
+      },
+    };
+    this.internalListeners.add(listener);
+    timer = setTimeout(() => {
+      if (turnId && this.rpc?.running) {
+        void this.rpc
+          .request('turn/interrupt', { threadId: nativeThreadId, turnId }, { timeout: 5_000 })
+          .catch(() => {});
+      }
+      complete(new Error('The model did not reply in time.'));
+    }, timeoutMs);
+    timer.unref?.();
+
+    try {
+      let turnStart;
+      try {
+        turnStart = await this.rpc.request(
+          'turn/start',
+          {
+            threadId: nativeThreadId,
+            input: [{ type: 'text', text: prompt }],
+            model: selection.id,
+            ...(selection.variant ? { effort: selection.variant } : {}),
+            approvalPolicy: 'never',
+            approvalsReviewer: 'user',
+            sandboxPolicy: { type: 'readOnly', networkAccess: false },
+            summary: 'auto',
+          },
+          { timeout: 30_000 },
+        );
+      } catch (error) {
+        complete(boundedError(error, 'Codex could not generate a reply.'));
+        return await result;
+      }
+      turnId = typeof turnStart?.turn?.id === 'string' ? turnStart.turn.id : null;
+      return await result;
+    } finally {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        this.internalListeners.delete(listener);
+        this.internalThreads.delete(nativeThreadId);
+      }
+      if (this.rpc?.running) {
+        void this.rpc.request('thread/unsubscribe', { threadId: nativeThreadId }, { timeout: 5_000 }).catch(() => {});
+      }
+    }
+  }
+
   close() {
     const rpc = this.rpc;
+    const stopped = new Error('Codex is not running.');
+    for (const listener of [...this.internalListeners]) {
+      try {
+        listener.onExit?.(stopped);
+      } catch {
+        /* Internal generateText cleanup is best effort. */
+      }
+    }
+    this.internalListeners.clear();
+    this.internalThreads.clear();
     this.rpc = null;
     this.starting = null;
     this.version = null;
