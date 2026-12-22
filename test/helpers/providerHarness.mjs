@@ -177,7 +177,6 @@ export function createProviderHarness({
     },
     configureBackgroundCompaction(enabled) {
       calls.configureBackgroundCompaction.push(enabled);
-      provider.capabilities = { ...provider.capabilities, backgroundCompaction: Boolean(enabled) };
     },
     close() {
       calls.close.push(true);

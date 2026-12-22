@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { Chat } from '../engine/chat/index.mjs';
 import { McpService } from '../engine/mcp/index.mjs';
 import { registerMcpTools } from '../engine/mcp/tools.mjs';
-import { OpenCode } from '../engine/providers/opencode/index.mjs';
+import { ProviderRegistry } from '../engine/providers/registry.mjs';
+import { OpenCodeProvider } from '../engine/providers/opencode/index.mjs';
 import { resolveOpenCodeDataDirs } from '../engine/providers/opencode/usage.mjs';
 import { registerIpc } from './ipc.mjs';
 import { SpeechService } from './speech/service.mjs';
@@ -14,7 +15,7 @@ const devUrl = process.env.GOLEMCODE_DEV_URL ? new URL(process.env.GOLEMCODE_DEV
 if (devUrl) app.setPath('userData', join(app.getPath('appData'), 'GolemCode-dev'));
 app.setName('GolemCode');
 if (!app.requestSingleInstanceLock()) app.exit(0);
-const adapter = new OpenCode();
+const adapter = new ProviderRegistry([new OpenCodeProvider()]);
 let window;
 let chat;
 let mcp;

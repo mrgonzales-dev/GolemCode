@@ -1927,3 +1927,115 @@ test('steerable requires provider steering capability', async (t) => {
   assert.equal(chat.snapshot().current.queue[0].text, 'queued instead');
   chat.close();
 });
+
+test('summary generation routes through provider registry and rejects providers without textGeneration capability', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-summary-provider-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'chats.db');
+  seed(dbPath, {
+    current: 'root',
+    records: [
+      {
+        id: 'root',
+        directory: dir,
+        title: 'Root',
+        updated: 1,
+        session: 'native',
+        selection: stubModel,
+        turns: [
+          {
+            id: 't1',
+            text: 'Fix login',
+            attachments: [],
+            status: 'completed',
+            model: 'Demo',
+            created: 1,
+            finished: 2,
+            items: [{ id: 'text', kind: 'text', text: 'Done' }],
+          },
+        ],
+      },
+    ],
+  });
+  const harness = createChatHarness({
+    path: dbPath,
+    directory: dir,
+    models: [stubModel],
+    generatedText: () => JSON.stringify({ summary: 'Fixing login.', title: 'Login fix' }),
+  });
+  await harness.chat.init();
+  await harness.chat.refresh();
+  const result = await harness.chat.updateThreadSummary('root');
+  assert.equal(result.status, 'updated');
+  assert.equal(result.title, 'Login fix');
+  assert.equal(result.summary, 'Fixing login.');
+  assert.equal(harness.calls.generateText.length, 1);
+  assert.equal(harness.calls.generateText[0].directory, resolve(dir));
+  assert.equal(harness.calls.generateText[0].selection.instanceId, 'opencode');
+  assert.equal(harness.calls.generateText[0].selection.providerID, 'test');
+  assert.equal(harness.calls.generateText[0].selection.id, 'demo');
+  assert.match(harness.calls.generateText[0].prompt, /Write the summary first/);
+  harness.chat.close();
+
+  const unsupported = createChatHarness({
+    path: dbPath,
+    directory: dir,
+    models: [stubModel],
+    capabilities: { textGeneration: false },
+    generatedText: () => JSON.stringify({ summary: 'Should not run.', title: 'Nope' }),
+  });
+  await unsupported.chat.init();
+  await unsupported.chat.refresh();
+  const rejected = await unsupported.chat.updateThreadSummary('root');
+  assert.deepEqual(rejected, {
+    status: 'failed',
+    title: 'Login fix',
+    summary: 'Fixing login.',
+    message: 'This provider cannot summarize this thread.',
+  });
+  assert.equal(unsupported.calls.generateText.length, 0);
+  unsupported.chat.close();
+});
+
+test('snapshot exposes provider snapshots and background compaction capability', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-provider-snapshot-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'chats.db');
+  const unsupported = createChatHarness({
+    path: dbPath,
+    directory: dir,
+    models: [stubModel],
+    capabilities: { backgroundCompaction: false },
+  });
+  await unsupported.chat.init();
+  await unsupported.chat.refresh();
+  let snapshot = unsupported.chat.snapshot();
+  assert.equal(snapshot.providers.length, 1);
+  assert.equal(snapshot.providers[0].instanceId, 'opencode');
+  assert.equal(snapshot.providers[0].status, 'ready');
+  assert.equal(snapshot.backgroundCompaction.supported, false);
+  assert.throws(
+    () => unsupported.chat.setBackgroundCompaction(false),
+    /Background compaction is not supported by any provider/,
+  );
+  unsupported.chat.close();
+
+  const supported = createChatHarness({
+    path: join(dir, 'supported.db'),
+    directory: dir,
+    models: [stubModel],
+    capabilities: { backgroundCompaction: true },
+  });
+  await supported.chat.init();
+  await supported.chat.refresh();
+  snapshot = supported.chat.snapshot();
+  assert.equal(snapshot.backgroundCompaction.supported, true);
+  supported.chat.setBackgroundCompaction(false);
+  assert.equal(supported.chat.snapshot().backgroundCompaction.enabled, false);
+  assert.deepEqual(supported.calls.configureBackgroundCompaction, [true, false]);
+  assert.equal(supported.calls.configureBackgroundCompaction.at(-1), false);
+  const stored = new Store(join(dir, 'supported.db'));
+  assert.equal(stored.getMeta('background_compaction'), 'off');
+  stored.close();
+  supported.chat.close();
+});

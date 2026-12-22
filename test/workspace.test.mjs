@@ -8,58 +8,16 @@ import { Store } from '../src/engine/storage/index.mjs';
 import { GRID_MODE_KEY, parseGridMode } from '../src/renderer/lib/gridPreferences.js';
 import { buildProjectSidebar } from '../src/renderer/lib/projectSidebar.js';
 import { orderWorkspaceThreads } from '../src/renderer/lib/workspaceThreads.js';
+import { createProviderHarness } from './helpers/providerHarness.mjs';
 
 const model = { providerID: 'test', id: 'demo' };
 
-function makeHarness() {
-  const listeners = new Set();
-  const calls = { prompts: [], creates: [], stops: [], selects: [], permissions: [], steers: [] };
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [{ ...model, variants: ['high'], images: true }] };
-    },
-    async connectEvents(fn) {
-      listeners.add(fn);
-      return { close: () => listeners.delete(fn) };
-    },
-    async create(...args) {
-      calls.creates.push(args);
-      return `native-${calls.creates.length}`;
-    },
-    async select(...args) {
-      calls.selects.push(args);
-    },
-    async setPermissions(...args) {
-      calls.permissions.push(args);
-    },
-    async active() {
-      return false;
-    },
-    async prompt(...args) {
-      calls.prompts.push(args);
-      return { data: { id: `msg_${calls.prompts.length}` } };
-    },
-    async steer(...args) {
-      calls.steers.push(args);
-    },
-    async cancelInbox() {},
-    async remove() {},
-    async stop(...args) {
-      calls.stops.push(args);
-    },
-    async compact() {},
-    async reply() {},
-    async session() {
-      return {};
-    },
-  };
-  return {
-    adapter,
-    calls,
-    emit(type, data = {}, id = crypto.randomUUID()) {
-      for (const listener of [...listeners]) listener({ type, id, data });
-    },
-  };
+function makeHarness(options = {}) {
+  const harness = createProviderHarness({
+    models: [{ ...model, variants: ['high'], images: true }],
+    ...options,
+  });
+  return { ...harness, adapter: harness.registry };
 }
 
 function seedWorkspace(path, dir, options = {}) {
@@ -129,23 +87,9 @@ test('workspace snapshot previews current project roots with live activity', asy
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'Fix the parser', model });
-  harness.emit('session.text.delta', {
-    sessionID: 'root-a-session',
-    assistantMessageID: 'a1',
-    ordinal: 0,
-    delta: 'Working on parser tests',
-  });
-  harness.emit('session.tool.input.started', {
-    sessionID: 'root-a-session',
-    id: 'call_1',
-    name: 'bash',
-  });
-  harness.emit('permission.asked', {
-    sessionID: 'root-a-session',
-    id: 'perm-1',
-    action: 'bash',
-    resources: ['npm test'],
-  });
+  harness.emit('text.delta', { textId: 'a1:0', delta: 'Working on parser tests' });
+  harness.emit('tool.started', { toolId: 'tool:root-a-session:call_1', name: 'bash' });
+  harness.emit('permission.requested', { request: { id: 'perm-1', name: 'bash', resources: ['npm test'], save: [] } });
   chat.newChat(projectA.id);
 
   let snapshot = chat.snapshot();
@@ -306,14 +250,9 @@ test('workspace snapshot rolls up completed file changes and updates live', asyn
   });
 
   await chat.send({ text: 'live edit', model });
-  harness.emit('session.tool.input.started', {
-    sessionID: 'root-a-session',
-    id: 'call_live',
-    name: 'edit',
-  });
-  harness.emit('session.tool.success', {
-    sessionID: 'root-a-session',
-    id: 'call_live',
+  harness.emit('tool.started', { toolId: 'tool:root-a-session:call_live', name: 'edit' });
+  harness.emit('tool.completed', {
+    toolId: 'tool:root-a-session:call_live',
     metadata: {
       files: [{ file: 'src/live.js', additions: 4, deletions: 2, patch: '@@ -1 +1 @@\n-a\n+b\n' }],
     },
@@ -325,24 +264,14 @@ test('workspace snapshot rolls up completed file changes and updates live', asyn
     deletions: 6,
   });
 
-  harness.emit('session.tool.input.started', {
-    sessionID: 'root-a-session',
-    id: 'call_live2',
-    name: 'edit',
-  });
-  harness.emit('session.tool.success', {
-    sessionID: 'root-a-session',
-    id: 'call_live2',
+  harness.emit('tool.started', { toolId: 'tool:root-a-session:call_live2', name: 'edit' });
+  harness.emit('tool.completed', {
+    toolId: 'tool:root-a-session:call_live2',
     metadata: { files: [{ file: 'src/live.js', additions: 1, deletions: 0 }] },
   });
-  harness.emit('session.tool.input.started', {
-    sessionID: 'root-a-session',
-    id: 'call_failed',
-    name: 'edit',
-  });
-  harness.emit('session.tool.failed', {
-    sessionID: 'root-a-session',
-    id: 'call_failed',
+  harness.emit('tool.started', { toolId: 'tool:root-a-session:call_failed', name: 'edit' });
+  harness.emit('tool.failed', {
+    toolId: 'tool:root-a-session:call_failed',
     error: { message: 'nope' },
     metadata: { files: [{ file: 'src/fail.js', additions: 9, deletions: 9 }] },
   });
@@ -367,7 +296,7 @@ test('starting and finishing turns keeps history and workspace thread order stab
 
   chat.open('root-b');
   await chat.send({ text: 'follow up in older chat', model });
-  harness.emit('session.execution.succeeded', { sessionID: 'root-b-session' });
+  harness.emit('turn.completed', { status: 'completed' });
 
   let snapshot = chat.snapshot();
   assert.deepEqual(
@@ -382,7 +311,7 @@ test('starting and finishing turns keeps history and workspace thread order stab
 
   chat.open(null);
   await chat.send({ text: 'new chat first turn', model });
-  harness.emit('session.execution.succeeded', { sessionID: chat.snapshot().current.session });
+  harness.emit('turn.completed', { status: 'completed' });
   snapshot = chat.snapshot();
   const newId = snapshot.current.id;
   assert.deepEqual(
@@ -396,7 +325,7 @@ test('starting and finishing turns keeps history and workspace thread order stab
 
   chat.open('root-a');
   await chat.send({ text: 'older chat second turn', model });
-  harness.emit('session.execution.succeeded', { sessionID: 'root-a-session' });
+  harness.emit('turn.completed', { status: 'completed' });
   snapshot = chat.snapshot();
   assert.deepEqual(
     snapshot.history.map((entry) => entry.id),
@@ -445,8 +374,9 @@ test('send with chatId targets a non-current root without changing current', asy
   assert.deepEqual(result, { sent: true });
   assert.equal(chat.current.id, 'root-a');
   assert.equal(chat.selectedAgentId, null);
-  assert.ok(harness.calls.selects.some(([session]) => session === 'root-b-session'));
-  assert.ok(harness.calls.prompts.some(([session]) => session === 'root-b-session'));
+  assert.ok(
+    harness.calls.startTurn.some((input) => input.threadId === 'root-b' && input.nativeThreadId === 'root-b-session'),
+  );
 
   const snapshot = chat.snapshot();
   const rootB = snapshot.workspace.threads.find((thread) => thread.id === 'root-b');
@@ -492,9 +422,10 @@ test('send with chatId and steer mode steers a busy target instead of queueing',
   await chat.send({ text: 'b one', model, chatId: 'root-b' });
   const steered = await chat.send({ text: 'steer b now', model, chatId: 'root-b', mode: 'steer' });
   assert.equal(steered.steered, true);
-  assert.equal(harness.calls.steers.length, 1);
-  assert.equal(harness.calls.steers[0][0], 'root-b-session');
-  assert.equal(harness.calls.steers[0][2].text, 'steer b now');
+  assert.equal(harness.calls.steer.length, 1);
+  assert.equal(harness.calls.steer[0].threadId, 'root-b');
+  assert.equal(harness.calls.steer[0].nativeThreadId, 'root-b-session');
+  assert.equal(harness.calls.steer[0].message.text, 'steer b now');
   assert.equal(chat.records.find((record) => record.id === 'root-b').queue.length, 0);
 });
 
@@ -697,7 +628,7 @@ test('workspace threads expose one unified update loading and context flag', asy
   });
   const harness = makeHarness();
   let resolveText;
-  harness.adapter.generateText = () =>
+  harness.provider.generateText = () =>
     new Promise((resolve) => {
       resolveText = resolve;
     });

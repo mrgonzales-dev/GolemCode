@@ -1,4 +1,4 @@
-const modelKey = (model) => JSON.stringify([model?.providerID, model?.id]);
+const modelKey = (model) => JSON.stringify([model?.instanceId ?? 'opencode', model?.providerID, model?.id]);
 
 export function resolveWorkspaceSendModel({
   selection = null,
@@ -27,7 +27,12 @@ export function workspaceQuickSendInput({ chatId, text, model, variant } = {}) {
   return {
     chatId,
     text: clean,
-    model: { id: model.id, providerID: model.providerID, ...(variant ? { variant } : {}) },
+    model: {
+      id: model.id,
+      providerID: model.providerID,
+      instanceId: model.instanceId ?? 'opencode',
+      ...(variant ? { variant } : {}),
+    },
     mode: 'steer',
   };
 }

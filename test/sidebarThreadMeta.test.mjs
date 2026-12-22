@@ -6,23 +6,11 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Chat } from '../src/engine/chat/index.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
+import { createProviderHarness } from './helpers/providerHarness.mjs';
 
-const adapter = {
-  async catalog() {
-    return { version: '2.6.4', models: [] };
-  },
-  async connectEvents() {
-    return { close() {} };
-  },
-  async create() {
-    return 'native';
-  },
-  async select() {},
-  async setPermissions() {},
-  async active() {
-    return false;
-  },
-};
+function makeHarness() {
+  return createProviderHarness({ models: [] });
+}
 
 test('snapshot history includes created time and working metadata', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-sidebar-meta-'));
@@ -51,7 +39,7 @@ test('snapshot history includes created time and working metadata', async (t) =>
   store.setCurrentProject(project.id);
   store.close();
 
-  const chat = new Chat(adapter, path, dir);
+  const chat = new Chat(makeHarness().registry, path, dir);
   await chat.init();
   let entry = chat.snapshot().history.find((record) => record.id === 'a');
   assert.equal(entry.created, 50);
@@ -108,7 +96,7 @@ test('snapshot history marks a thread working while a child agent is working', a
   store.setCurrentProject(project.id);
   store.close();
 
-  const chat = new Chat(adapter, path, dir);
+  const chat = new Chat(makeHarness().registry, path, dir);
   await chat.init();
   let entry = chat.snapshot().history.find((record) => record.id === 'a');
   assert.equal(entry.busy, false);

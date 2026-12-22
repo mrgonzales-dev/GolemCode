@@ -28,7 +28,7 @@ export function GeneralSettings({
           {backgroundCompaction?.supported && (
             <SettingsRow
               label="Background compaction"
-              description="Compact long contexts in the background. Applies the next time GolemCode starts OpenCode."
+              description="Compact long contexts in the background for providers that support it."
             >
               <SettingsToggle
                 label="Background compaction"

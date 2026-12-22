@@ -287,7 +287,7 @@ export function App() {
     {
       running: 'Compacting context…',
       stopped: 'Compaction stopped.',
-      failed: 'OpenCode could not compact this session.',
+      failed: 'The provider could not compact this session.',
     }[compaction?.status];
   const commandPalette = commandQuery !== null;
   const commandMatches = matchSlashCommands(commandPalette ? commandQuery : text);
@@ -635,7 +635,7 @@ export function App() {
     await run(async () => {
       await api.agents.spawn({
         query: query ?? '',
-        model: { id: selected.id, providerID: selected.providerID, variant },
+        model: { id: selected.id, providerID: selected.providerID, instanceId: selected.instanceId, variant },
         attachments: files,
       });
       rightPanel.setRightPanelOpen(true);
@@ -720,7 +720,7 @@ export function App() {
       await api.send({
         text: submitted.text,
         attachments: submitted.attachments,
-        model: { id: selected.id, providerID: selected.providerID, variant },
+        model: { id: selected.id, providerID: selected.providerID, instanceId: selected.instanceId, variant },
         mode: action === 'send' ? 'auto' : action,
       });
       requestAnimationFrame(() => editor.current?.focus());
@@ -808,7 +808,12 @@ export function App() {
         setText('');
         setAttachments([]);
       } else {
-        await api.compact({ id: selected.id, providerID: selected.providerID, variant });
+        await api.compact({
+          id: selected.id,
+          providerID: selected.providerID,
+          instanceId: selected.instanceId,
+          variant,
+        });
         if (!palette) draft('', []);
       }
       dismissCommands(true);
@@ -908,7 +913,12 @@ export function App() {
     await api.send({
       text: clean,
       attachments,
-      model: { id: model.id, providerID: model.providerID, ...(effort ? { variant: effort } : {}) },
+      model: {
+        id: model.id,
+        providerID: model.providerID,
+        instanceId: model.instanceId,
+        ...(effort ? { variant: effort } : {}),
+      },
       mode: 'auto',
     });
   }
@@ -1550,7 +1560,14 @@ export function App() {
                       busy || !state.models.length || editingQueuedId !== null || questionActive || voice.sendPending
                     }
                     onPick={(model, effort) =>
-                      void run(() => api.pick({ providerID: model.providerID, id: model.id, variant: effort }))
+                      void run(() =>
+                        api.pick({
+                          providerID: model.providerID,
+                          id: model.id,
+                          instanceId: model.instanceId,
+                          variant: effort,
+                        }),
+                      )
                     }
                     onPermission={(level) => void run(() => api.permission(level))}
                   />
