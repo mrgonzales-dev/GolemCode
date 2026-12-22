@@ -33,6 +33,16 @@ contextBridge.exposeInMainWorld('golem', {
   recoverStorage: () => call('chat:recover-storage'),
   pickFiles: (limit) => call('chat:pick-files', limit),
   media: (id) => call('chat:media', id),
+  editor: {
+    read: (path) => call('editor:read', { path }),
+    write: (input) =>
+      call('editor:write', {
+        path: input?.path,
+        content: input?.content,
+        expectedMtimeMs: input?.expectedMtimeMs ?? null,
+      }),
+    list: (path = '') => call('editor:list', { path }),
+  },
   agents: {
     spawn: (input) => call('agents:spawn', input),
     select: (id) => call('agents:select', id),
