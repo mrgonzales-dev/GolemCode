@@ -141,7 +141,6 @@ export function SidebarChatRow({
         onClick={() => onOpen(chat.id)}
       >
         <span className="chat-row-body">
-          <span className="chat-title">{chat.title}</span>
           <span className="chat-meta">
             {status === 'working' ? (
               <span className="chat-working">
@@ -166,6 +165,7 @@ export function SidebarChatRow({
               </span>
             )}
           </span>
+          <span className="chat-title">{chat.title}</span>
         </span>
       </button>
       <span className="sidebar-row-actions">

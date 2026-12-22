@@ -471,7 +471,7 @@
 .sidebar-chat-open {
   flex: 1;
   min-width: 0;
-  min-height: 52px;
+  min-height: 54px;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -565,6 +565,9 @@
   flex-direction: column;
   gap: 3px;
 }
+.sidebar-chat-row:not(.sidebar-draft-row) .chat-row-body {
+  gap: 1px;
+}
 .chat-title {
   display: block;
   min-width: 0;
@@ -580,11 +583,15 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 15px;
+  min-height: 20px;
   color: var(--soft);
   font-size: 10.5px;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
+}
+.sidebar-chat-row:not(.sidebar-draft-row) .chat-meta {
+  padding-right: 66px;
+  overflow: hidden;
 }
 .chat-created {
   flex: none;
@@ -617,21 +624,21 @@
 }
 .sidebar-row-actions {
   position: absolute;
-  right: 4px;
-  top: 4px;
+  right: 6px;
+  top: 8px;
   display: flex;
+  align-items: center;
   gap: 1px;
-  padding: 1px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--hover) 92%, transparent);
-  backdrop-filter: blur(6px);
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.12s ease;
 }
 .sidebar-chat-row:hover .sidebar-row-actions,
-.sidebar-chat-row:focus-within .sidebar-row-actions,
+.sidebar-chat-row:has(:focus-visible) .sidebar-row-actions,
 .sidebar-chat-row.confirming .sidebar-row-actions {
   opacity: 1;
+  pointer-events: auto;
 }
 .sidebar-chat-row.confirming .sidebar-chat-open,
 .sidebar-chat-row.confirming .sidebar-chat-open:hover:not(:disabled) {
@@ -656,11 +663,11 @@
   background: color-mix(in srgb, var(--danger) 14%, var(--hover));
 }
 .sidebar-row-action {
-  height: 22px;
-  min-width: 22px;
+  height: 20px;
+  min-width: 20px;
   display: inline-grid;
   place-items: center;
-  padding: 0 4px;
+  padding: 0 3px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -874,5 +881,8 @@
   .project-actions,
   .sidebar-row-actions {
     opacity: 1;
+  }
+  .sidebar-row-actions {
+    pointer-events: auto;
   }
 }
