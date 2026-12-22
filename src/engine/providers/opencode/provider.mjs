@@ -5,6 +5,7 @@ import {
   mapOpenCodeAnswers,
   mapOpenCodeEvent,
   mapOpenCodeForm,
+  nativeSelection,
   opencodeCapabilities,
   opencodeModels,
   opencodePermissionRules,
@@ -90,7 +91,11 @@ export class OpenCodeProvider {
       this.registerThread(threadId, nativeThreadId);
       return { nativeThreadId };
     }
-    const created = await this.client.create(directory, selection, opencodePermissionRules(permission));
+    const created = await this.client.create(
+      directory,
+      nativeSelection(selection),
+      opencodePermissionRules(permission),
+    );
     this.registerThread(threadId, created);
     return { nativeThreadId: created };
   }
@@ -104,7 +109,7 @@ export class OpenCodeProvider {
       throw providerError(PROVIDER_ERROR_CODES.THREAD_BUSY, 'This chat is still running. Try again shortly.');
     }
     try {
-      await this.client.select(nativeThreadId, selection);
+      await this.client.select(nativeThreadId, nativeSelection(selection));
       await this.client.setPermissions(nativeThreadId, opencodePermissionRules(permission));
       if (mcpServer) await this.client.ensureMcpServer(mcpServer);
     } catch (error) {
@@ -176,7 +181,7 @@ export class OpenCodeProvider {
       if (await this.isThreadActive({ nativeThreadId: native })) {
         throw providerError(PROVIDER_ERROR_CODES.THREAD_BUSY, 'This chat is still running. Try again shortly.');
       }
-      await this.client.select(native, selection);
+      await this.client.select(native, nativeSelection(selection));
       await this.client.compact(native, inputId);
     } catch (error) {
       throw mapNotFound(error);
@@ -263,7 +268,7 @@ export class OpenCodeProvider {
     try {
       return await this.client.generateText({
         directory,
-        model: selection,
+        model: nativeSelection(selection),
         prompt,
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });

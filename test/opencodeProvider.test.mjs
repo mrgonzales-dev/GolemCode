@@ -221,6 +221,59 @@ test('openThread creates a session with mapped permissions and startTurn selects
   assert.equal(client.calls.create.length, 1);
 });
 
+test('native OpenCode selection payloads exclude neutral provider metadata and preserve variant', async () => {
+  const neutral = { instanceId: 'opencode', driver: 'opencode', providerID: 'openai', id: 'm', variant: 'high' };
+  const expected = { providerID: 'openai', id: 'm', variant: 'high' };
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+
+  await provider.openThread({
+    threadId: 'chat-neutral',
+    nativeThreadId: null,
+    directory: '/w',
+    selection: neutral,
+    permission: 'supervised',
+  });
+  assert.deepEqual(client.calls.create[0][1], expected);
+  assert.equal(Object.hasOwn(client.calls.create[0][1], 'instanceId'), false);
+  assert.equal(Object.hasOwn(client.calls.create[0][1], 'driver'), false);
+
+  await provider.startTurn({
+    threadId: 'chat-neutral',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection: neutral,
+    permission: 'supervised',
+    message: { id: 'u1', text: 'hello', files: [] },
+  });
+  assert.deepEqual(client.calls.select[0], ['ses_1', expected]);
+  assert.equal(Object.hasOwn(client.calls.select[0][1], 'instanceId'), false);
+  assert.equal(Object.hasOwn(client.calls.select[0][1], 'driver'), false);
+
+  await provider.compact({
+    threadId: 'chat-neutral',
+    nativeThreadId: 'ses_1',
+    inputId: 'msg_in',
+    selection: neutral,
+  });
+  assert.deepEqual(client.calls.select[1], ['ses_1', expected]);
+
+  await provider.generateText({ directory: '/w', selection: neutral, prompt: 'summarize' });
+  assert.deepEqual(client.calls.generateText[0], [{ directory: '/w', model: expected, prompt: 'summarize' }]);
+  assert.equal(Object.hasOwn(client.calls.generateText[0][0].model, 'instanceId'), false);
+  assert.equal(Object.hasOwn(client.calls.generateText[0][0].model, 'driver'), false);
+
+  await provider.openThread({
+    threadId: 'chat-no-variant',
+    nativeThreadId: null,
+    directory: '/w',
+    selection: { instanceId: 'opencode', driver: 'opencode', providerID: 'openai', id: 'm' },
+    permission: 'supervised',
+  });
+  assert.deepEqual(client.calls.create[1][1], { providerID: 'openai', id: 'm' });
+  assert.equal(Object.hasOwn(client.calls.create[1][1], 'variant'), false);
+});
+
 test('startTurn maps busy and missing sessions to neutral errors', async () => {
   const busy = makeClient({ active: async () => true });
   const busyProvider = new OpenCodeProvider({ client: busy });

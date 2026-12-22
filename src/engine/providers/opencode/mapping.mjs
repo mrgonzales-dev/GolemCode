@@ -43,6 +43,19 @@ export function opencodeModels(models, instanceId = 'opencode') {
   return (models ?? []).map((model) => ({ ...model, instanceId, driver: 'opencode' }));
 }
 
+/** Strip GolemCode's provider-neutral metadata before sending a selection to OpenCode. */
+export function nativeSelection(selection) {
+  if (!selection || typeof selection !== 'object') throw new Error('Choose an available model.');
+  const providerID = typeof selection.providerID === 'string' ? selection.providerID : '';
+  const id = typeof selection.id === 'string' ? selection.id : '';
+  if (!providerID || !id) throw new Error('Choose an available model.');
+  return {
+    providerID,
+    id,
+    ...(typeof selection.variant === 'string' && selection.variant ? { variant: selection.variant } : {}),
+  };
+}
+
 /**
  * Map an OpenCode form into the normalized question shape used by the UI.
  * Mirrors T3 Code's supported OpenCode form subset (string + multiselect).
