@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { messageIdOf, queueOrDeferAgentCompletion } from './agents.mjs';
-import { permissionLevel, permissionRules } from './permissions.mjs';
+import { PROVIDER_ERROR_CODES, isProviderError, selectionInstanceId } from '../providers/contracts.mjs';
+import { queueOrDeferAgentCompletion } from './agents.mjs';
+import { activeProviderThread, hydrateProviderThreads } from './providerThreads.mjs';
+import { permissionLevel } from './permissions.mjs';
 
 export const CLOSE_INTERRUPTION = 'GolemCode closed before this turn finished.';
 export const CONTINUATION_PROMPT =
@@ -8,8 +10,8 @@ export const CONTINUATION_PROMPT =
 export const MAX_AUTO_RESUMES = 3;
 const AUTO_RESUME_CAP_ERROR = 'GolemCode closed while resuming this turn too many times.';
 const AUTO_RESUME_MODEL_ERROR = 'The model used by this turn is no longer available.';
-const AUTO_RESUME_SESSION_ERROR = 'OpenCode could not find this session to continue.';
-const AUTO_RESUME_ACTIVE_ERROR = 'OpenCode is still running this chat. Review it before trying again.';
+const AUTO_RESUME_SESSION_ERROR = 'The provider could not find this session to continue.';
+const AUTO_RESUME_ACTIVE_ERROR = 'This chat is still running. Review it before trying again.';
 const NOTICE_TEXT = 'Resumed after GolemCode closed';
 
 export function interruptTurnState(turn, now, message) {
@@ -46,6 +48,10 @@ function normalizeRecord(chat, chatRecord) {
   chatRecord.queue ??= [];
   chatRecord.queueHeld = Boolean(chatRecord.queueHeld);
   if (chatRecord.permission) chatRecord.permission = permissionLevel(chatRecord.permission);
+  hydrateProviderThreads(chatRecord);
+  for (const thread of chatRecord.providerThreads ?? []) {
+    if (thread.permission) thread.permission = permissionLevel(thread.permission);
+  }
   for (const turn of chatRecord.turns) {
     if (turn.resumeAttempts === undefined) turn.resumeAttempts = 0;
     let changed = false;
@@ -131,10 +137,13 @@ export function interruptForClose(chat) {
     chat.persistChat(chatRecord);
     chat.persistTurn(chatRecord, run.turn);
     run.steers.clear();
-    if (pendingSteers.length && typeof chat.adapter.cancelInbox === 'function') {
-      for (const inboxID of pendingSteers) {
-        void Promise.resolve(chat.adapter.cancelInbox(chatRecord.session, inboxID)).catch(() => {});
-      }
+    const providerThread = run.providerThread ?? activeProviderThread(chatRecord);
+    const instanceId = providerThread?.instanceId ?? selectionInstanceId(chatRecord.selection);
+    const nativeThreadId = providerThread?.nativeThreadId ?? chatRecord.session;
+    for (const inboxID of pendingSteers) {
+      void Promise.resolve(
+        chat.registry.cancelSteer({ instanceId, threadId: chatRecord.id, nativeThreadId, steerId: inboxID }),
+      ).catch(() => {});
     }
     changed = true;
   }
@@ -161,8 +170,10 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
     markTurnFailed(chat, chatRecord, turn, AUTO_RESUME_CAP_ERROR);
     return { resumed: false };
   }
-  const session = chatRecord.session;
-  if (!session) {
+  hydrateProviderThreads(chatRecord);
+  const providerThread = activeProviderThread(chatRecord);
+  const nativeThreadId = providerThread?.nativeThreadId ?? chatRecord.session;
+  if (!nativeThreadId) {
     dropPending();
     markTurnFailed(chat, chatRecord, turn, AUTO_RESUME_SESSION_ERROR);
     return { resumed: false };
@@ -175,7 +186,8 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
     markTurnFailed(chat, chatRecord, turn, AUTO_RESUME_MODEL_ERROR);
     return { resumed: false };
   }
-
+  const instanceId = providerThread?.instanceId ?? selectionInstanceId(selection);
+  const permission = permissionLevel(chatRecord.permission ?? providerThread?.permission ?? 'full-access');
   turn.resumeAttempts = (turn.resumeAttempts ?? 0) + 1;
   turn.status = 'running';
   delete turn.finished;
@@ -192,15 +204,13 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
     chat: chatRecord,
     turn,
     seen: new Set(),
-    children: new Set(),
-    pending: new Map(),
-    resolving: new Set(),
-    parents: new Map(),
     steers: new Map(),
     dispatched: false,
     accepted: true,
     resume: true,
     promptMessageId: null,
+    providerThread,
+    providerCapabilities: chat.providerCapabilities(selection),
   };
   chat.setCompaction(chatRecord, undefined);
   dropPending();
@@ -218,28 +228,33 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
   };
 
   try {
-    run.events = await chat.adapter.connectEvents(
-      (event) => chat.event(run, event),
-      (error) => {
+    run.events = await chat.registry.connectEvents(instanceId, {
+      onEvent: (event) => chat.event(run, event),
+      onLost: (error) => {
         run.lost = error;
         if (run.accepted) void chat.recover(run);
       },
-    );
+    });
     if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
-    if (await chat.adapter.active(session)) {
+    if (await chat.registry.isThreadActive({ instanceId, nativeThreadId })) {
       fail(AUTO_RESUME_ACTIVE_ERROR);
       return { resumed: false };
     }
     if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
-    await chat.adapter.select(session, selection);
-    if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
-    await chat.adapter.setPermissions(session, permissionRules(chatRecord.permission));
-    if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
     run.dispatched = true;
-    await chat.ensureMcp(chatRecord);
+    const mcpServer = run.providerCapabilities?.mcp !== false ? await chat.ensureMcp(chatRecord) : undefined;
     if (chat.runs.get(chatRecord.id) !== run || run.cancelled) return { resumed: false };
-    const admitted = await chat.adapter.prompt(session, { text: CONTINUATION_PROMPT });
-    run.promptMessageId = messageIdOf(admitted);
+    const admitted = await chat.registry.startTurn({
+      instanceId,
+      threadId: chatRecord.id,
+      nativeThreadId,
+      directory: chatRecord.directory,
+      selection,
+      permission,
+      message: { id: turn.id, text: CONTINUATION_PROMPT, files: [] },
+      ...(mcpServer ? { mcpServer } : {}),
+    });
+    run.promptMessageId = admitted?.messageId ?? null;
     if (chat.runs.get(chatRecord.id) !== run) return { resumed: true };
     if (run.result) chat.finish(run, ...run.result);
     else if (run.lost) void chat.recover(run);
@@ -251,8 +266,13 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
     return { resumed: true };
   } catch (error) {
     if (chat.runs.get(chatRecord.id) !== run) return { resumed: false };
-    const message =
-      error?.status === 404 ? AUTO_RESUME_SESSION_ERROR : error?.message || 'GolemCode could not resume this turn.';
+    const missing = isProviderError(error, PROVIDER_ERROR_CODES.NOT_FOUND) || error?.status === 404;
+    const busy = isProviderError(error, PROVIDER_ERROR_CODES.THREAD_BUSY);
+    const message = missing
+      ? AUTO_RESUME_SESSION_ERROR
+      : busy
+        ? AUTO_RESUME_ACTIVE_ERROR
+        : error?.message || 'GolemCode could not resume this turn.';
     fail(message);
     return { resumed: false };
   }

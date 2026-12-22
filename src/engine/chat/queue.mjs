@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { PROVIDER_ERROR_CODES, isProviderError } from '../providers/contracts.mjs';
 import { isProjectDraft } from './projects.mjs';
 
 export function persistQueue(chat, chatRecord = chat.activeRecord()) {
@@ -192,10 +193,18 @@ export async function steerMessage(chat, run, prepared, { promoted = false } = {
   run.steers.set(inboxID, item);
   chat.emit();
   const userText = [prepared.prompt, prepared.context].filter(Boolean).join('\n\n') || 'See attached image.';
+  const providerThread = run.providerThread;
   try {
-    await chat.adapter.steer(run.chat.session, inboxID, {
-      text: userText,
-      ...(prepared.files.length ? { files: prepared.files } : {}),
+    if (!providerThread) throw new Error('The provider session is unavailable.');
+    await chat.registry.steer({
+      instanceId: providerThread.instanceId,
+      threadId: run.chat.id,
+      nativeThreadId: providerThread.nativeThreadId ?? run.chat.session,
+      steerId: inboxID,
+      message: {
+        text: userText,
+        ...(prepared.files.length ? { files: prepared.files } : {}),
+      },
     });
     if (chat.runs.get(run.chat.id) === run && run.turn.items.includes(item)) chat.persistItem(run.turn, item);
     return { steered: true };
@@ -206,7 +215,14 @@ export async function steerMessage(chat, run, prepared, { promoted = false } = {
       run.turn.items.splice(index, 1);
       if (run.chat.turns.includes(run.turn)) chat.persistTurn(run.chat, run.turn);
     }
-    if (chat.runs.get(run.chat.id) !== run || error.status === 404 || error.status === 409) {
+    const requeue =
+      chat.runs.get(run.chat.id) !== run ||
+      isProviderError(error, PROVIDER_ERROR_CODES.REQUEST_GONE) ||
+      isProviderError(error, PROVIDER_ERROR_CODES.NOT_FOUND) ||
+      isProviderError(error, PROVIDER_ERROR_CODES.UNSUPPORTED) ||
+      error?.status === 404 ||
+      error?.status === 409;
+    if (requeue) {
       const queued = enqueuePrepared(chat, prepared, run.chat);
       chat.emit();
       scheduleDrain(chat, run.chat);

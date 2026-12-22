@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { supportsBackgroundCompaction, withoutBackgroundCompaction } from '../providers/opencode/index.mjs';
+import {
+  PROVIDER_ERROR_CODES,
+  isProviderError,
+  providerCapabilities as defaultProviderCapabilities,
+  sameSelection,
+  selectionInstanceId,
+} from '../providers/contracts.mjs';
 import { Store } from '../storage/index.mjs';
 import {
   activeAgentRecord,
@@ -12,11 +18,9 @@ import {
   cancelAgentForRoot,
   flushAgentInjections,
   handoffAgent,
-  isManagedSession,
   queueAgentCompletion,
   queueAgentPoke,
   queueOrDeferAgentCompletion,
-  messageIdOf,
   removeAgent,
   removeAgentForRoot,
   selectAgent,
@@ -24,9 +28,15 @@ import {
   spawnAgentForRoot,
 } from './agents.mjs';
 import { prepareAttachments } from './attachments.mjs';
-import { MAX_CHILD_DEPTH, applyRunEvent } from './events.mjs';
-import { formAnswer } from './questions.mjs';
-import { PERMISSION_LEVELS, normalizePermissionLevel, permissionLevel, permissionRules } from './permissions.mjs';
+import { applyRunEvent } from './events.mjs';
+import { PERMISSION_LEVELS, normalizePermissionLevel, permissionLevel } from './permissions.mjs';
+import {
+  activateProviderThread,
+  activeProviderThread,
+  createProviderThreadRecord,
+  hydrateProviderThreads,
+  setProviderThreadNative,
+} from './providerThreads.mjs';
 import {
   createProject,
   deleteProject,
@@ -63,15 +73,12 @@ import { workspaceSnapshot } from './workspace.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
 
 export { MAX_FILE_BYTES, MAX_FILES, prepareAttachments } from './attachments.mjs';
-export { PERMISSION_LEVELS, permissionLevel, permissionRules } from './permissions.mjs';
+export { PERMISSION_LEVELS, permissionLevel } from './permissions.mjs';
 export { CLOSE_INTERRUPTION, CONTINUATION_PROMPT, MAX_AUTO_RESUMES } from './recovery.mjs';
-export { MAX_CHILD_DEPTH, MAX_PENDING_CHILD_EVENTS } from './events.mjs';
-
-const sameModel = (a, b) => a?.providerID === b?.providerID && a?.id === b?.id;
 
 export class Chat {
-  constructor(adapter, path, directory, publish = () => {}, mcp = null) {
-    this.adapter = adapter;
+  constructor(registry, path, directory, publish = () => {}, mcp = null) {
+    this.registry = registry;
     this.mcp = mcp;
     this.path = path;
     this.publish = publish;
@@ -91,6 +98,8 @@ export class Chat {
     this.draining = new Set();
     this.selectedAgentId = null;
     this.models = [];
+    this.providers = [];
+    this.version = null;
     this.connection = 'connecting';
     this.backgroundCompactionEnabled = true;
     this.agentPokeEnabled = true;
@@ -156,14 +165,22 @@ export class Chat {
     return Boolean(record && this.pendingResumes?.has(record.id));
   }
 
-  isManagedSession(sessionId) {
-    return isManagedSession(this, sessionId);
+  providerCapabilities(selection) {
+    const instanceId = selectionInstanceId(selection);
+    const snapshot = this.providers.find((provider) => provider.instanceId === instanceId);
+    return snapshot?.capabilities ?? defaultProviderCapabilities();
+  }
+
+  normalizeProviderThreads(record) {
+    hydrateProviderThreads(record);
+    for (const thread of record.providerThreads ?? []) {
+      if (thread.permission) thread.permission = permissionLevel(thread.permission);
+    }
   }
 
   /**
-   * Optional provider hook: adapters translate this generic MCP descriptor into
-   * their own provider-native MCP configuration. Best effort for now; a failed
-   * registration must not block the turn.
+   * Creates the GolemCode MCP credential descriptor for a conversation.
+   * Providers receive it on startTurn; a failed registration must not block the turn.
    */
   async ensureMcp(chatRecord) {
     if (!this.mcp || !chatRecord) return undefined;
@@ -175,15 +192,13 @@ export class Chat {
         directory: chatRecord.directory,
         role: chatRecord.parentId ? 'agent' : 'root',
       });
-      if (typeof this.adapter.ensureMcpServer === 'function') {
-        await this.adapter.ensureMcpServer({
-          name: credential.serverName,
-          directory: chatRecord.directory,
-          url: credential.endpoint,
-          headers: { Authorization: credential.authorizationHeader },
-        });
-      }
-      return credential;
+      if (!credential) return undefined;
+      return {
+        name: credential.serverName,
+        directory: chatRecord.directory,
+        url: credential.endpoint,
+        headers: { Authorization: credential.authorizationHeader },
+      };
     } catch {
       return undefined;
     }
@@ -191,13 +206,7 @@ export class Chat {
 
   releaseMcp(conversationId) {
     if (!this.mcp || !conversationId) return undefined;
-    const removed = this.mcp.revoke(conversationId);
-    if (removed && typeof this.adapter.removeMcpServer === 'function') {
-      void Promise.resolve(
-        this.adapter.removeMcpServer({ name: removed.serverName, directory: removed.directory }),
-      ).catch(() => {});
-    }
-    return removed;
+    return this.mcp.revoke(conversationId);
   }
 
   async init() {
@@ -218,12 +227,13 @@ export class Chat {
       }
       const data = this.store.load();
       this.backgroundCompactionEnabled = this.store.getMeta('background_compaction') !== 'off';
-      this.adapter.configureBackgroundCompaction?.(this.backgroundCompactionEnabled);
+      this.registry.configureBackgroundCompaction?.(this.backgroundCompactionEnabled);
       const followUp = this.store.getMeta('follow_up_behavior');
       if (followUp === 'steer' || followUp === 'queue') this.followUpBehavior = followUp;
       this.agentPokeEnabled = this.store.getMeta('agent_poke') !== 'off';
       this.agentPokeAutoStart = this.store.getMeta('agent_poke_auto_start') !== 'off';
       hydrateLoaded(this, data);
+      this.hydrateLoadedProviderThreads();
       prepareRecoveryOnInit(this);
       this.storageFailure = undefined;
     } catch {
@@ -253,6 +263,25 @@ export class Chat {
     this.emit();
   }
 
+  hydrateLoadedProviderThreads() {
+    const records = [...(this.records ?? []), ...(this.agents ?? []), this.current].filter(Boolean);
+    const seen = new Set();
+    for (const record of records) {
+      if (seen.has(record.id)) continue;
+      seen.add(record.id);
+      const beforeThreads = Array.isArray(record.providerThreads) ? record.providerThreads.length : 0;
+      const beforeActive = record.activeProviderThreadId;
+      this.normalizeProviderThreads(record);
+      if (
+        !beforeThreads ||
+        beforeActive !== record.activeProviderThreadId ||
+        record.providerThreads.length > beforeThreads
+      ) {
+        this.persistChat(record);
+      }
+    }
+  }
+
   interruptForClose() {
     interruptForClose(this);
   }
@@ -263,11 +292,14 @@ export class Chat {
 
   steerable(record = this.activeRecord()) {
     const run = this.runOf(record);
+    if (!run) return false;
+    const capabilities = this.providerCapabilities(run.providerThread?.selection ?? record.selection);
     return Boolean(
       run?.kind === 'prompt' &&
       run.accepted &&
       run.dispatched &&
       !run.stopping &&
+      capabilities?.steering !== false &&
       this.compactionOf(record)?.status !== 'running',
     );
   }
@@ -293,6 +325,7 @@ export class Chat {
       currentProjectId: this.currentProjectId,
       workspace: workspaceSnapshot(this),
       models: this.models,
+      providers: this.providers,
       version: this.version,
       permissions: PERMISSION_LEVELS,
       connection: this.connection,
@@ -307,7 +340,7 @@ export class Chat {
       compaction: this.compactionOf(active),
       backgroundCompaction: {
         enabled: this.backgroundCompactionEnabled,
-        supported: supportsBackgroundCompaction(this.version),
+        supported: this.providers.some((provider) => provider.capabilities?.backgroundCompaction === true),
       },
       history: this.records.map((record) => {
         const { id, projectId, title, updated, created, directory } = record;
@@ -516,10 +549,12 @@ export class Chat {
       chat.queue ??= [];
       chat.queueHeld = Boolean(chat.queueHeld);
       if (chat.permission) chat.permission = permissionLevel(chat.permission);
+      this.normalizeProviderThreads(chat);
       for (const turn of chat.turns) {
         if (turn.resumeAttempts === undefined) turn.resumeAttempts = 0;
       }
     }
+    this.normalizeProviderThreads(this.current);
     this.persist((store) => store.writeMeta('background_compaction', this.backgroundCompactionEnabled ? 'on' : 'off'));
     this.emit();
   }
@@ -553,10 +588,11 @@ export class Chat {
     this.error = undefined;
     this.emit();
     try {
-      const catalog = await this.adapter.catalog(directory);
+      const catalog = await this.registry.catalog({ directory });
       if (ticket !== this.catalogTicket) return;
-      this.models = catalog.models;
-      this.version = catalog.version;
+      this.models = catalog.models ?? [];
+      this.providers = catalog.providers ?? [];
+      this.version = this.providers.find((provider) => provider.status === 'ready')?.version ?? null;
       this.connection = 'ready';
     } catch (error) {
       if (ticket !== this.catalogTicket) return;
@@ -588,16 +624,14 @@ export class Chat {
   }
 
   setBackgroundCompaction(enabled) {
-    if (typeof enabled !== 'boolean' || !supportsBackgroundCompaction(this.version)) {
-      throw new Error('Background compaction requires OpenCode 2.3.1 or later.');
-    }
-    if (!enabled && withoutBackgroundCompaction(process.env.OPENCODE_CONFIG_CONTENT) === undefined) {
-      throw new Error('Set compaction.background to false in your OpenCode configuration.');
+    if (typeof enabled !== 'boolean') throw new Error('Choose a valid background compaction setting.');
+    if (!this.providers.some((provider) => provider.capabilities?.backgroundCompaction === true)) {
+      throw new Error('Background compaction is not supported by any provider.');
     }
     if (!this.store || this.readOnlyRecords) throw new Error('Could not save the background compaction setting.');
     this.store.writeMeta('background_compaction', enabled ? 'on' : 'off');
     this.backgroundCompactionEnabled = enabled;
-    this.adapter.configureBackgroundCompaction?.(enabled);
+    this.registry.configureBackgroundCompaction?.(enabled);
     this.emit();
   }
 
@@ -645,12 +679,21 @@ export class Chat {
   }
 
   resolveModel(input) {
-    const entry = this.models.find((model) => sameModel(model, input));
+    const entry =
+      this.models.find((model) => sameSelection(model, input)) ??
+      (input?.instanceId
+        ? undefined
+        : this.models.find((model) => model.providerID === input?.providerID && model.id === input?.id));
     if (!entry) throw new Error('Choose an available model.');
     if (input.variant && !entry.variants.includes(input.variant)) throw new Error('This effort is unavailable.');
     return {
       entry,
-      selection: { providerID: entry.providerID, id: entry.id, ...(input.variant ? { variant: input.variant } : {}) },
+      selection: {
+        instanceId: entry.instanceId ?? selectionInstanceId(input),
+        providerID: entry.providerID,
+        id: entry.id,
+        ...(input.variant ? { variant: input.variant } : {}),
+      },
     };
   }
 
@@ -669,15 +712,11 @@ export class Chat {
     if (this.resumePendingFor(active)) throw new Error('Stop the running turn before changing permissions.');
     const normalized = normalizePermissionLevel(level);
     active.permission = normalized;
+    hydrateProviderThreads(active);
+    const thread = activeProviderThread(active);
+    if (thread) thread.permission = normalized;
     this.error = undefined;
     this.persistChat(active);
-    if (active.session) {
-      try {
-        await this.adapter.setPermissions(active.session, permissionRules(level));
-      } catch (error) {
-        if (error.status !== 404) this.error = error.message;
-      }
-    }
     this.emit();
   }
 
@@ -783,6 +822,19 @@ export class Chat {
     return sendMessage(this, input);
   }
 
+  ensureProviderThreadForTurn(chat, selection) {
+    hydrateProviderThreads(chat);
+    const active = activeProviderThread(chat);
+    if (active && active.instanceId === selectionInstanceId(selection)) return active;
+    const thread = createProviderThreadRecord(chat.id, selection, {
+      permission: permissionLevel(chat.permission ?? 'full-access'),
+      directory: chat.directory,
+    });
+    chat.providerThreads.push(thread);
+    activateProviderThread(chat, thread, null);
+    return thread;
+  }
+
   async startTurn(
     { entry, selection, prompt, files, names, context, media = [], handoff, injection },
     chat = this.activeRecord(),
@@ -793,6 +845,11 @@ export class Chat {
       chat.queueHeld = false;
       this.persistChat(chat);
     }
+    const providerThread = this.ensureProviderThreadForTurn(chat, selection);
+    const permission = permissionLevel(chat.permission ?? 'full-access');
+    providerThread.selection = selection;
+    providerThread.permission = permission;
+    providerThread.updated = Date.now();
     const turn = {
       id: randomUUID(),
       text: prompt,
@@ -814,6 +871,7 @@ export class Chat {
       status: 'running',
       model: entry.name,
       created: Date.now(),
+      providerThreadId: providerThread.id,
     };
     if (chat.parentId) chat.pokeUnseen = false;
     const run = {
@@ -821,14 +879,12 @@ export class Chat {
       chat,
       turn,
       seen: new Set(),
-      children: new Set(),
-      pending: new Map(),
-      resolving: new Set(),
-      parents: new Map(),
       steers: new Map(),
       dispatched: false,
       accepted: false,
       promptMessageId: null,
+      providerThread,
+      providerCapabilities: this.providerCapabilities(selection),
     };
     this.setCompaction(chat, undefined);
     this.cancelIdleSummary(chat.parentId ?? chat.id);
@@ -837,38 +893,66 @@ export class Chat {
 
     try {
       this.error = undefined;
-      run.events = await this.adapter.connectEvents(
-        (event) => this.event(run, event),
-        (error) => {
+      const instanceId = providerThread.instanceId;
+      run.events = await this.registry.connectEvents(instanceId, {
+        onEvent: (event) => this.event(run, event),
+        onLost: (error) => {
           run.lost = error;
           if (run.accepted) void this.recover(run);
         },
-      );
-      if (!chat.session)
-        chat.session = await this.adapter.create(chat.directory, selection, permissionRules(chat.permission));
-      else {
-        try {
-          if (await this.adapter.active(chat.session))
-            throw new Error('OpenCode is still running this chat. Try again shortly.');
-          await this.adapter.select(chat.session, selection);
-          await this.adapter.setPermissions(chat.session, permissionRules(chat.permission));
-        } catch (error) {
-          if (error.status !== 404) throw error;
-          chat.session = await this.adapter.create(chat.directory, selection, permissionRules(chat.permission));
+      });
+      let nativeThreadId = providerThread.nativeThreadId ?? null;
+      const openNative = async () => {
+        const opened = await this.registry.openThread({
+          instanceId,
+          threadId: chat.id,
+          nativeThreadId: null,
+          directory: chat.directory,
+          selection,
+          permission,
+        });
+        if (typeof opened?.nativeThreadId !== 'string' || !opened.nativeThreadId) {
+          throw new Error('The provider did not open a session.');
         }
-      }
-      if (run.lost) throw run.lost;
-      if (run.cancelled) throw new Error('Send stopped.');
-      run.dispatched = true;
-      await this.ensureMcp(chat);
+        nativeThreadId = opened.nativeThreadId;
+        setProviderThreadNative(chat, providerThread, nativeThreadId);
+      };
+      if (!nativeThreadId) await openNative();
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
       const userText = [handoff, prompt, context].filter(Boolean).join('\n\n') || 'See attached image.';
-      const admitted = await this.adapter.prompt(chat.session, {
-        text: userText,
-        ...(files.length ? { files } : {}),
-      });
-      run.promptMessageId = messageIdOf(admitted);
+      const runStart = async () => {
+        if (run.lost) throw run.lost;
+        if (run.cancelled) throw new Error('Send stopped.');
+        run.dispatched = true;
+        const mcpServer = run.providerCapabilities?.mcp !== false ? await this.ensureMcp(chat) : undefined;
+        if (run.lost) throw run.lost;
+        if (run.cancelled) throw new Error('Send stopped.');
+        return await this.registry.startTurn({
+          instanceId,
+          threadId: chat.id,
+          nativeThreadId,
+          directory: chat.directory,
+          selection,
+          permission,
+          message: { id: turn.id, text: userText, files },
+          ...(mcpServer ? { mcpServer } : {}),
+        });
+      };
+      let admitted;
+      let retried = false;
+      try {
+        admitted = await runStart();
+      } catch (error) {
+        if ((isProviderError(error, PROVIDER_ERROR_CODES.NOT_FOUND) || error?.status === 404) && !retried) {
+          retried = true;
+          await openNative();
+          admitted = await runStart();
+        } else {
+          throw error;
+        }
+      }
+      run.promptMessageId = admitted?.messageId ?? null;
       run.accepted = true;
       chat.turns.push(turn);
       chat.selection = selection;
@@ -907,12 +991,17 @@ export class Chat {
   }
 
   async recover(run) {
+    const providerThread = run.providerThread;
     try {
-      await this.adapter.stop(run.chat.session);
+      await this.registry.stop({
+        instanceId: providerThread?.instanceId ?? selectionInstanceId(run.chat.selection),
+        threadId: run.chat.id,
+        nativeThreadId: providerThread?.nativeThreadId ?? run.chat.session,
+      });
     } catch {
       /* A lost process may already be gone. */
     }
-    this.finish(run, 'failed', 'The OpenCode event stream disconnected. Review the partial reply and try again.');
+    this.finish(run, 'failed', 'The provider event stream disconnected. Review the partial reply and try again.');
   }
 
   async compact(model) {
@@ -1036,7 +1125,7 @@ export class Chat {
         done: null,
       };
     }
-    if (typeof this.adapter.generateText !== 'function') {
+    if (this.providerCapabilities(selection).textGeneration === false) {
       return {
         outcome: {
           status: 'failed',
@@ -1079,9 +1168,9 @@ export class Chat {
   async runThreadSummaryUpdate(record, requestId, prompt, selection, { automatic = false } = {}) {
     let result;
     try {
-      const raw = await this.adapter.generateText({
+      const raw = await this.registry.generateText({
+        selection,
         directory: record.directory,
-        model: selection,
         prompt,
       });
       const live = this.summaryRootRecord(record.id);
@@ -1224,69 +1313,20 @@ export class Chat {
       if (status === 'completed') this.maybeAutoSummarize(run.chat);
     }
     run.steers.clear();
-    if (pendingSteers.length && typeof this.adapter.cancelInbox === 'function') {
+    const providerThread = run.providerThread;
+    if (pendingSteers.length) {
+      const instanceId = providerThread?.instanceId ?? selectionInstanceId(run.chat.selection);
+      const nativeThreadId = providerThread?.nativeThreadId ?? run.chat.session;
       for (const inboxID of pendingSteers) {
-        void Promise.resolve(this.adapter.cancelInbox(run.chat.session, inboxID)).catch(() => {});
+        void Promise.resolve(
+          this.registry.cancelSteer({
+            instanceId,
+            threadId: run.chat.id,
+            nativeThreadId,
+            steerId: inboxID,
+          }),
+        ).catch(() => {});
       }
-    }
-  }
-
-  markChild(run, id) {
-    if (!id || run.children.has(id)) return;
-    run.children.add(id);
-    const buffered = run.pending.get(id);
-    run.pending.delete(id);
-    if (!buffered?.length) return;
-    if (this.runs.get(run.chat.id) !== run || run.result) return;
-    for (const bufferedEvent of buffered) this.event(run, bufferedEvent);
-  }
-
-  parentOf(run, id) {
-    if (typeof this.adapter.session !== 'function') return Promise.resolve(null);
-    let lookup = run.parents.get(id);
-    if (!lookup) {
-      lookup = Promise.resolve()
-        .then(() => this.adapter.session(id))
-        .then((info) => {
-          const parent = info?.parentID ?? info?.info?.parentID;
-          return typeof parent === 'string' ? parent : null;
-        })
-        .catch(() => null);
-      run.parents.set(id, lookup);
-    }
-    return lookup;
-  }
-
-  async adoptSession(run, start) {
-    try {
-      if (this.isManagedSession(start)) {
-        run.pending.delete(start);
-        return;
-      }
-      const chain = [];
-      const visited = new Set();
-      let current = start;
-      let reached = false;
-      for (let level = 0; level <= MAX_CHILD_DEPTH; level += 1) {
-        if (!current) break;
-        if (current === run.chat.session || run.children.has(current)) {
-          reached = true;
-          break;
-        }
-        if (this.isManagedSession(current)) break;
-        if (level === MAX_CHILD_DEPTH || visited.has(current)) break;
-        visited.add(current);
-        chain.push(current);
-        current = await this.parentOf(run, current);
-      }
-      if (this.runs.get(run.chat.id) !== run || run.result) return;
-      if (!reached) {
-        run.pending.delete(start);
-        return;
-      }
-      for (const id of chain.reverse()) this.markChild(run, id);
-    } finally {
-      run.resolving.delete(start);
     }
   }
 
@@ -1346,8 +1386,13 @@ export class Chat {
     if (!run.accepted) return;
     if (run.stopping) return;
     run.stopping = true;
+    const providerThread = run.providerThread ?? activeProviderThread(record);
     try {
-      await this.adapter.stop(run.chat.session);
+      await this.registry.stop({
+        instanceId: providerThread?.instanceId ?? selectionInstanceId(record.selection),
+        threadId: record.id,
+        nativeThreadId: providerThread?.nativeThreadId ?? record.session,
+      });
     } catch {
       /* Finish locally even if the server cannot be interrupted. */
     }
@@ -1403,9 +1448,14 @@ export class Chat {
     item.replying = true;
     this.emit();
     try {
-      const value =
-        item.kind === 'form' ? (answer === null ? null : formAnswer({ fields: item.fields }, answer)) : decision;
-      await this.adapter.reply(item.session, item.kind, id, value);
+      const providerThread = run.providerThread;
+      await this.registry.respond({
+        instanceId: providerThread?.instanceId ?? selectionInstanceId(run.chat.selection),
+        threadId: run.chat.id,
+        nativeThreadId: providerThread?.nativeThreadId ?? run.chat.session,
+        requestId: id,
+        ...(item.kind === 'form' ? { answers: answer } : { decision }),
+      });
       if (item.kind === 'form' && answer !== null) item.answer = answer;
       item.status = decision === 'reject' || answer === null ? 'declined' : 'completed';
       this.persistItem(run.turn, item);

@@ -8,7 +8,7 @@ import {
   buildAgentPoke,
   buildAgentPokeSummary,
 } from './handoff.mjs';
-import { permissionLevel, permissionRules } from './permissions.mjs';
+import { permissionLevel } from './permissions.mjs';
 
 export function messageIdOf(admitted) {
   const id = admitted?.data?.id ?? admitted?.id;
@@ -501,20 +501,20 @@ async function spawnAgentRecord(
   let handoff;
   if (parentRun) {
     if (parent.turns.length > 1) {
-      if (!parent.session) throw new Error('OpenCode could not find this thread session.');
+      if (!parent.session) throw new Error('Could not find the parent thread session.');
       if (!parentRun.promptMessageId) {
         throw new Error('Could not snapshot the running thread. Try again when the turn finishes.');
       }
       childSession = await chat.adapter.fork(parent.session, { before: parentRun.promptMessageId });
     } else {
-      childSession = await chat.adapter.create(parent.directory, selection, permissionRules(permission));
+      childSession = await chat.adapter.create(parent.directory, selection, permission);
     }
     handoff = buildLiveHandoff(parentRun);
   } else if (parent.turns.length > 0) {
-    if (!parent.session) throw new Error('OpenCode could not find this thread session.');
+    if (!parent.session) throw new Error('Could not find the parent thread session.');
     childSession = await chat.adapter.fork(parent.session);
   } else {
-    childSession = await chat.adapter.create(parent.directory, selection, permissionRules(permission));
+    childSession = await chat.adapter.create(parent.directory, selection, permission);
   }
 
   const now = Date.now();

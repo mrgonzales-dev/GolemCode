@@ -1,9 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { formQuestions } from './questions.mjs';
 import { extractToolFileChanges } from './toolChanges.mjs';
 
-export const MAX_CHILD_DEPTH = 5;
-export const MAX_PENDING_CHILD_EVENTS = 500;
 const TOOL_OUTPUT_LIMIT = 20_000;
 
 function toolOutput(content) {
@@ -19,135 +16,118 @@ function toolOutput(content) {
   return text ? text.slice(0, TOOL_OUTPUT_LIMIT) : undefined;
 }
 
-const finalStates = {
-  'session.execution.succeeded': 'completed',
-  'session.execution.failed': 'failed',
-  'session.execution.interrupted': 'stopped',
-};
-
 export function applyRunEvent(chat, run, event) {
-  if (chat.runs?.get(run.chat.id) !== run || !run.dispatched || run.result || !event.data) return;
-  const { data, type } = event;
-  const session = data.form?.sessionID ?? data.sessionID;
-  const root = session === run.chat.session;
-  if (type === 'session.created') {
-    const parent = data.parentID ?? data.info?.parentID;
-    if (
-      session &&
-      session !== run.chat.session &&
-      !chat.isManagedSession?.(session) &&
-      (parent === run.chat.session || run.children.has(parent))
-    ) {
-      chat.markChild(run, session);
-    }
-  }
-  if (!root && !run.children.has(session)) {
-    if (chat.isManagedSession?.(session)) return;
-    if (session) {
-      let buffered = run.pending.get(session);
-      if (!buffered) {
-        buffered = [];
-        run.pending.set(session, buffered);
-      }
-      if (buffered.length < MAX_PENDING_CHILD_EVENTS) buffered.push(event);
-      if (!run.resolving.has(session)) {
-        run.resolving.add(session);
-        void chat.adoptSession(run, session).catch(() => {});
-      }
-    }
-    return;
-  }
+  if (chat.runs?.get(run.chat.id) !== run || !run.dispatched || run.result || !event) return;
+  if (event.threadId !== run.chat.id) return;
   if (event.id) {
     if (run.seen.has(event.id)) return;
     run.seen.add(event.id);
   }
-  if (root && Object.hasOwn(finalStates, type)) {
+  const type = event.type;
+  const data = event.data && typeof event.data === 'object' ? event.data : event;
+  const created = event.created ?? data.created;
+
+  if (type === 'turn.completed') {
+    if (!['completed', 'failed', 'stopped'].includes(data.status)) return;
     chat.finish(
       run,
-      finalStates[type],
-      type === 'session.execution.failed'
-        ? String(data.error?.message || 'OpenCode could not complete this turn.').slice(0, 1500)
+      data.status,
+      data.status === 'failed'
+        ? String(data.error?.message || 'The provider could not complete this turn.').slice(0, 1500)
         : undefined,
     );
     return;
   }
+
   const items = run.turn.items;
-  if (root && (type === 'session.inbox.delivered' || type === 'session.inbox.cancelled')) {
-    const inboxID = data.inboxID;
-    const item = run.steers.get(inboxID);
+  if (type === 'steer.delivered' || type === 'steer.cancelled') {
+    const steerId = data.steerId;
+    const item = run.steers.get(steerId);
     if (item && item.status === 'pending') {
-      item.status = type === 'session.inbox.delivered' ? 'delivered' : 'cancelled';
+      item.status = type === 'steer.delivered' ? 'delivered' : 'cancelled';
       if (run.accepted) chat.persistItem(run.turn, item);
     }
-    run.steers.delete(inboxID);
+    run.steers.delete(steerId);
     if (run.accepted) chat.emit();
     return;
   }
-  if (root && data.reason === 'auto' && type === 'session.compaction.started') {
+
+  if (type === 'compaction.started' && data.reason === 'auto') {
     chat.setCompaction(run.chat, { status: 'running', source: 'automatic' });
-  } else if (root && data.reason === 'auto' && type === 'session.compaction.ended') {
+  } else if (type === 'compaction.completed' && data.reason === 'auto') {
     chat.setCompaction(run.chat, { status: 'completed', source: 'automatic' });
     const item = {
       id: 'compaction:' + (event.id ?? randomUUID()),
       kind: 'compaction',
       status: 'completed',
       source: 'automatic',
-      created: event.created ?? Date.now(),
+      created,
     };
     items.push(item);
     if (run.accepted) chat.persistItem(run.turn, item);
-  } else if (root && data.reason === 'auto' && type === 'session.compaction.failed') {
+  } else if (type === 'compaction.failed' && data.reason === 'auto') {
     chat.setCompaction(run.chat, undefined);
-  } else if (root && ['session.text.delta', 'session.text.ended'].includes(type)) {
-    const id = data.assistantMessageID + ':' + data.ordinal;
-    let item = items.find((entry) => entry.id === id);
+  } else if (type === 'text.delta' || type === 'text.completed') {
+    if (typeof data.textId !== 'string' || !data.textId) return;
+    let item = items.find((entry) => entry.id === data.textId);
     if (!item) {
-      item = { id, kind: 'text', text: '' };
+      item = { id: data.textId, kind: 'text', text: '' };
       items.push(item);
     }
-    if (type.endsWith('.ended') && typeof data.text === 'string') item.text = data.text;
-    else if (typeof data.delta === 'string') item.text += data.delta;
-    if (type === 'session.text.ended' && run.accepted) chat.persistItem(run.turn, item);
-  } else if (root && type.startsWith('session.reasoning.') && typeof data.assistantMessageID === 'string') {
-    const id = 'reasoning:' + data.assistantMessageID + ':' + data.ordinal;
-    let item = items.find((entry) => entry.id === id);
+    if (type === 'text.completed' && typeof data.text === 'string') item.text = data.text;
+    else if (type === 'text.delta' && typeof data.delta === 'string') item.text += data.delta;
+    if (type === 'text.completed' && run.accepted) chat.persistItem(run.turn, item);
+  } else if (type === 'reasoning.delta' || type === 'reasoning.completed') {
+    if (typeof data.reasoningId !== 'string' || !data.reasoningId) return;
+    let item = items.find((entry) => entry.id === data.reasoningId);
     if (!item) {
-      item = { id, kind: 'reasoning', text: '', status: 'running', created: event.created ?? Date.now() };
+      item = {
+        id: data.reasoningId,
+        kind: 'reasoning',
+        text: '',
+        status: 'running',
+        ...(created !== undefined ? { created } : {}),
+      };
       items.push(item);
     }
-    if (type === 'session.reasoning.ended') {
+    if (type === 'reasoning.completed') {
       if (typeof data.text === 'string') item.text = data.text;
       item.status = 'completed';
-      item.finished = event.created ?? Date.now();
+      item.finished = created ?? Date.now();
       if (run.accepted) chat.persistItem(run.turn, item);
-    } else if (type === 'session.reasoning.delta' && typeof data.delta === 'string') item.text += data.delta;
-  } else if (type.startsWith('session.tool.') && data.id) {
-    const id = 'tool:' + session + ':' + data.id;
+    } else if (typeof data.delta === 'string') {
+      item.text += data.delta;
+    }
+  } else if (type.startsWith('tool.') && typeof data.toolId === 'string' && data.toolId) {
+    const id = data.toolId;
     let item = items.find((entry) => entry.id === id);
-    if (type === 'session.tool.input.started') {
-      if (data.name === 'question') return;
+    if (type === 'tool.started') {
       if (item) {
         if ((!item.name || item.name === 'Tool') && data.name) {
           item.name = data.name;
           if (run.accepted) chat.persistItem(run.turn, item, run.chat);
         }
       } else {
-        item = { id, kind: 'tool', name: data.name || 'Tool', status: 'running' };
+        item = {
+          id,
+          kind: 'tool',
+          name: data.name || 'Tool',
+          status: 'running',
+          ...(created !== undefined ? { created } : {}),
+        };
         items.push(item);
         if (run.accepted) chat.persistItem(run.turn, item, run.chat);
       }
     } else {
       if (!item) return;
-      if (type === 'session.tool.called') {
+      if (type === 'tool.input') {
         if (data.input !== undefined) item.input = data.input;
-      } else if (type === 'session.tool.input.ended') {
-        if (item.input === undefined) item.input = data.text;
-      } else if (type === 'session.tool.success') {
+      } else if (type === 'tool.completed') {
         item.status = 'completed';
         item.output = toolOutput(data.content);
         const fileChanges = extractToolFileChanges(data.metadata);
         if (fileChanges.length) item.fileChanges = fileChanges;
-      } else if (type === 'session.tool.failed') {
+      } else if (type === 'tool.failed') {
         item.status = 'failed';
         item.error = typeof data.error?.message === 'string' ? data.error.message : 'Tool failed';
         const partial = toolOutput(data.content);
@@ -157,48 +137,49 @@ export function applyRunEvent(chat, run, event) {
       } else return;
       if (run.accepted) chat.persistItem(run.turn, item, run.chat);
     }
-  } else if (type === 'permission.asked') {
+  } else if (type === 'permission.requested') {
+    const request = data.request;
+    if (!request?.id || items.some((entry) => entry.id === request.id)) return;
     const item = {
-      id: data.id,
+      id: request.id,
       kind: 'permission',
-      session,
-      name: data.action,
-      resources: data.resources ?? [],
-      save: data.save ?? [],
+      name: request.name,
+      resources: request.resources ?? [],
+      save: request.save ?? [],
       status: 'pending',
-      created: event.created ?? Date.now(),
+      created: created ?? Date.now(),
     };
     items.push(item);
     if (run.accepted) chat.persistItem(run.turn, item);
-  } else if (type === 'form.created') {
-    const form = data.form;
-    if (items.some((entry) => entry.kind === 'form' && entry.id === form.id)) return;
-    const mapped = formQuestions(form);
-    const supported = 'questions' in mapped && mapped.questions.length > 0;
+  } else if (type === 'permission.resolved') {
+    const item = items.find((entry) => entry.id === data.requestId);
+    if (!item) return;
+    item.status = data.decision === 'reject' ? 'declined' : 'completed';
+    if (run.accepted) chat.persistItem(run.turn, item);
+  } else if (type === 'question.requested') {
+    const request = data.request;
+    if (!request?.id || items.some((entry) => entry.kind === 'form' && entry.id === request.id)) return;
+    const questions = Array.isArray(request.questions) ? request.questions : [];
+    const supported = questions.length > 0;
     const item = {
-      id: form.id,
+      id: request.id,
       kind: 'form',
-      session,
-      fields: form.fields ?? [],
-      questions: supported ? mapped.questions : [],
-      name: form.title,
+      questions: supported ? questions : [],
+      name: request.title || 'Question',
       status: supported ? 'pending' : 'declined',
       dismissible: supported,
-      created: event.created ?? Date.now(),
+      created: created ?? Date.now(),
     };
     if (!supported) {
-      const reason = 'unsupported' in mapped ? mapped.unsupported : 'an empty form';
-      item.error = `GolemCode can't show ${reason}. The question was declined.`;
-      void Promise.resolve(chat.adapter.reply?.(session, 'form', form.id, null)).catch(() => {});
+      item.error = request.error || "GolemCode can't show this question. The question was declined.";
     }
     items.push(item);
     if (run.accepted) chat.persistItem(run.turn, item);
-  } else if (['permission.replied', 'form.replied', 'form.cancelled'].includes(type)) {
-    const item = items.find((entry) => entry.id === (data.requestID ?? data.id));
-    if (item) {
-      item.status = type === 'form.cancelled' || data.reply === 'reject' ? 'declined' : 'completed';
-      if (run.accepted) chat.persistItem(run.turn, item);
-    }
+  } else if (type === 'question.resolved') {
+    const item = items.find((entry) => entry.id === data.requestId);
+    if (!item) return;
+    item.status = data.declined ? 'declined' : 'completed';
+    if (run.accepted) chat.persistItem(run.turn, item);
   } else return;
   // Deltas are frequent. Renderer updates are coalesced by the window transport.
   if (run.accepted) chat.emit();

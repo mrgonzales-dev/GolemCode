@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { Chat, PERMISSION_LEVELS, prepareAttachments, permissionRules } from '../src/engine/chat/index.mjs';
+import { PERMISSION_LEVELS, prepareAttachments } from '../src/engine/chat/index.mjs';
 import { readEvents, modelCatalog } from '../src/engine/providers/opencode/index.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
+import { PROVIDER_ERROR_CODES, createChatHarness, providerError } from './helpers/providerHarness.mjs';
 
 function seed(path, data) {
   const store = new Store(path);
@@ -37,26 +38,11 @@ function seed(path, data) {
   store.close();
 }
 
-const stubModel = { providerID: 'test', id: 'demo' };
-const adapterStub = {
-  async catalog() {
-    return { version: '2.6.4', models: [stubModel] };
-  },
-  async connectEvents() {
-    return { close() {} };
-  },
-  async create() {
-    return 'native';
-  },
-  async select() {},
-  async setPermissions() {},
-  async active() {
-    return false;
-  },
-  async prompt() {},
-  async reply() {},
-  async stop() {},
-};
+const stubModel = { providerID: 'test', id: 'demo', name: 'Demo', variants: [], images: false };
+
+function stubChat(path, directory) {
+  return createChatHarness({ path, directory, models: [stubModel] }).chat;
+}
 
 test('SSE handles CRLF, comments and a Unicode character split across network reads', async () => {
   const bytes = Buffer.from(': comment\r\ndata: {"type":"connected",\r\ndata: "text":"café"}\r\n\r\n');
@@ -109,25 +95,10 @@ test('turn and steer images keep metadata in snapshots and load preview bytes on
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
   const model = { ...stubModel, images: true, variants: [] };
-  const requests = [];
-  const adapter = {
-    ...adapterStub,
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents() {
-      return { close() {} };
-    },
-    async prompt(session, payload) {
-      requests.push(payload);
-    },
-    async steer(session, inboxID, payload) {
-      requests.push(payload);
-    },
-  };
+  const first = createChatHarness({ path, directory: dir, models: [model] });
+  const chat = first.chat;
   const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 9, 8, 7]);
   const jpeg = Buffer.from([255, 216, 255, 224, 1, 2, 3]);
-  const chat = new Chat(adapter, path, dir);
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
@@ -150,11 +121,15 @@ test('turn and steer images keep metadata in snapshots and load preview bytes on
   assert.equal(steer.images[0].name, 'shot.jpg');
   assert.equal(steer.images[0].mime, 'image/jpeg');
   assert.deepEqual([...chat.media(steer.images[0].id).bytes], [...jpeg]);
+  assert.equal(first.calls.startTurn.length, 1);
+  assert.match(first.calls.startTurn[0].message.files[0].uri, /^data:image\/png;base64,/);
+  assert.equal(first.calls.steer.length, 1);
+  assert.match(first.calls.steer[0].message.files[0].uri, /^data:image\/jpeg;base64,/);
   const firstImage = { ...turn.images[0] };
   const steerImage = { ...steer.images[0] };
   chat.close();
 
-  const restored = new Chat(adapterStub, path, dir);
+  const restored = createChatHarness({ path, directory: dir, models: [model] }).chat;
   t.after(() => restored.close());
   await restored.init();
   const restoredTurn = restored.snapshot().current.turns[0];
@@ -163,107 +138,88 @@ test('turn and steer images keep metadata in snapshots and load preview bytes on
   assert.deepEqual(restoredSteer.images, [steerImage]);
   assert.deepEqual([...restored.media(firstImage.id).bytes], [...png]);
   assert.deepEqual([...restored.media(steerImage.id).bytes], [...jpeg]);
-  assert.equal(requests.length, 2);
 });
-
 test('turns route events, preserve receipts, and restore sessions from records', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const model = { providerID: 'test', id: 'demo', variants: ['high'] };
-  const requests = [];
-  let listener;
-  let shouldReject = false;
-  let permissionError = null;
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
-    },
-    async create() {
-      return 'native';
-    },
-    async select() {},
-    async setPermissions(...args) {
-      requests.push(['permissions', ...args]);
-      if (permissionError) throw permissionError;
-    },
-    async active() {
-      return false;
-    },
-    async prompt(session, payload) {
-      if (shouldReject) throw new Error('Provider rejected the prompt');
-      requests.push([session, payload]);
-    },
-    async reply(...args) {
-      requests.push(args);
-    },
-    async stop() {},
-  };
-  const chat = new Chat(adapter, path, dir);
-  const event = (type, data, id = crypto.randomUUID(), created) =>
-    listener({ type, id, created, data: { sessionID: 'native', ...data } });
+  const model = { providerID: 'test', id: 'demo', name: 'Demo', variants: ['high'], images: false };
+  const first = createChatHarness({ path, directory: dir, models: [model] });
+  const chat = first.chat;
+  const event = (type, fields = {}, meta = {}) => first.emit(type, fields, meta);
   await chat.init();
   await chat.refresh();
   assert.equal(chat.snapshot().current.titleSource, 'initial');
-  shouldReject = true;
+  first.state.startTurnError = () => new Error('Provider rejected the prompt');
   await assert.rejects(chat.send({ text: 'keep this', model }), /rejected/);
   assert.equal(chat.snapshot().current.turns.length, 0);
-  shouldReject = false;
+  first.state.startTurnError = null;
   await chat.send({ text: 'hello', model, attachments: [] });
   assert.throws(() => chat.pick({ providerID: 'test', id: 'demo' }), /running turn/);
-  event('session.execution.started', {});
-  event('session.text.delta', { sessionID: 'other', delta: 'wrong' });
-  event('session.reasoning.delta', { delta: 'private reasoning' });
-  event('session.text.delta', { assistantMessageID: 'a', ordinal: 0, delta: 'he' }, 'repeat');
-  event('session.text.delta', { assistantMessageID: 'a', ordinal: 0, delta: 'he' }, 'repeat');
-  assert.equal(chat.snapshot().current.turns[0].items[0].text, 'he');
-  event('session.reasoning.started', { assistantMessageID: 'r', ordinal: 0 }, 'rs', 1000);
-  event('session.reasoning.delta', { assistantMessageID: 'r', ordinal: 0, delta: 'thinking ' }, 'rd1', 1100);
-  event('session.reasoning.delta', { assistantMessageID: 'r', ordinal: 0, delta: 'hard' }, 'rd2', 1200);
-  event('session.reasoning.ended', { assistantMessageID: 'r', ordinal: 0, text: 'thinking hard' }, 're', 2500);
+  event('text.delta', { textId: 'other:0', delta: 'wrong' }, { threadId: 'other' });
+  event('reasoning.delta', { delta: 'private reasoning' });
+  event('text.delta', { textId: 'a:0', delta: 'he' }, { id: 'repeat' });
+  event('text.delta', { textId: 'a:0', delta: 'he' }, { id: 'repeat' });
+  assert.equal(chat.snapshot().current.turns[0].items.find((item) => item.id === 'a:0').text, 'he');
+  event('reasoning.delta', { reasoningId: 'reasoning:r:0', delta: 'thinking ' }, { id: 'rd0', created: 1000 });
+  event('reasoning.delta', { reasoningId: 'reasoning:r:0', delta: 'hard' }, { id: 'rd1', created: 1100 });
+  event('reasoning.completed', { reasoningId: 'reasoning:r:0', text: 'thinking hard' }, { id: 're', created: 2500 });
   const thought = chat.snapshot().current.turns[0].items[1];
   assert.equal(thought.kind, 'reasoning');
   assert.equal(thought.text, 'thinking hard');
   assert.equal(thought.status, 'completed');
   assert.equal(thought.created, 1000);
   assert.equal(thought.finished, 2500);
-  event('session.tool.input.started', { id: 'call_1', name: 'bash' });
-  event('session.tool.called', { id: 'call_1', input: { command: 'echo hi' } });
-  event('session.tool.success', { id: 'call_1', content: [{ type: 'text', text: 'hi\n' }] });
-  event('session.created', { sessionID: 'child-1', parentID: 'native' });
-  event('session.tool.input.started', { sessionID: 'child-1', id: 'call_1', name: 'read' });
-  event('session.tool.called', { sessionID: 'child-1', id: 'call_1', input: { path: 'a.js' } });
-  event('session.tool.success', { sessionID: 'child-1', id: 'call_1', content: [{ type: 'text', text: 'file body' }] });
-  event('session.tool.input.started', { id: 'call_2', name: 'edit' });
-  event('session.tool.failed', { id: 'call_2', error: { type: 'Tool.Error', message: 'permission denied' } });
+  event('tool.started', { toolId: 'tool:native:call_1', name: 'bash' });
+  event('tool.input', { toolId: 'tool:native:call_1', input: { command: 'echo hi' } });
+  event('tool.completed', { toolId: 'tool:native:call_1', content: [{ type: 'text', text: 'hi\n' }] });
+  event('tool.started', { toolId: 'tool:native:call_2', name: 'edit' });
+  event('tool.failed', { toolId: 'tool:native:call_2', error: { message: 'permission denied' } });
   const tools = chat.snapshot().current.turns[0].items.filter((item) => item.kind === 'tool');
-  assert.equal(tools.length, 3);
+  assert.equal(tools.length, 2);
   assert.equal(tools[0].id, 'tool:native:call_1');
   assert.deepEqual(tools[0].input, { command: 'echo hi' });
   assert.equal(tools[0].output, 'hi\n');
   assert.equal(tools[0].status, 'completed');
-  assert.equal(tools[1].id, 'tool:child-1:call_1');
-  assert.equal(tools[1].output, 'file body');
-  assert.equal(tools[2].status, 'failed');
-  assert.equal(tools[2].error, 'permission denied');
-  event('permission.asked', { id: 'p', action: 'shell', resources: ['echo hello'] });
+  assert.equal(tools[1].status, 'failed');
+  assert.equal(tools[1].error, 'permission denied');
+  event('permission.requested', { request: { id: 'p', name: 'shell', resources: ['echo hello'] } });
   await chat.reply({ id: 'p', decision: 'once' });
-  assert.deepEqual(requests.at(-1), ['native', 'permission', 'p', 'once']);
-  event('permission.asked', { id: 'p2', action: 'shell', resources: ['rm -rf build'], save: ['rm -rf *'] });
+  assert.equal(first.calls.respond.at(-1).requestId, 'p');
+  assert.equal(first.calls.respond.at(-1).decision, 'once');
+  assert.equal(first.calls.respond.at(-1).nativeThreadId, 'native');
+  event('permission.requested', {
+    request: { id: 'p2', name: 'shell', resources: ['rm -rf build'], save: ['rm -rf *'] },
+  });
   await chat.reply({ id: 'p2', decision: 'always' });
-  assert.deepEqual(requests.at(-1), ['native', 'permission', 'p2', 'always']);
-  event('permission.asked', { id: 'p3', action: 'edit', resources: ['src/a.js'] });
+  assert.equal(first.calls.respond.at(-1).requestId, 'p2');
+  assert.equal(first.calls.respond.at(-1).decision, 'always');
+  event('permission.requested', { request: { id: 'p3', name: 'edit', resources: ['src/a.js'] } });
   await assert.rejects(chat.reply({ id: 'p3', decision: 'bogus' }), /approval decision/);
-  event('form.created', { form: { id: 'f', sessionID: 'native', fields: [{ key: 'q', type: 'string' }] } });
+  event('question.requested', {
+    request: {
+      id: 'f',
+      title: 'Question',
+      questions: [
+        {
+          id: 'q',
+          header: 'Q',
+          question: 'Q',
+          options: [],
+          multiSelect: false,
+          allowCustomAnswer: true,
+          required: true,
+        },
+      ],
+    },
+  });
   await chat.reply({ id: 'f', answer: { q: 'yes' } });
-  assert.deepEqual(requests.at(-1), ['native', 'form', 'f', { q: 'yes' }]);
-  event('session.text.ended', { assistantMessageID: 'a', ordinal: 0, text: 'hello' });
-  event('session.execution.succeeded', {});
-  const restored = new Chat(adapter, path, dir);
+  assert.equal(first.calls.respond.at(-1).requestId, 'f');
+  assert.deepEqual(first.calls.respond.at(-1).answers, { q: 'yes' });
+  event('text.completed', { textId: 'a:0', text: 'hello' });
+  event('turn.completed', { status: 'completed' });
+  const restoredHarness = createChatHarness({ path, directory: dir, models: [model] });
+  const restored = restoredHarness.chat;
   await restored.init();
   assert.equal(restored.snapshot().current.session, 'native');
   assert.equal(restored.snapshot().current.turns[0].items[0].text, 'hello');
@@ -275,74 +231,40 @@ test('turns route events, preserve receipts, and restore sessions from records',
   await restored.refresh();
   await restored.setPermission('full-access');
   assert.equal(restored.snapshot().current.permission, 'full-access');
-  permissionError = Object.assign(new Error('OpenCode returned HTTP 500.'), { status: 500 });
   await restored.setPermission('auto-accept-edits');
-  assert.equal(restored.snapshot().error, 'OpenCode returned HTTP 500.');
-  permissionError = null;
+  assert.equal(restored.snapshot().current.permission, 'auto-accept-edits');
+  await assert.rejects(restored.setPermission('bogus'), /Unknown permission level/);
   await restored.setPermission('full-access');
   assert.equal(restored.snapshot().error, undefined);
-  assert.deepEqual(permissionRules('full-access').at(-1), { action: 'question', resource: '*', effect: 'deny' });
   assert.deepEqual(
     PERMISSION_LEVELS.filter((level) => level.isDefault).map((level) => level.id),
     ['full-access'],
   );
-  assert.equal(permissionRules('bogus'), permissionRules('full-access'));
-  assert.equal(permissionRules('auto'), permissionRules('full-access'));
   restored.error = 'stale error';
   await restored.send({ text: 'again', model });
   assert.equal(restored.snapshot().error, undefined);
-  assert.equal(requests.at(-1)[0], 'native');
-  assert.deepEqual(requests.at(-2), ['permissions', 'native', permissionRules('full-access')]);
+  assert.equal(restoredHarness.calls.startTurn.at(-1).nativeThreadId, 'native');
+  assert.equal(restoredHarness.calls.startTurn.at(-1).permission, 'full-access');
+  assert.equal(restoredHarness.calls.startTurn.at(-1).selection.variant, undefined);
   await restored.stop();
   assert.equal(restored.snapshot().current.turns.at(-1).status, 'stopped');
   chat.close();
   restored.close();
 });
-
 test('send recovers transparently when the stored session is gone', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const model = { providerID: 'test', id: 'demo' };
-  const requests = [];
-  const creates = [];
-  let listener;
-  let failSelect = true;
-  let failCreate = false;
-  let created = 0;
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
-    },
-    async create(directory, selection, permissions) {
-      creates.push([directory, selection, permissions]);
-      if (failCreate) throw new Error('create failed');
-      created += 1;
-      return 'fresh-' + created;
-    },
-    async select(id) {
-      requests.push(['select', id]);
-      if (failSelect) {
-        failSelect = false;
-        throw Object.assign(new Error('OpenCode returned HTTP 404.'), { status: 404 });
-      }
-    },
-    async setPermissions(...args) {
-      requests.push(['permissions', ...args]);
-    },
-    async active() {
-      return false;
-    },
-    async prompt(id, payload) {
-      requests.push(['prompt', id, payload]);
-    },
-    async reply() {},
-    async stop() {},
-  };
+  const model = { providerID: 'test', id: 'demo', name: 'Demo', variants: [], images: false };
+  const harness = createChatHarness({
+    path,
+    directory: dir,
+    models: [model],
+    nextNativeId: () => 'fresh-1',
+    startTurnError: (input) =>
+      input.nativeThreadId === 'old-session' ? providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'stale') : null,
+  });
+  const chat = harness.chat;
   seed(path, {
     records: [
       {
@@ -357,57 +279,33 @@ test('send recovers transparently when the stored session is gone', async (t) =>
     ],
     current: 'chat-1',
   });
-  const chat = new Chat(adapter, path, dir);
   await chat.init();
   await chat.refresh();
-  const event = (type, data, id = crypto.randomUUID()) =>
-    listener({ type, id, data: { sessionID: 'fresh-1', ...data } });
-
   await chat.send({ text: 'hi', model, attachments: [] });
   assert.equal(chat.snapshot().current.session, 'fresh-1');
-  assert.deepEqual(requests[0], ['select', 'old-session']);
-  assert.deepEqual(creates[0][1], model);
-  assert.deepEqual(requests.at(-1)[0], 'prompt');
-  assert.equal(requests.at(-1)[1], 'fresh-1');
-  event('session.execution.started', {});
-  event('session.text.ended', { assistantMessageID: 'a', ordinal: 0, text: 'recovered' });
-  event('session.execution.succeeded', {});
+  assert.equal(harness.calls.startTurn.length, 2);
+  assert.equal(harness.calls.startTurn[0].nativeThreadId, 'old-session');
+  assert.equal(harness.calls.openThread.length, 1);
+  assert.equal(harness.calls.openThread[0].nativeThreadId, null);
+  assert.equal(harness.calls.startTurn.at(-1).nativeThreadId, 'fresh-1');
+  harness.emit('text.completed', { textId: 'a:0', text: 'recovered' });
+  harness.emit('turn.completed', { status: 'completed' });
   assert.equal(chat.snapshot().current.turns.at(-1).status, 'completed');
   assert.equal(chat.snapshot().error, undefined);
 
-  failSelect = true;
-  failCreate = true;
+  harness.state.startTurnError = () => providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'stale');
+  harness.state.openThreadError = () => new Error('create failed');
   await assert.rejects(chat.send({ text: 'again', model, attachments: [] }), /create failed/);
   assert.equal(chat.snapshot().current.turns.length, 1);
   chat.close();
 });
-
 test('rename and remove manage chat records', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const model = { providerID: 'test', id: 'demo' };
-  let listener;
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
-    },
-    async create() {
-      return 's-new';
-    },
-    async select() {},
-    async setPermissions() {},
-    async active() {
-      return false;
-    },
-    async prompt() {},
-    async reply() {},
-    async stop() {},
-  };
+  const model = { providerID: 'test', id: 'demo', name: 'Demo', variants: [], images: false };
+  const harness = createChatHarness({ path, directory: dir, models: [model] });
+  const chat = harness.chat;
   seed(path, {
     records: [
       { id: 'a', directory: dir, title: 'Alpha', updated: 1, turns: [], session: 's-a' },
@@ -415,7 +313,6 @@ test('rename and remove manage chat records', async (t) => {
     ],
     current: 'a',
   });
-  const chat = new Chat(adapter, path, dir);
   await chat.init();
   await chat.refresh();
 
@@ -433,15 +330,13 @@ test('rename and remove manage chat records', async (t) => {
     ['a'],
   );
 
-  listener({ type: 'session.execution.started', id: 'e1', data: { sessionID: 's-a' } });
-  listener({ type: 'session.execution.succeeded', id: 'e2', data: { sessionID: 's-a' } });
+  harness.emit('turn.completed', { status: 'completed' }, { id: 'e2' });
   chat.remove('a');
   assert.notEqual(chat.snapshot().current.id, 'a');
   assert.equal(chat.snapshot().history.length, 0);
   assert.throws(() => chat.remove('zzz'), /unavailable/);
   chat.close();
 });
-
 test('init imports legacy chats.json once and normalizes legacy permissions', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -467,7 +362,7 @@ test('init imports legacy chats.json once and normalizes legacy permissions', as
       ],
     }),
   );
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   const state = chat.snapshot();
   assert.equal(state.storageError, undefined);
@@ -476,7 +371,7 @@ test('init imports legacy chats.json once and normalizes legacy permissions', as
   assert.equal(state.current.permission, 'supervised');
   assert.equal(state.current.turns.length, 1);
   chat.close();
-  const reopened = new Chat(adapterStub, path, dir);
+  const reopened = stubChat(path, dir);
   await reopened.init();
   assert.equal(reopened.snapshot().current.id, 'legacy');
   reopened.close();
@@ -487,7 +382,7 @@ test('init preserves corrupt legacy JSON and marks storage read-only', async (t)
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
   await writeFile(join(dir, 'chats.json'), '{ broken');
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   const state = chat.snapshot();
   assert.match(state.storageError, /could not be opened/);
@@ -504,7 +399,7 @@ test('storage write failures set storageError and clear on the next success', as
     current: 'a',
     records: [{ id: 'a', directory: dir, title: 'Alpha', updated: 1, turns: [] }],
   });
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   const original = chat.store.saveChat.bind(chat.store);
   chat.store.saveChat = () => {
@@ -522,26 +417,20 @@ test('persists completed items mid-turn and restores them interrupted after an a
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const model = { providerID: 'test', id: 'demo' };
-  const chat = new Chat(adapterStub, path, dir);
+  const model = { providerID: 'test', id: 'demo', name: 'Demo', variants: [], images: false };
+  const harness = createChatHarness({ path, directory: dir, models: [model] });
+  const chat = harness.chat;
   await chat.init();
   await chat.refresh();
-  let listener;
-  chat.adapter.connectEvents = async (fn) => {
-    listener = fn;
-    return { close() {} };
-  };
   await chat.send({ text: 'work', model });
-  const event = (type, data) => listener({ type, id: crypto.randomUUID(), data: { sessionID: 'native', ...data } });
-  event('session.execution.started', {});
-  event('session.text.ended', { assistantMessageID: 'a', ordinal: 0, text: 'partial answer' });
-  event('session.tool.input.started', { id: 'c1', name: 'bash' });
-  event('session.tool.called', { id: 'c1', input: { command: 'ls' } });
-  event('session.tool.success', { id: 'c1', content: [{ type: 'text', text: 'file.js\n' }] });
-  event('permission.asked', { id: 'p1', action: 'shell', resources: ['ls'], save: [] });
+  harness.emit('text.completed', { textId: 'a:0', text: 'partial answer' });
+  harness.emit('tool.started', { toolId: 'tool:native:c1', name: 'bash' });
+  harness.emit('tool.input', { toolId: 'tool:native:c1', input: { command: 'ls' } });
+  harness.emit('tool.completed', { toolId: 'tool:native:c1', content: [{ type: 'text', text: 'file.js\n' }] });
+  harness.emit('permission.requested', { request: { id: 'p1', name: 'shell', resources: ['ls'], save: [] } });
   chat.close();
 
-  const restored = new Chat(adapterStub, path, dir);
+  const restored = stubChat(path, dir);
   await restored.init();
   const turn = restored.snapshot().current.turns[0];
   assert.equal(turn.status, 'interrupted');
@@ -556,29 +445,19 @@ test('persists completed items mid-turn and restores them interrupted after an a
   assert.equal(turn.items[2].status, 'stopped');
   restored.close();
 });
-
 test('streaming text deltas are not persisted before they end', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const model = { providerID: 'test', id: 'demo' };
-  const chat = new Chat(adapterStub, path, dir);
+  const model = { providerID: 'test', id: 'demo', name: 'Demo', variants: [], images: false };
+  const harness = createChatHarness({ path, directory: dir, models: [model] });
+  const chat = harness.chat;
   await chat.init();
   await chat.refresh();
-  let listener;
-  chat.adapter.connectEvents = async (fn) => {
-    listener = fn;
-    return { close() {} };
-  };
   await chat.send({ text: 'work', model });
-  listener({ type: 'session.execution.started', id: 'e1', data: { sessionID: 'native' } });
-  listener({
-    type: 'session.text.delta',
-    id: 'e2',
-    data: { sessionID: 'native', assistantMessageID: 'b', ordinal: 0, delta: 'typing' },
-  });
+  harness.emit('text.delta', { textId: 'b:0', delta: 'typing' }, { id: 'e2' });
   chat.close();
-  const restored = new Chat(adapterStub, path, dir);
+  const restored = stubChat(path, dir);
   await restored.init();
   const turn = restored.snapshot().current.turns[0];
   assert.equal(turn.status, 'interrupted');
@@ -586,11 +465,10 @@ test('streaming text deltas are not persisted before they end', async (t) => {
   assert.equal(turn.items.length, 0);
   restored.close();
 });
-
 test('close is idempotent', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const chat = new Chat(adapterStub, join(dir, 'chats.db'), dir);
+  const chat = stubChat(join(dir, 'chats.db'), dir);
   await chat.init();
   chat.close();
   assert.doesNotThrow(() => chat.close());
@@ -601,7 +479,7 @@ test('init preserves a corrupt database and marks storage read-only', async (t) 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
   await writeFile(path, 'not a database');
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   const state = chat.snapshot();
   assert.match(state.storageError, /could not be opened/);
@@ -613,91 +491,53 @@ test('init preserves a corrupt database and marks storage read-only', async (t) 
 test('stop finishes locally when the server cannot be interrupted', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const model = { providerID: 'test', id: 'demo' };
-  let stopCalls = 0;
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents() {
-      return { close() {} };
-    },
-    async create() {
-      return 'native';
-    },
-    async select() {},
-    async setPermissions() {},
-    async active() {
-      return false;
-    },
-    async prompt() {},
-    async reply() {},
-    async stop() {
-      stopCalls += 1;
-      throw new Error('OpenCode returned HTTP 500.');
-    },
-  };
-  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  const model = { providerID: 'test', id: 'demo', name: 'Demo', variants: [], images: false };
+  const harness = createChatHarness({
+    path: join(dir, 'chats.db'),
+    directory: dir,
+    models: [model],
+    stopError: new Error('The provider returned HTTP 500.'),
+  });
+  const chat = harness.chat;
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'hi', model, attachments: [] });
   await chat.stop();
-  assert.equal(stopCalls, 1);
+  assert.equal(harness.calls.stop.length, 1);
+  assert.equal(harness.calls.stop[0].nativeThreadId, 'native');
   assert.equal(chat.snapshot().busy, false);
   assert.equal(chat.snapshot().current.turns[0].status, 'stopped');
   chat.close();
 });
-
 test('stopping while prompt dispatch is pending stops once accepted', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const model = { providerID: 'test', id: 'demo' };
+  const model = { providerID: 'test', id: 'demo', name: 'Demo', variants: [], images: false };
   let releasePrompt;
-  let promptStarted = false;
-  let stopCalls = 0;
   const gate = new Promise((resolve) => {
     releasePrompt = resolve;
   });
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents() {
-      return { close() {} };
-    },
-    async create() {
-      return 'native';
-    },
-    async select() {},
-    async setPermissions() {},
-    async active() {
-      return false;
-    },
-    async prompt() {
-      promptStarted = true;
-      await gate;
-    },
-    async reply() {},
-    async stop() {
-      stopCalls += 1;
-    },
-  };
-  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  const harness = createChatHarness({
+    path: join(dir, 'chats.db'),
+    directory: dir,
+    models: [model],
+    startTurnGate: gate,
+  });
+  const chat = harness.chat;
   await chat.init();
   await chat.refresh();
   const sending = chat.send({ text: 'hi', model, attachments: [] });
-  while (!promptStarted) await Promise.resolve();
+  while (harness.calls.startTurn.length === 0) await Promise.resolve();
   await chat.stop();
   await chat.stop();
   releasePrompt();
   await sending;
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(stopCalls, 1);
+  assert.equal(harness.calls.stop.length, 1);
   assert.equal(chat.snapshot().busy, false);
   assert.equal(chat.snapshot().current.turns[0].status, 'stopped');
   chat.close();
 });
-
 test('chosen folder project persists across restarts', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -706,7 +546,7 @@ test('chosen folder project persists across restarts', async (t) => {
   const other = join(dir, 'other');
   await mkdir(chosen);
   await mkdir(other);
-  const first = new Chat(adapterStub, path, dir);
+  const first = stubChat(path, dir);
   await first.init();
   assert.equal(first.snapshot().current.directory, resolve(dir));
   first.open(null, chosen);
@@ -720,7 +560,7 @@ test('chosen folder project persists across restarts', async (t) => {
   );
   assert.equal(store.load().currentProjectId, chosenProjectId);
   store.close();
-  const second = new Chat(adapterStub, path, other);
+  const second = stubChat(path, other);
   await second.init();
   assert.equal(second.snapshot().current.directory, chosen);
   assert.equal(second.snapshot().currentProjectId, chosenProjectId);
@@ -749,7 +589,7 @@ test('opening an existing chat keeps its project context without dropping other 
   };
   store.saveProject(savedProject);
   store.close();
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   assert.equal(chat.snapshot().current.directory, work);
   chat.open('a');
@@ -772,7 +612,7 @@ test('corrupt chat database can be recovered while preserving the original file'
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
   await writeFile(path, 'not a database');
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   assert.match(chat.snapshot().storageError, /could not be opened/);
   assert.equal(chat.snapshot().storageRecoverable, true);
@@ -791,7 +631,7 @@ test('corrupt legacy JSON can be recovered while preserving the original file', 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const legacy = join(dir, 'chats.json');
   await writeFile(legacy, '{ not json');
-  const chat = new Chat(adapterStub, join(dir, 'chats.db'), dir);
+  const chat = stubChat(join(dir, 'chats.db'), dir);
   await chat.init();
   assert.equal(chat.snapshot().storageRecoverable, true);
   await chat.recoverStorage();
@@ -808,7 +648,7 @@ test('recovery keeps records read-only when the unreadable file cannot be moved'
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
   await writeFile(path, 'not a database');
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   await rm(dir, { recursive: true, force: true });
   await assert.rejects(chat.recoverStorage(), /could not move/i);
@@ -819,7 +659,7 @@ test('recovery keeps records read-only when the unreadable file cannot be moved'
 test('snapshot returns a live state view without deep cloning', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const chat = new Chat(adapterStub, join(dir, 'chats.db'), dir);
+  const chat = stubChat(join(dir, 'chats.db'), dir);
   await chat.init();
   const snapshot = chat.snapshot();
   assert.equal(snapshot.current, chat.current);
@@ -830,89 +670,25 @@ test('snapshot returns a live state view without deep cloning', async (t) => {
 test('replayed tool start events do not duplicate or reset tool rows', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const model = { providerID: 'test', id: 'demo' };
-  const chat = new Chat(adapterStub, join(dir, 'chats.db'), dir);
+  const model = { providerID: 'test', id: 'demo', name: 'Demo', variants: [], images: false };
+  const harness = createChatHarness({ path: join(dir, 'chats.db'), directory: dir, models: [model] });
+  const chat = harness.chat;
   await chat.init();
   await chat.refresh();
-  let listener;
-  chat.adapter.connectEvents = async (fn) => {
-    listener = fn;
-    return { close() {} };
-  };
   await chat.send({ text: 'hi', model, attachments: [] });
-  const event = (type, data, id) => listener({ type, id, data: { sessionID: 'native', ...data } });
+  const event = (type, fields, id) => harness.emit(type, fields, { id });
   const tools = () => chat.snapshot().current.turns[0].items.filter((item) => item.kind === 'tool');
-  event('session.tool.input.started', { id: 'call_1', name: 'bash' }, 'e1');
-  event('session.tool.input.started', { id: 'call_1', name: 'bash' }, 'e2');
+  event('tool.started', { toolId: 'tool:native:call_1', name: 'bash' }, 'e1');
+  event('tool.started', { toolId: 'tool:native:call_1', name: 'bash' }, 'e2');
   assert.equal(tools().length, 1);
-  event('session.tool.called', { id: 'call_1', input: { command: 'echo hi' } }, 'e3');
-  event('session.tool.success', { id: 'call_1', content: [{ type: 'text', text: 'hi' }] }, 'e4');
-  event('session.tool.input.started', { id: 'call_1', name: 'bash' }, 'e5');
+  event('tool.input', { toolId: 'tool:native:call_1', input: { command: 'echo hi' } }, 'e3');
+  event('tool.completed', { toolId: 'tool:native:call_1', content: [{ type: 'text', text: 'hi' }] }, 'e4');
+  event('tool.started', { toolId: 'tool:native:call_1', name: 'bash' }, 'e5');
   assert.equal(tools().length, 1);
   assert.equal(tools()[0].status, 'completed');
   assert.equal(tools()[0].output, 'hi');
   chat.close();
 });
-
-test('late child sessions are adopted without session.created', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const model = { providerID: 'test', id: 'demo' };
-  let listener;
-  const lookups = [];
-  const adapter = {
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
-    },
-    async create() {
-      return 'native';
-    },
-    async select() {},
-    async setPermissions() {},
-    async active() {
-      return false;
-    },
-    async prompt() {},
-    async reply() {},
-    async stop() {},
-    async session(id) {
-      lookups.push(id);
-      if (id === 'ghost') return { parentID: 'native' };
-      if (id === 'grandchild') return { parentID: 'ghost' };
-      if (id === 'foreign') return { parentID: 'elsewhere' };
-      throw new Error('OpenCode returned HTTP 404.');
-    },
-  };
-  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
-  await chat.init();
-  await chat.refresh();
-  await chat.send({ text: 'hi', model, attachments: [] });
-  const event = (type, data, id) => listener({ type, id, data: { sessionID: 'native', ...data } });
-  const tools = () => chat.snapshot().current.turns[0].items.filter((item) => item.kind === 'tool');
-  event('session.tool.input.started', { sessionID: 'ghost', id: 'c1', name: 'read' }, 'g1');
-  event('session.tool.called', { sessionID: 'ghost', id: 'c1', input: { path: 'a.js' } }, 'g2');
-  event('session.tool.input.started', { sessionID: 'grandchild', id: 'c2', name: 'grep' }, 'gc1');
-  event('session.tool.input.started', { sessionID: 'foreign', id: 'c3', name: 'bash' }, 'f1');
-  event('session.tool.input.started', { sessionID: 'missing', id: 'c4', name: 'bash' }, 'm1');
-  event('session.created', { sessionID: 'child-2', info: { parentID: 'native' } }, 'sc2');
-  event('session.tool.input.started', { sessionID: 'child-2', id: 'c5', name: 'bash' }, 'c2a');
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(
-    tools()
-      .map((tool) => tool.id)
-      .sort(),
-    ['tool:child-2:c5', 'tool:ghost:c1', 'tool:grandchild:c2'],
-  );
-  assert.deepEqual(tools().find((tool) => tool.id === 'tool:ghost:c1').input, { path: 'a.js' });
-  assert.equal(lookups.filter((id) => id === 'ghost').length, 1);
-  assert.equal(lookups.includes('child-2'), false);
-  chat.close();
-});
-
 test('deleting the last chat keeps the current project workspace', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -923,7 +699,7 @@ test('deleting the last chat keeps the current project workspace', async (t) => 
     current: 'a',
     records: [{ id: 'a', directory: work, title: 'Alpha', updated: 1, turns: [] }],
   });
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   assert.equal(chat.snapshot().current.directory, work);
   const projectId = chat.snapshot().currentProjectId;
@@ -947,7 +723,7 @@ test('recovery rolls back completed renames when a later artifact cannot be move
   const path = join(dir, 'chats.db');
   const wal = path + '-wal';
   await writeFile(path, 'not a database');
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   await writeFile(wal, 'wal bytes');
   const conflict = wal + '.corrupt-777';
@@ -995,7 +771,7 @@ test('legacy JSON recovery preserves persisted projects', async (t) => {
   store.setCurrentProject(project.id);
   store.close();
   await writeFile(join(dir, 'chats.json'), '{ not json');
-  const chat = new Chat(adapterStub, path, dir);
+  const chat = stubChat(path, dir);
   await chat.init();
   assert.equal(chat.snapshot().storageRecoverable, true);
   await chat.recoverStorage();
@@ -1015,44 +791,6 @@ test('manual compaction on the same session settles early events without writing
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const model = { ...stubModel, variants: [] };
-  const calls = [];
-  let listener;
-  let lost;
-  const adapter = {
-    ...adapterStub,
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents(fn, onLost) {
-      listener = fn;
-      lost = onLost;
-      return {
-        close() {
-          calls.push('close');
-        },
-      };
-    },
-    async select(...args) {
-      calls.push(['select', ...args]);
-    },
-    async compact(sessionID, inputID) {
-      calls.push(['compact', sessionID]);
-      listener({ type: 'session.compaction.started', data: { sessionID, inputID, reason: 'manual' } });
-      listener({ type: 'session.compaction.ended', data: { sessionID: 'foreign', reason: 'manual' } });
-      assert.equal(chat.snapshot().compaction.status, 'running');
-      listener({ type: 'session.compaction.ended', data: { sessionID, reason: 'manual', text: 'Native summary' } });
-      assert.equal(chat.snapshot().busy, true);
-    },
-    async stop(sessionID) {
-      calls.push(['stop', sessionID]);
-    },
-    async prompt() {
-      assert.fail('Compaction must never send a prompt');
-    },
-    async create() {
-      assert.fail('Compaction must not create a new session');
-    },
-  };
   const path = join(dir, 'chats.db');
   const record = {
     id: 'existing',
@@ -1063,26 +801,37 @@ test('manual compaction on the same session settles early events without writing
     turns: [],
   };
   seed(path, { current: record.id, records: [record] });
-  const chat = new Chat(adapter, path, dir);
+  const harness = createChatHarness({ path, directory: dir, models: [model] });
+  const chat = harness.chat;
+  harness.state.compactHandler = async (input) => {
+    harness.emit('compaction.started', { reason: 'manual', inputId: input.inputId });
+    harness.emit('compaction.completed', { reason: 'manual' }, { threadId: 'foreign' });
+    assert.equal(chat.snapshot().compaction.status, 'running');
+    harness.emit('compaction.completed', { reason: 'manual', inputId: input.inputId });
+    assert.equal(chat.snapshot().busy, true);
+  };
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
   await chat.compact(model);
-  assert.deepEqual(calls, [['select', 'native', stubModel], ['compact', 'native'], 'close']);
+  assert.equal(harness.calls.compact.length, 1);
+  assert.equal(harness.calls.compact[0].nativeThreadId, 'native');
+  assert.equal(harness.calls.startTurn.length, 0);
   assert.equal(chat.snapshot().busy, false);
   assert.equal(chat.snapshot().compaction.status, 'completed');
   assert.deepEqual(chat.snapshot().current.turns, []);
   assert.equal(chat.snapshot().current.session, 'native');
   assert.doesNotMatch(JSON.stringify(chat.snapshot()), /Native summary/);
 
-  adapter.compact = async () => {};
+  harness.state.compactHandler = async () => {};
   await chat.compact(model);
   await chat.stop();
-  assert.deepEqual(calls.slice(-2), [['stop', 'native'], 'close']);
+  assert.equal(harness.calls.stop.length, 1);
+  assert.equal(harness.calls.stop[0].nativeThreadId, 'native');
   assert.equal(chat.snapshot().compaction.status, 'stopped');
 
   await chat.compact(model);
-  lost();
+  harness.lose();
   assert.equal(chat.snapshot().compaction.status, 'failed');
   assert.equal(chat.snapshot().busy, false);
 
@@ -1093,52 +842,37 @@ test('manual compaction on the same session settles early events without writing
   assert.match(chat.snapshot().compaction.message, /did not confirm/);
   t.mock.timers.reset();
 
-  adapter.compact = async () => {
-    throw Object.assign(new Error('Missing'), { status: 404 });
-  };
+  harness.state.compactError = providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'Missing');
   await assert.rejects(chat.compact(model), /could not find this session/);
   assert.equal(chat.snapshot().current.session, 'native');
   chat.close();
 });
-
 test('auto compaction activity stays outside the transcript and clear preserves the old chat', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const model = { ...stubModel, variants: [] };
-  let listener;
-  let sessions = 0;
-  const adapter = {
-    ...adapterStub,
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async create() {
-      return 'session-' + ++sessions;
-    },
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
-    },
-  };
-  const chat = new Chat(adapter, join(dir, 'chats.db'), dir);
+  const harness = createChatHarness({
+    path: join(dir, 'chats.db'),
+    directory: dir,
+    models: [model],
+    nextNativeId: (_input, count) => 'session-' + count,
+  });
+  const chat = harness.chat;
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'first', model });
   const original = chat.snapshot().current;
-  listener({ type: 'session.compaction.started', data: { sessionID: original.session, reason: 'auto' } });
+  harness.emit('compaction.started', { reason: 'auto' });
   assert.equal(chat.snapshot().compaction.status, 'running');
-  listener({
-    type: 'session.compaction.ended',
-    data: { sessionID: original.session, reason: 'auto', text: 'Summary' },
-  });
+  harness.emit('compaction.completed', { reason: 'auto' });
   assert.equal(chat.snapshot().compaction.status, 'completed');
   assert.equal(original.turns[0].items.length, 1);
   assert.equal(original.turns[0].items[0].kind, 'compaction');
   assert.equal(original.turns[0].items[0].source, 'automatic');
   assert.equal(original.turns[0].items[0].status, 'completed');
   assert.doesNotMatch(JSON.stringify(original.turns[0].items), /Summary/);
-  listener({ type: 'session.execution.succeeded', data: { sessionID: original.session } });
+  harness.emit('turn.completed', { status: 'completed' });
   chat.open(null);
   assert.equal(chat.snapshot().compaction, undefined);
   assert.ok(chat.snapshot().history.some((record) => record.id === original.id));
@@ -1151,26 +885,10 @@ test('auto compaction activity stays outside the transcript and clear preserves 
   assert.equal(chat.snapshot().current.turns[0].items[0].kind, 'compaction');
   chat.close();
 });
-
 test('completed manual compaction adds a persisted transcript marker', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const model = { ...stubModel, variants: [] };
-  let listener;
-  const adapter = {
-    ...adapterStub,
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
-    },
-    async compact(sessionID, inputID) {
-      listener({ type: 'session.compaction.started', data: { sessionID, inputID, reason: 'manual' } });
-      listener({ type: 'session.compaction.ended', data: { sessionID, reason: 'manual', text: 'Summary' } });
-    },
-  };
   const path = join(dir, 'chats.db');
   seed(path, {
     current: 'existing',
@@ -1195,7 +913,12 @@ test('completed manual compaction adds a persisted transcript marker', async (t)
       },
     ],
   });
-  const chat = new Chat(adapter, path, dir);
+  const harness = createChatHarness({ path, directory: dir, models: [model] });
+  const chat = harness.chat;
+  harness.state.compactHandler = async (input) => {
+    harness.emit('compaction.started', { reason: 'manual', inputId: input.inputId });
+    harness.emit('compaction.completed', { reason: 'manual', inputId: input.inputId });
+  };
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
@@ -1209,7 +932,7 @@ test('completed manual compaction adds a persisted transcript marker', async (t)
   assert.doesNotMatch(JSON.stringify(turn.items), /Summary/);
   chat.close();
 
-  const restored = new Chat(adapterStub, path, dir);
+  const restored = stubChat(path, dir);
   t.after(() => restored.close());
   await restored.init();
   const restoredTurn = restored.snapshot().current.turns[0];
@@ -1218,12 +941,11 @@ test('completed manual compaction adds a persisted transcript marker', async (t)
   assert.equal(restoredTurn.items[1].source, 'manual');
   assert.equal(restoredTurn.items[1].status, 'completed');
 });
-
 test('follow-up behavior defaults to steer and persists', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  let chat = new Chat(adapterStub, path, dir);
+  let chat = stubChat(path, dir);
   await chat.init();
   assert.equal(chat.snapshot().followUpBehavior, 'steer');
   assert.equal(chat.snapshot().canSteer, false);
@@ -1233,55 +955,25 @@ test('follow-up behavior defaults to steer and persists', async (t) => {
   assert.equal(chat.snapshot().followUpBehavior, 'queue');
   assert.throws(() => chat.setFollowUpBehavior('bogus'), /follow-up/i);
   chat.close();
-  chat = new Chat(adapterStub, path, dir);
+  chat = stubChat(path, dir);
   await chat.init();
   assert.equal(chat.snapshot().followUpBehavior, 'queue');
   chat.close();
 });
 
-function steerHarness() {
-  let listener;
-  const calls = { prompts: [], steers: [], cancelled: [], stops: [] };
-  const adapter = {
-    ...adapterStub,
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
-    },
-    async prompt(session, payload) {
-      calls.prompts.push([session, payload]);
-    },
-    async steer(session, inboxID, payload) {
-      calls.steers.push([session, inboxID, payload]);
-    },
-    async cancelInbox(session, inboxID) {
-      calls.cancelled.push([session, inboxID]);
-    },
-    async stop(session) {
-      calls.stops.push(session);
-    },
-  };
-  return {
-    adapter,
-    calls,
-    emit: (type, data, id = crypto.randomUUID()) => listener({ type, id, data: { sessionID: 'native', ...data } }),
-  };
-}
-
 test('steering an active turn adds a pending steer item and marks delivery', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls, emit } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls, emit } = createChatHarness({ path, directory: dir, models: [stubModel] });
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'start', model: stubModel });
   assert.equal(chat.snapshot().canSteer, true);
   const result = await chat.send({ text: 'focus on tests', model: stubModel, mode: 'steer' });
   assert.equal(result.steered, true);
-  assert.equal(calls.steers.length, 1);
-  const [session, inboxID, body] = calls.steers[0];
+  assert.equal(calls.steer.length, 1);
+  const { nativeThreadId: session, steerId: inboxID, message: body } = calls.steer[0];
   assert.equal(session, 'native');
   assert.match(inboxID, /^msg_golem_steer_/);
   assert.equal(body.text, 'focus on tests');
@@ -1289,10 +981,10 @@ test('steering an active turn adds a pending steer item and marks delivery', asy
   assert.equal(item.id, 'steer:' + inboxID);
   assert.equal(item.status, 'pending');
   assert.equal(item.text, 'focus on tests');
-  emit('session.inbox.delivered', { inboxID });
+  emit('steer.delivered', { steerId: inboxID });
   assert.equal(chat.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer').status, 'delivered');
   chat.close();
-  const restored = new Chat(adapterStub, path, dir);
+  const restored = stubChat(path, dir);
   await restored.init();
   const restoredItem = restored.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer');
   assert.equal(restoredItem.status, 'delivered');
@@ -1303,18 +995,17 @@ test('cancelled and pending steers reload as cancelled', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls, emit } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls, emit } = createChatHarness({ path, directory: dir, models: [stubModel] });
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'start', model: stubModel });
   await chat.send({ text: 'first steer', model: stubModel, mode: 'steer' });
-  const firstInbox = calls.steers[0][1];
-  emit('session.inbox.cancelled', { inboxID: firstInbox });
+  const firstInbox = calls.steer[0].steerId;
+  emit('steer.cancelled', { steerId: firstInbox });
   assert.equal(chat.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer').status, 'cancelled');
   await chat.send({ text: 'second steer', model: stubModel, mode: 'steer' });
   chat.close();
-  const restored = new Chat(adapterStub, path, dir);
+  const restored = stubChat(path, dir);
   await restored.init();
   const steers = restored.snapshot().current.turns[0].items.filter((entry) => entry.kind === 'steer');
   assert.deepEqual(
@@ -1328,12 +1019,12 @@ test('steer completion race queues the message once', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls, emit } = steerHarness();
-  adapter.steer = async () => {
-    emit('session.execution.succeeded', {});
-    throw Object.assign(new Error('turn already completed'), { status: 409 });
+  const harness = createChatHarness({ path, directory: dir, models: [stubModel] });
+  const { chat, calls, emit } = harness;
+  harness.state.steerError = () => {
+    emit('turn.completed', { status: 'completed' });
+    return providerError(PROVIDER_ERROR_CODES.REQUEST_GONE, 'turn already completed');
   };
-  const chat = new Chat(adapter, path, dir);
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'start', model: stubModel });
@@ -1344,14 +1035,14 @@ test('steer completion race queues the message once', async (t) => {
     chat.snapshot().current.turns[0].items.some((entry) => entry.kind === 'steer'),
     false,
   );
-  await settleUntil(() => calls.prompts.length === 2);
-  assert.equal(calls.prompts.length, 2);
-  assert.match(calls.prompts[1][1].text, /change plan/);
+  await settleUntil(() => calls.startTurn.length === 2);
+  assert.equal(calls.startTurn.length, 2);
+  assert.match(calls.startTurn[1].message.text, /change plan/);
   assert.equal(chat.snapshot().current.queue.length, 0);
   assert.equal(chat.snapshot().current.turns.length, 2);
   await chat.stop();
   chat.close();
-  const restored = new Chat(adapterStub, path, dir);
+  const restored = stubChat(path, dir);
   await restored.init();
   assert.equal(
     restored.snapshot().current.turns[0].items.some((entry) => entry.kind === 'steer'),
@@ -1361,36 +1052,22 @@ test('steer completion race queues the message once', async (t) => {
   assert.equal(restored.snapshot().current.turns[1].text, 'change plan');
   restored.close();
 });
-
 test('mode steer during compaction queues instead of steering', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const model = { ...stubModel, variants: [] };
-  const calls = [];
-  const adapter = {
-    ...adapterStub,
-    async catalog() {
-      return { version: '2.6.4', models: [model] };
-    },
-    async connectEvents() {
-      return { close() {} };
-    },
-    async select(...args) {
-      calls.push(['select', ...args]);
-    },
-    async compact(session) {
-      calls.push(['compact', session]);
-    },
-    async steer(...args) {
-      calls.push(['steer', ...args]);
-    },
-  };
   const path = join(dir, 'chats.db');
   seed(path, {
     current: 'existing',
     records: [{ id: 'existing', directory: dir, title: 'Existing', updated: 1, session: 'native', turns: [] }],
   });
-  const chat = new Chat(adapter, path, dir);
+  const harness = createChatHarness({
+    path,
+    directory: dir,
+    models: [model],
+    compactHandler: async () => {},
+  });
+  const chat = harness.chat;
   await chat.init();
   await chat.refresh();
   const compaction = chat.compact(model);
@@ -1399,30 +1076,28 @@ test('mode steer during compaction queues instead of steering', async (t) => {
   assert.equal(chat.snapshot().canSteer, false);
   const result = await chat.send({ text: 'after compact', model, mode: 'steer' });
   assert.equal(result.queued, true);
-  assert.equal(
-    calls.some(([kind]) => kind === 'steer'),
-    false,
-  );
+  assert.equal(harness.calls.steer.length, 0);
   assert.equal(chat.snapshot().current.queue[0].text, 'after compact');
-  chat.stop();
+  await chat.stop();
   await compaction;
   chat.close();
 });
-
 test('stop cancels pending steers and calls cancelInbox', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls } = createChatHarness({ path, directory: dir, models: [stubModel] });
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'start', model: stubModel });
   await chat.send({ text: 'steer me', model: stubModel, mode: 'steer' });
-  const inboxID = calls.steers[0][1];
+  const inboxID = calls.steer[0].steerId;
   await chat.stop();
-  assert.deepEqual(calls.stops, ['native']);
-  assert.deepEqual(calls.cancelled, [['native', inboxID]]);
+  assert.equal(calls.stop.length, 1);
+  assert.equal(calls.stop[0].nativeThreadId, 'native');
+  assert.equal(calls.cancelSteer.length, 1);
+  assert.equal(calls.cancelSteer[0].nativeThreadId, 'native');
+  assert.equal(calls.cancelSteer[0].steerId, inboxID);
   const turn = chat.snapshot().current.turns[0];
   assert.equal(turn.status, 'stopped');
   assert.equal(turn.items.find((entry) => entry.kind === 'steer').status, 'cancelled');
@@ -1437,8 +1112,7 @@ test('sending while a turn runs queues with attachments and drains after finish'
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls, emit } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls, emit } = createChatHarness({ path, directory: dir, models: [stubModel] });
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
@@ -1450,18 +1124,18 @@ test('sending while a turn runs queues with attachments and drains after finish'
     mode: 'queue',
   });
   assert.equal(result.queued, true);
-  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.startTurn.length, 1);
   const queue = chat.snapshot().current.queue;
   assert.equal(queue.length, 1);
   assert.equal(queue[0].text, 'queued follow-up');
   assert.equal(queue[0].attachments[0].name, 'note.txt');
-  assert.deepEqual(queue[0].selection, stubModel);
-  emit('session.execution.succeeded', {});
-  await settleUntil(() => calls.prompts.length === 2);
-  assert.equal(calls.prompts.length, 2);
-  assert.equal(calls.prompts[1][0], 'native');
-  assert.match(calls.prompts[1][1].text, /queued follow-up/);
-  assert.match(calls.prompts[1][1].text, /note\.txt/);
+  assert.deepEqual(queue[0].selection, { instanceId: 'opencode', providerID: 'test', id: 'demo' });
+  emit('turn.completed', { status: 'completed' });
+  await settleUntil(() => calls.startTurn.length === 2);
+  assert.equal(calls.startTurn.length, 2);
+  assert.equal(calls.startTurn[1].nativeThreadId, 'native');
+  assert.match(calls.startTurn[1].message.text, /queued follow-up/);
+  assert.match(calls.startTurn[1].message.text, /note\.txt/);
   assert.equal(chat.snapshot().current.queue.length, 0);
   assert.equal(chat.snapshot().current.turns.length, 2);
   await chat.stop();
@@ -1489,16 +1163,15 @@ test('queue persists across reload and drains after refresh when not held', asyn
     ],
   });
   store.close();
-  const { adapter, calls } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls } = createChatHarness({ path, directory: dir, models: [stubModel] });
   t.after(() => chat.close());
   await chat.init();
   assert.equal(chat.snapshot().current.queue.length, 1);
   await chat.refresh();
-  await settleUntil(() => calls.prompts.length === 1);
-  assert.equal(calls.prompts.length, 1);
-  assert.equal(calls.prompts[0][0], 'native');
-  assert.match(calls.prompts[0][1].text, /later/);
+  await settleUntil(() => calls.startTurn.length === 1);
+  assert.equal(calls.startTurn.length, 1);
+  assert.equal(calls.startTurn[0].nativeThreadId, 'native');
+  assert.match(calls.startTurn[0].message.text, /later/);
   assert.equal(chat.snapshot().current.queue.length, 0);
   await chat.stop();
 });
@@ -1528,17 +1201,16 @@ test('held queue survives reload and waits for sendQueuedNow', async (t) => {
     queue: [{ id: 'q1', text: 'held follow-up', attachments: [], selection: stubModel, created: 1 }],
   });
   store.close();
-  const { adapter, calls } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls } = createChatHarness({ path, directory: dir, models: [stubModel] });
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(calls.prompts.length, 0);
+  assert.equal(calls.startTurn.length, 0);
   assert.equal(chat.snapshot().current.queueHeld, true);
   await chat.sendQueuedNow('q1');
-  assert.equal(calls.prompts.length, 1);
-  assert.match(calls.prompts[0][1].text, /held follow-up/);
+  assert.equal(calls.startTurn.length, 1);
+  assert.match(calls.startTurn[0].message.text, /held follow-up/);
   assert.equal(chat.snapshot().current.queueHeld, false);
   await chat.stop();
 });
@@ -1547,8 +1219,7 @@ test('queue edit, remove, and reorder validate and persist', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls } = createChatHarness({ path, directory: dir, models: [stubModel] });
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
@@ -1585,7 +1256,7 @@ test('queue edit, remove, and reorder validate and persist', async (t) => {
   assert.throws(() => chat.removeQueued('missing'), /unavailable/);
   assert.throws(() => chat.editQueued('missing', { text: 'x', attachments: [] }), /unavailable/);
   assert.throws(() => chat.reorderQueued('missing', null), /unavailable/);
-  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.startTurn.length, 1);
   const check = new Store(path);
   assert.deepEqual(
     check.load().records[0].queue.map((entry) => entry.id),
@@ -1598,8 +1269,7 @@ test('sendQueuedNow promotes a queued message to steer on an active turn', async
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls } = createChatHarness({ path, directory: dir, models: [stubModel] });
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
@@ -1607,8 +1277,8 @@ test('sendQueuedNow promotes a queued message to steer on an active turn', async
   const queued = await chat.send({ text: 'now steer', model: stubModel, mode: 'queue' });
   const result = await chat.sendQueuedNow(queued.id);
   assert.equal(result.steered, true);
-  assert.equal(calls.steers.length, 1);
-  assert.equal(calls.steers[0][2].text, 'now steer');
+  assert.equal(calls.steer.length, 1);
+  assert.equal(calls.steer[0].message.text, 'now steer');
   assert.equal(chat.snapshot().current.queue.length, 0);
   const steer = chat.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer');
   assert.equal(steer.promoted, true);
@@ -1620,15 +1290,15 @@ test('stop holds the queue until resumed', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const first = steerHarness();
-  let chat = new Chat(first.adapter, path, dir);
+  const first = createChatHarness({ path, directory: dir, models: [stubModel] });
+  let chat = first.chat;
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'start', model: stubModel });
   const queued = await chat.send({ text: 'after stop', model: stubModel, mode: 'queue' });
   await chat.stop();
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(first.calls.prompts.length, 1);
+  assert.equal(first.calls.startTurn.length, 1);
   assert.equal(chat.snapshot().current.queueHeld, true);
   const check = new Store(path);
   const saved = check.load().records[0];
@@ -1637,16 +1307,16 @@ test('stop holds the queue until resumed', async (t) => {
   check.close();
   chat.close();
 
-  const second = steerHarness();
-  chat = new Chat(second.adapter, path, dir);
+  const second = createChatHarness({ path, directory: dir, models: [stubModel] });
+  chat = second.chat;
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(second.calls.prompts.length, 0);
+  assert.equal(second.calls.startTurn.length, 0);
   await chat.sendQueuedNow(queued.id);
-  assert.equal(second.calls.prompts.length, 1);
-  assert.match(second.calls.prompts[0][1].text, /after stop/);
+  assert.equal(second.calls.startTurn.length, 1);
+  assert.match(second.calls.startTurn[0].message.text, /after stop/);
   assert.equal(chat.snapshot().current.queueHeld, false);
   await chat.stop();
 });
@@ -1676,21 +1346,20 @@ test('direct idle send clears held queue and drains after it finishes', async (t
     queue: [{ id: 'q1', text: 'queued after direct', attachments: [], selection: stubModel, created: 1 }],
   });
   store.close();
-  const { adapter, calls, emit } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls, emit } = createChatHarness({ path, directory: dir, models: [stubModel] });
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(calls.prompts.length, 0);
+  assert.equal(calls.startTurn.length, 0);
   await chat.send({ text: 'direct message', model: stubModel });
-  assert.equal(calls.prompts.length, 1);
-  assert.match(calls.prompts[0][1].text, /direct message/);
+  assert.equal(calls.startTurn.length, 1);
+  assert.match(calls.startTurn[0].message.text, /direct message/);
   assert.equal(chat.snapshot().current.queueHeld, false);
-  emit('session.execution.succeeded', {});
-  await settleUntil(() => calls.prompts.length === 2);
-  assert.equal(calls.prompts.length, 2);
-  assert.match(calls.prompts[1][1].text, /queued after direct/);
+  emit('turn.completed', { status: 'completed' });
+  await settleUntil(() => calls.startTurn.length === 2);
+  assert.equal(calls.startTurn.length, 2);
+  assert.match(calls.startTurn[1].message.text, /queued after direct/);
   await chat.stop();
 });
 
@@ -1716,18 +1385,17 @@ test('queue drain failure restores head and holds queue', async (t) => {
     ],
   });
   store.close();
-  const { adapter, calls } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls } = createChatHarness({ path, directory: dir, models: [stubModel] });
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
   await settleUntil(() => chat.snapshot().current.queueHeld === true);
-  assert.equal(calls.prompts.length, 0);
+  assert.equal(calls.startTurn.length, 0);
   assert.equal(chat.snapshot().current.queueHeld, true);
   assert.equal(chat.snapshot().current.queue[0].id, 'q1');
   assert.match(chat.snapshot().error, /available model/);
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(calls.prompts.length, 0);
+  assert.equal(calls.startTurn.length, 0);
   const check = new Store(path);
   assert.equal(check.load().records[0].queueHeld, true);
   assert.equal(check.load().records[0].queue[0].id, 'q1');
@@ -1752,18 +1420,16 @@ test('compaction terminal drains queued messages and blocks sendQueuedNow while 
       },
     ],
   });
-  const base = steerHarness();
-  const { calls } = base;
-  let listener;
   let compactInput;
-  base.adapter.connectEvents = async (fn) => {
-    listener = fn;
-    return { close() {} };
-  };
-  base.adapter.compact = async (session, inputID) => {
-    compactInput = inputID;
-  };
-  const chat = new Chat(base.adapter, path, dir);
+  const base = createChatHarness({
+    path,
+    directory: dir,
+    models: [stubModel],
+    compactHandler: async (input) => {
+      compactInput = input.inputId;
+    },
+  });
+  const { chat, calls, emit } = base;
   t.after(() => chat.close());
   await chat.init();
   await chat.refresh();
@@ -1771,36 +1437,31 @@ test('compaction terminal drains queued messages and blocks sendQueuedNow while 
   await settleUntil(() => Boolean(compactInput) && chat.snapshot().compaction?.status === 'running');
   const queued = await chat.send({ text: 'after compact', model: stubModel, mode: 'queue' });
   await assert.rejects(chat.sendQueuedNow(queued.id), /Wait for/);
-  listener({
-    type: 'session.compaction.started',
-    data: { sessionID: 'native', inputID: compactInput, reason: 'manual' },
-  });
-  listener({ type: 'session.compaction.ended', data: { sessionID: 'native', reason: 'manual' } });
+  emit('compaction.started', { reason: 'manual', inputId: compactInput });
+  emit('compaction.completed', { reason: 'manual', inputId: compactInput });
   await compaction;
-  await settleUntil(() => calls.prompts.length === 1);
-  assert.equal(calls.prompts.length, 1);
-  assert.match(calls.prompts[0][1].text, /after compact/);
+  await settleUntil(() => calls.startTurn.length === 1);
+  assert.equal(calls.startTurn.length, 1);
+  assert.match(calls.startTurn[0].message.text, /after compact/);
   assert.equal(chat.snapshot().current.queue.length, 0);
   await chat.stop();
 });
-
 test('automatic compaction blocks steering and queues instead', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls, emit } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls, emit } = createChatHarness({ path, directory: dir, models: [stubModel] });
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'start', model: stubModel });
-  emit('session.compaction.started', { reason: 'auto' });
+  emit('compaction.started', { reason: 'auto' });
   assert.equal(chat.snapshot().compaction.status, 'running');
   assert.equal(chat.snapshot().canSteer, false);
   const result = await chat.send({ text: 'during auto compact', model: stubModel, mode: 'steer' });
   assert.equal(result.queued, true);
-  assert.equal(calls.steers.length, 0);
+  assert.equal(calls.steer.length, 0);
   assert.equal(chat.snapshot().current.queue[0].text, 'during auto compact');
-  emit('session.compaction.ended', { reason: 'auto' });
+  emit('compaction.completed', { reason: 'auto' });
   assert.equal(chat.snapshot().canSteer, true);
   await chat.stop();
   chat.close();
@@ -1810,23 +1471,22 @@ test('editing a queued message blocks auto-drain until the edit is saved', async
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls, emit } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls, emit } = createChatHarness({ path, directory: dir, models: [stubModel] });
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'start', model: stubModel });
   const queued = await chat.send({ text: 'old text', model: stubModel, mode: 'queue' });
   const editing = chat.beginQueuedEdit(queued.id);
   assert.equal(editing.id, queued.id);
-  emit('session.execution.succeeded', {});
+  emit('turn.completed', { status: 'completed' });
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.startTurn.length, 1);
   assert.equal(chat.snapshot().current.queue.length, 1);
   chat.editQueued(queued.id, { text: 'new text', attachments: [] });
-  await settleUntil(() => calls.prompts.length === 2);
-  assert.equal(calls.prompts.length, 2);
-  assert.match(calls.prompts[1][1].text, /new text/);
-  assert.doesNotMatch(calls.prompts[1][1].text, /old text/);
+  await settleUntil(() => calls.startTurn.length === 2);
+  assert.equal(calls.startTurn.length, 2);
+  assert.match(calls.startTurn[1].message.text, /new text/);
+  assert.doesNotMatch(calls.startTurn[1].message.text, /old text/);
   await chat.stop();
   chat.close();
 });
@@ -1835,19 +1495,18 @@ test('cancelling a queued edit resumes drain with the original message', async (
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls, emit } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls, emit } = createChatHarness({ path, directory: dir, models: [stubModel] });
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'start', model: stubModel });
   const queued = await chat.send({ text: 'original', model: stubModel, mode: 'queue' });
   chat.beginQueuedEdit(queued.id);
-  emit('session.execution.succeeded', {});
+  emit('turn.completed', { status: 'completed' });
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.startTurn.length, 1);
   chat.cancelQueuedEdit();
-  await settleUntil(() => calls.prompts.length === 2);
-  assert.match(calls.prompts[1][1].text, /original/);
+  await settleUntil(() => calls.startTurn.length === 2);
+  assert.match(calls.startTurn[1].message.text, /original/);
   await chat.stop();
   chat.close();
 });
@@ -1856,8 +1515,7 @@ test('closing with a queued message does not drain after teardown', async (t) =>
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-queue-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const { adapter, calls } = steerHarness();
-  const chat = new Chat(adapter, path, dir);
+  const { chat, calls } = createChatHarness({ path, directory: dir, models: [stubModel] });
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'start', model: stubModel });
@@ -1865,7 +1523,7 @@ test('closing with a queued message does not drain after teardown', async (t) =>
   chat.finish(chat.run, 'stopped', 'GolemCode closed before this turn finished.');
   chat.close();
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.startTurn.length, 1);
 });
 
 test('failed direct send keeps a held queue paused', async (t) => {
@@ -1893,15 +1551,17 @@ test('failed direct send keeps a held queue paused', async (t) => {
     queue: [{ id: 'q1', text: 'held', attachments: [], selection: stubModel, created: 1 }],
   });
   store.close();
-  const { adapter, calls } = steerHarness();
-  adapter.prompt = async () => {
-    throw new Error('offline');
-  };
-  const chat = new Chat(adapter, path, dir);
+  const harness = createChatHarness({
+    path,
+    directory: dir,
+    models: [stubModel],
+    startTurnError: () => new Error('offline'),
+  });
+  const { chat, calls } = harness;
   await chat.init();
   await chat.refresh();
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(calls.prompts.length, 0);
+  assert.equal(calls.startTurn.length, 0);
   await assert.rejects(chat.send({ text: 'direct', model: stubModel }), /offline/);
   assert.equal(chat.snapshot().current.queueHeld, true);
   assert.equal(chat.snapshot().current.queue.length, 1);
@@ -1911,79 +1571,80 @@ test('failed direct send keeps a held queue paused', async (t) => {
   check.close();
   chat.close();
 });
-
 test('permission and form items record their creation timestamps', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const chat = new Chat(adapterStub, path, dir);
-  let listener;
-  chat.adapter.connectEvents = async (fn) => {
-    listener = fn;
-    return { close() {} };
-  };
+  const harness = createChatHarness({ path, directory: dir, models: [stubModel] });
+  const { chat, emit } = harness;
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'ask me', model: stubModel });
-  const event = (type, data, id, created) => listener({ type, id, created, data: { sessionID: 'native', ...data } });
-  event('permission.asked', { id: 'p1', action: 'shell', resources: ['ls'], save: [] }, 'p1e', 1200);
-  event('form.created', { form: { id: 'f1', sessionID: 'native', title: 'Question', fields: [] } }, 'f1e', 1300);
+  emit(
+    'permission.requested',
+    { request: { id: 'p1', name: 'shell', resources: ['ls'], save: [] } },
+    { id: 'p1e', created: 1200 },
+  );
+  emit(
+    'question.requested',
+    {
+      request: {
+        id: 'f1',
+        title: 'Question',
+        questions: [
+          {
+            id: 'q',
+            header: 'Q',
+            question: 'Q',
+            options: [],
+            multiSelect: false,
+            allowCustomAnswer: true,
+            required: true,
+          },
+        ],
+      },
+    },
+    { id: 'f1e', created: 1300 },
+  );
   const items = chat.snapshot().current.turns[0].items;
   assert.equal(items.find((item) => item.id === 'p1').created, 1200);
   assert.equal(items.find((item) => item.id === 'f1').created, 1300);
   chat.close();
 });
-
 test('forms store normalized questions, serialize answers, and decline unsupported requests', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const requests = [];
-  let listener;
-  const adapter = {
-    ...adapterStub,
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
-    },
-    async reply(...args) {
-      requests.push(args);
-    },
-  };
-  const chat = new Chat(adapter, path, dir);
-  const event = (type, data, id = crypto.randomUUID()) =>
-    listener({ type, id, data: { sessionID: 'native', ...data } });
+  const harness = createChatHarness({ path, directory: dir, models: [stubModel] });
+  const { chat, calls, emit } = harness;
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'ask', model: stubModel });
-
-  event('form.created', {
-    form: {
-      id: 'f1',
-      sessionID: 'native',
-      title: 'Questions',
-      fields: [
-        {
-          key: 'q0',
-          type: 'string',
-          title: 'Color',
-          description: 'Pick color',
-          custom: true,
-          options: [{ label: 'Red', description: 'Red', value: 'Red' }],
-        },
-        {
-          key: 'q1',
-          type: 'multiselect',
-          title: 'Extras',
-          options: [
-            { label: 'A', value: 'A' },
-            { label: 'B', value: 'B' },
-          ],
-          minItems: 1,
-        },
-      ],
+  const questions = [
+    {
+      id: 'q0',
+      header: 'Color',
+      question: 'Pick color',
+      options: [{ label: 'Red', description: 'Red', value: 'Red' }],
+      multiSelect: false,
+      allowCustomAnswer: true,
+      required: true,
     },
-  });
+    {
+      id: 'q1',
+      header: 'Extras',
+      question: 'Extras',
+      options: [
+        { label: 'A', description: 'A', value: 'A' },
+        { label: 'B', description: 'B', value: 'B' },
+      ],
+      multiSelect: true,
+      allowCustomAnswer: false,
+      required: true,
+      minSelections: 1,
+    },
+  ];
+  emit('question.requested', { request: { id: 'f1', title: 'Questions', questions } });
   let item = chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f1');
   assert.equal(item.status, 'pending');
   assert.equal(item.dismissible, true);
@@ -1993,27 +1654,34 @@ test('forms store normalized questions, serialize answers, and decline unsupport
   );
 
   await chat.reply({ id: 'f1', answer: { q0: 'Blue', q1: ['A', 'B'] } });
-  assert.deepEqual(requests.at(-1), ['native', 'form', 'f1', { q0: 'Blue', q1: ['A', 'B'] }]);
+  assert.equal(calls.respond.at(-1).requestId, 'f1');
+  assert.deepEqual(calls.respond.at(-1).answers, { q0: 'Blue', q1: ['A', 'B'] });
   item = chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f1');
   assert.equal(item.status, 'completed');
   assert.deepEqual(item.answer, { q0: 'Blue', q1: ['A', 'B'] });
 
-  event('form.created', {
-    form: {
-      id: 'f2',
-      sessionID: 'native',
-      title: 'Dismiss me',
-      fields: [{ key: 'q', type: 'string', title: 'Q', options: [] }],
-    },
-  });
+  emit('question.requested', { request: { id: 'f2', title: 'Dismiss me', questions: [{ ...questions[0], id: 'q' }] } });
   await chat.reply({ id: 'f2', answer: null });
-  assert.deepEqual(requests.at(-1), ['native', 'form', 'f2', null]);
+  assert.equal(calls.respond.at(-1).requestId, 'f2');
+  assert.equal(calls.respond.at(-1).answers, null);
   assert.equal(chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f2').status, 'declined');
 
-  event('form.created', {
-    form: { id: 'f3', sessionID: 'native', title: 'Bad', fields: [{ key: 'n', type: 'number' }] },
+  emit('question.requested', {
+    request: {
+      id: 'f3',
+      title: 'Bad',
+      questions: [],
+      error: "GolemCode can't show a number value. The question was declined.",
+    },
   });
-  event('form.created', { form: { id: 'f4', sessionID: 'native', title: 'Empty', fields: [] } });
+  emit('question.requested', {
+    request: {
+      id: 'f4',
+      title: 'Empty',
+      questions: [],
+      error: "GolemCode can't show an empty form. The question was declined.",
+    },
+  });
   await new Promise((resolve) => setTimeout(resolve, 0));
   const bad = chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f3');
   const empty = chat.snapshot().current.turns[0].items.find((entry) => entry.id === 'f4');
@@ -2021,8 +1689,7 @@ test('forms store normalized questions, serialize answers, and decline unsupport
   assert.match(bad.error, /number value/);
   assert.equal(empty.status, 'declined');
   assert.match(empty.error, /an empty form/);
-  assert.ok(requests.some((args) => args[2] === 'f3' && args[3] === null));
-  assert.ok(requests.some((args) => args[2] === 'f4' && args[3] === null));
+  assert.equal(calls.respond.length, 2);
 
   chat.close();
   const store = new Store(path);
@@ -2030,30 +1697,19 @@ test('forms store normalized questions, serialize answers, and decline unsupport
   assert.deepEqual(stored.answer, { q0: 'Blue', q1: ['A', 'B'] });
   store.close();
 });
-
 test('tool events persist normalized file changes without leaking metadata', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'chats.db');
-  const model = { providerID: 'test', id: 'demo' };
-  let listener;
-  const adapter = {
-    ...adapterStub,
-    async connectEvents(fn) {
-      listener = fn;
-      return { close() {} };
-    },
-  };
-  const chat = new Chat(adapter, path, dir);
-  const event = (type, data, id = crypto.randomUUID()) =>
-    listener({ type, id, data: { sessionID: 'native', ...data } });
+  const model = { providerID: 'test', id: 'demo', name: 'Demo', variants: [], images: false };
+  const harness = createChatHarness({ path, directory: dir, models: [model] });
+  const { chat, emit } = harness;
   await chat.init();
   await chat.refresh();
   await chat.send({ text: 'edit a file', model, attachments: [] });
-  event('session.execution.started', {});
-  event('session.tool.input.started', { id: 'e1', name: 'edit' });
-  event('session.tool.called', {
-    id: 'e1',
+  emit('tool.started', { toolId: 'tool:native:e1', name: 'edit' });
+  emit('tool.input', {
+    toolId: 'tool:native:e1',
     input: { filePath: 'sample.txt', oldString: 'old', newString: 'new' },
   });
   const entry = {
@@ -2063,8 +1719,8 @@ test('tool events persist normalized file changes without leaking metadata', asy
     deletions: 1,
     patch: '@@ -1 +1 @@\n-old\n+new\n',
   };
-  event('session.tool.success', {
-    id: 'e1',
+  emit('tool.completed', {
+    toolId: 'tool:native:e1',
     content: [{ type: 'text', text: 'Updated sample.txt' }],
     metadata: { secret: 'do-not-store', files: [entry], truncated: false },
   });
@@ -2080,13 +1736,143 @@ test('tool events persist normalized file changes without leaking metadata', asy
   ]);
   assert.equal(JSON.stringify(item).includes('secret'), false);
   assert.equal(JSON.stringify(item).includes('truncated'), false);
-  event('session.text.ended', { assistantMessageID: 'a', ordinal: 0, text: 'done' });
-  event('session.execution.succeeded', {});
+  emit('text.completed', { textId: 'a:0', text: 'done' });
+  emit('turn.completed', { status: 'completed' });
   chat.close();
 
-  const restored = new Chat(adapter, path, dir);
+  const restored = createChatHarness({ path, directory: dir, models: [model] }).chat;
   await restored.init();
   const restoredItem = restored.snapshot().current.turns[0].items.find((tool) => tool.id === 'tool:native:e1');
   assert.deepEqual(restoredItem.fileChanges, item.fileChanges);
   restored.close();
+});
+
+test('startTurn retries once when open/start reports provider.not_found and persists fresh native thread', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-retry-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const harness = createChatHarness({
+    path,
+    directory: dir,
+    models: [stubModel],
+    nextNativeId: (_input, count) => 'native-' + count,
+    startTurnError: (input) =>
+      input.nativeThreadId === 'native-1' ? providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'stale') : null,
+  });
+  const chat = harness.chat;
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'hi', model: stubModel });
+  assert.equal(harness.calls.openThread.length, 2);
+  assert.equal(harness.calls.startTurn.length, 2);
+  assert.equal(harness.calls.startTurn[0].nativeThreadId, 'native-1');
+  assert.equal(harness.calls.startTurn[1].nativeThreadId, 'native-2');
+  assert.equal(chat.snapshot().current.session, 'native-2');
+  assert.equal(chat.snapshot().current.providerThreads[0].nativeThreadId, 'native-2');
+  chat.close();
+});
+
+test('provider event stream loss fails active turn and clears pending requests', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-lost-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const harness = createChatHarness({ path, directory: dir, models: [stubModel] });
+  const { chat, calls, emit } = harness;
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'running', model: stubModel });
+  emit('permission.requested', { request: { id: 'p1', name: 'shell', resources: ['ls'], save: [] } });
+  emit('question.requested', {
+    request: {
+      id: 'f1',
+      title: 'Q',
+      questions: [
+        {
+          id: 'q',
+          header: 'Q',
+          question: 'Q',
+          options: [],
+          multiSelect: false,
+          allowCustomAnswer: true,
+          required: true,
+        },
+      ],
+    },
+  });
+  harness.lose(new Error('lost'));
+  await settleUntil(() => !chat.snapshot().busy);
+  const turn = chat.snapshot().current.turns[0];
+  assert.equal(turn.status, 'failed');
+  assert.equal(turn.error, 'The provider event stream disconnected. Review the partial reply and try again.');
+  assert.equal(turn.items.find((item) => item.id === 'p1').status, 'stopped');
+  assert.equal(turn.items.find((item) => item.id === 'f1').status, 'stopped');
+  assert.equal(calls.stop.length, 1);
+  chat.close();
+});
+
+test('steer rejection maps provider.request_gone to queued follow-up', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-gone-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const harness = createChatHarness({ path, directory: dir, models: [stubModel] });
+  const { chat, calls } = harness;
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  harness.state.steerError = () => providerError(PROVIDER_ERROR_CODES.REQUEST_GONE, 'gone');
+  const result = await chat.send({ text: 'later steer', model: stubModel, mode: 'steer' });
+  assert.equal(result.queued, true);
+  assert.equal(calls.steer.length, 1);
+  assert.equal(
+    chat.snapshot().current.turns[0].items.some((item) => item.kind === 'steer'),
+    false,
+  );
+  assert.equal(chat.snapshot().current.queue.length, 1);
+  assert.equal(chat.snapshot().current.queue[0].text, 'later steer');
+  chat.close();
+});
+
+test('compact missing thread and busy thread show generic provider copy', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-copy-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const model = { ...stubModel, variants: [] };
+  seed(path, {
+    current: 'existing',
+    records: [{ id: 'existing', directory: dir, title: 'Existing', updated: 1, session: 'native', turns: [] }],
+  });
+  const harness = createChatHarness({ path, directory: dir, models: [model] });
+  const chat = harness.chat;
+  await chat.init();
+  await chat.refresh();
+  harness.state.compactError = providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'missing');
+  await assert.rejects(
+    chat.compact(model),
+    /The provider could not find this session\. Start a new chat to continue\./,
+  );
+  harness.state.compactError = providerError(PROVIDER_ERROR_CODES.THREAD_BUSY, 'busy');
+  await assert.rejects(chat.compact(model), /This chat is still running\. Try again shortly\./);
+  chat.close();
+});
+
+test('steerable requires provider steering capability', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-steer-cap-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const harness = createChatHarness({
+    path,
+    directory: dir,
+    models: [stubModel],
+    capabilities: { steering: false },
+  });
+  const { chat, calls } = harness;
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'start', model: stubModel });
+  assert.equal(chat.snapshot().canSteer, false);
+  const result = await chat.send({ text: 'queued instead', model: stubModel, mode: 'steer' });
+  assert.equal(result.queued, true);
+  assert.equal(calls.steer.length, 0);
+  assert.equal(chat.snapshot().current.queue[0].text, 'queued instead');
+  chat.close();
 });
