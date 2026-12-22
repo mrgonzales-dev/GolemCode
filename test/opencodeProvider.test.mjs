@@ -15,6 +15,9 @@ function makeClient(overrides = {}) {
     select: [],
     setPermissions: [],
     prompt: [],
+    steer: [],
+    cancelInbox: [],
+    compact: [],
     stop: [],
     generateText: [],
     ensureMcpServer: [],
@@ -25,6 +28,7 @@ function makeClient(overrides = {}) {
     reply: [],
     close: [],
     streamClose: [],
+    configureBackgroundCompaction: [],
   };
   let onRaw;
   let onLost;
@@ -67,6 +71,15 @@ function makeClient(overrides = {}) {
       calls.prompt.push(args);
       return { data: { id: 'msg_1' } };
     },
+    async steer(...args) {
+      calls.steer.push(args);
+    },
+    async cancelInbox(...args) {
+      calls.cancelInbox.push(args);
+    },
+    async compact(...args) {
+      calls.compact.push(args);
+    },
     async stop(...args) {
       calls.stop.push(args);
     },
@@ -93,6 +106,9 @@ function makeClient(overrides = {}) {
     },
     async reply(...args) {
       calls.reply.push(args);
+    },
+    configureBackgroundCompaction(enabled) {
+      calls.configureBackgroundCompaction.push(enabled);
     },
     close() {
       calls.close.push(true);
@@ -635,4 +651,326 @@ test('isThreadActive and stop delegate to the low-level client and close closes 
   const activeClient = makeClient({ active: async () => true });
   const activeProvider = new OpenCodeProvider({ client: activeClient });
   assert.equal(await activeProvider.isThreadActive({ nativeThreadId: 'ses_2' }), true);
+});
+
+test('steer and cancelSteer delegate with steerId as inbox id', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+
+  await provider.steer({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    steerId: 'steer-1',
+    message: { text: 'more' },
+  });
+  assert.deepEqual(client.calls.steer, [['ses_1', 'steer-1', { text: 'more' }]]);
+
+  await provider.cancelSteer({ threadId: 'chat-1', nativeThreadId: 'ses_1', steerId: 'steer-1' });
+  assert.deepEqual(client.calls.cancelInbox, [['ses_1', 'steer-1']]);
+
+  const files = [{ name: 'a.png', mime: 'image/png', data: 'abc' }];
+  await provider.steer({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    steerId: 'steer-2',
+    message: { text: 'with file', files },
+  });
+  assert.deepEqual(client.calls.steer[1], ['ses_1', 'steer-2', { text: 'with file', files }]);
+});
+
+test('respond translates permission decisions and normalized question answers, including dismiss', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  await provider.connectEvents({ onEvent: () => {} });
+
+  const form = (id) => ({
+    id,
+    sessionID: 'ses_1',
+    title: 'Color',
+    fields: [{ key: 'q0', type: 'string', title: 'Color', options: [] }],
+  });
+  client.emit({ type: 'form.created', id: 'e1', data: { form: form('f1') } });
+  await provider.respond({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    requestId: 'f1',
+    answers: { q0: 'Blue' },
+  });
+  assert.deepEqual(client.calls.reply, [['ses_1', 'form', 'f1', { q0: 'Blue' }]]);
+  await provider.respond({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    requestId: 'f1',
+    answers: { q0: 'Green' },
+  });
+  assert.equal(client.calls.reply.length, 1);
+
+  client.emit({ type: 'form.created', id: 'e2', data: { form: form('f2') } });
+  await provider.respond({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    requestId: 'f2',
+    answers: null,
+  });
+  assert.deepEqual(client.calls.reply.at(-1), ['ses_1', 'form', 'f2', null]);
+
+  for (const [index, decision] of ['once', 'always', 'reject'].entries()) {
+    const id = `p${index + 1}`;
+    client.emit({
+      type: 'permission.asked',
+      id: `pe${index + 1}`,
+      data: { sessionID: 'ses_1', id, action: 'shell', resources: ['ls'], save: [] },
+    });
+    await provider.respond({
+      threadId: 'chat-1',
+      nativeThreadId: 'ses_1',
+      requestId: id,
+      decision,
+    });
+    assert.deepEqual(client.calls.reply.at(-1), ['ses_1', 'permission', id, decision]);
+  }
+});
+
+test('compact rejects active threads and selects the model before compacting', async () => {
+  const activeClient = makeClient({ active: async () => true });
+  const activeProvider = new OpenCodeProvider({ client: activeClient });
+  await activeProvider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  await assert.rejects(
+    activeProvider.compact({
+      threadId: 'chat-1',
+      nativeThreadId: 'ses_1',
+      inputId: 'msg_in',
+      selection,
+    }),
+    (error) => {
+      assert.equal(error.code, 'provider.thread_busy');
+      return true;
+    },
+  );
+  assert.equal(activeClient.calls.select.length, 0);
+  assert.equal(activeClient.calls.compact.length, 0);
+
+  const order = [];
+  const client = makeClient({
+    async select(...args) {
+      this.calls.select.push(args);
+      order.push('select');
+    },
+    async compact(...args) {
+      this.calls.compact.push(args);
+      order.push('compact');
+    },
+  });
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  await provider.compact({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    inputId: 'msg_in',
+    selection,
+  });
+  assert.deepEqual(client.calls.active, ['ses_1']);
+  assert.deepEqual(client.calls.select, [['ses_1', selection]]);
+  assert.deepEqual(client.calls.compact, [['ses_1', 'msg_in']]);
+  assert.deepEqual(order, ['select', 'compact']);
+});
+
+test('forkThread registers the forked thread mapping and removeThread unregisters it', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  const events = [];
+  await provider.connectEvents({ onEvent: (event) => events.push(event) });
+
+  const forked = await provider.forkThread({
+    sourceThreadId: 'chat-1',
+    sourceNativeThreadId: 'ses_1',
+    before: 'msg_1',
+    targetThreadId: 'chat-fork',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  assert.deepEqual(forked, { nativeThreadId: 'ses_fork' });
+  assert.deepEqual(client.calls.fork, [['ses_1', { before: 'msg_1' }]]);
+  assert.equal(provider.threadToNative.get('chat-fork'), 'ses_fork');
+
+  client.emit({
+    type: 'session.text.delta',
+    id: 'fork-1',
+    data: { sessionID: 'ses_fork', assistantMessageID: 'a', ordinal: 0, delta: 'forked' },
+  });
+  assert.equal(events.at(-1).threadId, 'chat-fork');
+
+  await provider.removeThread({ threadId: 'chat-fork', nativeThreadId: 'ses_fork' });
+  assert.deepEqual(client.calls.remove, [['ses_fork']]);
+  assert.equal(provider.threadToNative.has('chat-fork'), false);
+  assert.equal(provider.nativeToThread.has('ses_fork'), false);
+
+  client.emit({
+    type: 'session.text.delta',
+    id: 'fork-2',
+    data: { sessionID: 'ses_fork', assistantMessageID: 'a', ordinal: 0, delta: 'after remove' },
+  });
+  await tick();
+  await tick();
+  assert.equal(
+    events.some((event) => event.id === 'fork-2'),
+    false,
+  );
+
+  const missing = makeClient({
+    async remove(...args) {
+      this.calls.remove.push(args);
+      throw Object.assign(new Error('OpenCode returned HTTP 404.'), { status: 404 });
+    },
+  });
+  const missingProvider = new OpenCodeProvider({ client: missing });
+  await missingProvider.removeThread({ threadId: 'chat-missing', nativeThreadId: 'ses_missing' });
+  assert.deepEqual(missing.calls.remove, [['ses_missing']]);
+  assert.equal(missingProvider.threadToNative.has('chat-missing'), false);
+});
+
+test('generateText forwards selection and timeout; MCP and background compaction settings delegate', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  const generated = await provider.generateText({
+    directory: '/w',
+    selection,
+    prompt: 'summarize',
+    timeoutMs: 1234,
+  });
+  assert.equal(generated, 'generated');
+  assert.deepEqual(client.calls.generateText[0], [
+    { directory: '/w', model: selection, prompt: 'summarize', timeoutMs: 1234 },
+  ]);
+
+  await provider.removeMcpServer({ name: 'golem', directory: '/w' });
+  assert.deepEqual(client.calls.removeMcpServer[0], [{ name: 'golem', directory: '/w' }]);
+
+  provider.configureBackgroundCompaction(false);
+  assert.deepEqual(client.calls.configureBackgroundCompaction, [false]);
+});
+
+test('missing or foreign thread operations fail with neutral codes', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+
+  await assert.rejects(
+    provider.steer({
+      threadId: 'ghost',
+      nativeThreadId: 'ses_1',
+      steerId: 'steer-1',
+      message: { text: 'more' },
+    }),
+    (error) => error.code === 'provider.not_found',
+  );
+  await assert.rejects(
+    provider.steer({
+      threadId: 'chat-1',
+      nativeThreadId: 'ses_other',
+      steerId: 'steer-1',
+      message: { text: 'more' },
+    }),
+    (error) => error.code === 'provider.not_found',
+  );
+  await assert.rejects(
+    provider.cancelSteer({ threadId: 'chat-1', nativeThreadId: 'ses_other', steerId: 'steer-1' }),
+    (error) => error.code === 'provider.not_found',
+  );
+  await assert.rejects(
+    provider.forkThread({
+      sourceThreadId: 'ghost',
+      sourceNativeThreadId: 'ses_1',
+      before: null,
+      targetThreadId: 'chat-fork',
+      directory: '/w',
+      selection,
+      permission: 'supervised',
+    }),
+    (error) => error.code === 'provider.not_found',
+  );
+  await assert.rejects(
+    provider.compact({ threadId: 'ghost', inputId: 'msg_in', selection }),
+    (error) => error.code === 'provider.not_found',
+  );
+  await assert.rejects(
+    provider.removeThread({ threadId: 'chat-1', nativeThreadId: 'ses_other' }),
+    (error) => error.code === 'provider.not_found',
+  );
+  assert.equal(client.calls.steer.length, 0);
+  assert.equal(client.calls.cancelInbox.length, 0);
+  assert.equal(client.calls.fork.length, 0);
+  assert.equal(client.calls.remove.length, 0);
+
+  await provider.respond({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    requestId: 'missing',
+    decision: 'once',
+  });
+  assert.equal(client.calls.reply.length, 0);
+
+  const missingClient = makeClient({
+    async steer(...args) {
+      this.calls.steer.push(args);
+      throw Object.assign(new Error('OpenCode returned HTTP 404.'), { status: 404 });
+    },
+  });
+  const missingProvider = new OpenCodeProvider({ client: missingClient });
+  await missingProvider.openThread({
+    threadId: 'chat-2',
+    nativeThreadId: 'ses_2',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  await assert.rejects(
+    missingProvider.steer({
+      threadId: 'chat-2',
+      nativeThreadId: 'ses_2',
+      steerId: 'steer-1',
+      message: { text: 'more' },
+    }),
+    (error) => error.code === 'provider.not_found',
+  );
 });

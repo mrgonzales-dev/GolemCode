@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PROVIDER_ERROR_CODES, providerError } from '../contracts.mjs';
 import { OpenCode } from './adapter.mjs';
 import {
+  mapOpenCodeAnswers,
   mapOpenCodeEvent,
   mapOpenCodeForm,
   opencodeCapabilities,
@@ -27,6 +28,14 @@ function isRootOnlyEvent(type) {
 function messageIdOf(admitted) {
   const id = admitted?.data?.id ?? admitted?.id;
   return typeof id === 'string' ? id : null;
+}
+
+function notFoundError() {
+  return providerError(PROVIDER_ERROR_CODES.NOT_FOUND, MISSING_SESSION);
+}
+
+function mapNotFound(error) {
+  return error?.status === 404 ? notFoundError() : error;
 }
 
 function sessionOfEvent(event) {
@@ -117,6 +126,163 @@ export class OpenCodeProvider {
 
   async isThreadActive({ nativeThreadId } = {}) {
     return Boolean(await this.client.active(nativeThreadId));
+  }
+
+  resolveThreadNative(threadId, nativeThreadId, { allowUnregistered = false } = {}) {
+    if (!nativeThreadId) {
+      const mapped = threadId ? this.threadToNative.get(threadId) : undefined;
+      if (!mapped) throw notFoundError();
+      return mapped;
+    }
+    if (threadId) {
+      const mappedByThread = this.threadToNative.get(threadId);
+      const mappedByNative = this.nativeToThread.get(nativeThreadId);
+      if (mappedByThread && mappedByThread !== nativeThreadId) throw notFoundError();
+      if (mappedByNative && mappedByNative !== threadId) throw notFoundError();
+      if (!mappedByThread && !mappedByNative) {
+        if (!allowUnregistered) throw notFoundError();
+        this.registerThread(threadId, nativeThreadId);
+      }
+    }
+    return nativeThreadId;
+  }
+
+  async steer({ threadId, nativeThreadId, steerId, message } = {}) {
+    const native = this.resolveThreadNative(threadId, nativeThreadId);
+    const files = message?.files ?? [];
+    const body = {
+      text: message?.text ?? '',
+      ...(files.length ? { files } : {}),
+    };
+    try {
+      await this.client.steer(native, steerId, body);
+    } catch (error) {
+      throw mapNotFound(error);
+    }
+  }
+
+  async cancelSteer({ threadId, nativeThreadId, steerId } = {}) {
+    const native = this.resolveThreadNative(threadId, nativeThreadId);
+    try {
+      await this.client.cancelInbox(native, steerId);
+    } catch (error) {
+      throw mapNotFound(error);
+    }
+  }
+
+  async compact({ threadId, nativeThreadId, inputId, selection } = {}) {
+    const native = this.resolveThreadNative(threadId, nativeThreadId, { allowUnregistered: true });
+    try {
+      if (await this.isThreadActive({ nativeThreadId: native })) {
+        throw providerError(PROVIDER_ERROR_CODES.THREAD_BUSY, 'This chat is still running. Try again shortly.');
+      }
+      await this.client.select(native, selection);
+      await this.client.compact(native, inputId);
+    } catch (error) {
+      throw mapNotFound(error);
+    }
+  }
+
+  async respond({ threadId, requestId, decision, answers } = {}) {
+    if (requestId === undefined || requestId === null) return;
+    const pending = this.pending.get(requestId);
+    if (!pending) return;
+    if (threadId && pending.threadId && pending.threadId !== threadId) throw notFoundError();
+    let value;
+    let kind;
+    if (pending.kind === 'permission') {
+      kind = 'permission';
+      value = ['once', 'always', 'reject'].includes(decision) ? decision : 'reject';
+    } else if (pending.kind === 'question') {
+      kind = 'form';
+      value = answers == null ? null : mapOpenCodeAnswers(pending.form, answers);
+    } else {
+      return;
+    }
+    try {
+      await this.client.reply(pending.nativeThreadId, kind, requestId, value);
+    } catch (error) {
+      this.pending.delete(requestId);
+      throw mapNotFound(error);
+    }
+    this.pending.delete(requestId);
+  }
+
+  async forkThread({ sourceThreadId, sourceNativeThreadId, before, targetThreadId } = {}) {
+    const sourceNative = this.resolveThreadNative(sourceThreadId, sourceNativeThreadId, {
+      allowUnregistered: true,
+    });
+    let forked;
+    try {
+      forked = await this.client.fork(sourceNative, { before });
+    } catch (error) {
+      throw mapNotFound(error);
+    }
+    if (targetThreadId) this.registerThread(targetThreadId, forked);
+    return { nativeThreadId: forked };
+  }
+
+  async removeThread({ threadId, nativeThreadId } = {}) {
+    const mappedByThread = threadId ? this.threadToNative.get(threadId) : undefined;
+    const mappedByNative = nativeThreadId ? this.nativeToThread.get(nativeThreadId) : undefined;
+    if (threadId && mappedByThread && nativeThreadId && mappedByThread !== nativeThreadId) {
+      throw notFoundError();
+    }
+    if (nativeThreadId && mappedByNative && threadId && mappedByNative !== threadId) {
+      throw notFoundError();
+    }
+    const native = nativeThreadId || mappedByThread;
+    if (!native) throw notFoundError();
+    try {
+      await this.client.remove(native);
+    } catch (error) {
+      if (error?.status !== 404) throw error;
+    }
+    const ownerThread = this.nativeToThread.get(native) ?? threadId;
+    const nativeIds = new Set([native]);
+    if (ownerThread) {
+      for (const [sessionID, mappedThread] of this.nativeToThread) {
+        if (mappedThread === ownerThread) nativeIds.add(sessionID);
+      }
+      if (this.threadToNative.get(ownerThread) === native) this.threadToNative.delete(ownerThread);
+    }
+    for (const [mappedThread, mappedNative] of this.threadToNative) {
+      if (mappedNative === native) this.threadToNative.delete(mappedThread);
+    }
+    for (const sessionID of nativeIds) {
+      this.nativeToThread.delete(sessionID);
+      this.pendingEvents.delete(sessionID);
+      this.parentLookups.delete(sessionID);
+    }
+    for (const [requestId, request] of this.pending) {
+      if (nativeIds.has(request.nativeThreadId)) this.pending.delete(requestId);
+    }
+  }
+
+  async generateText({ directory, selection, prompt, timeoutMs } = {}) {
+    try {
+      return await this.client.generateText({
+        directory,
+        model: selection,
+        prompt,
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      });
+    } catch (error) {
+      throw mapNotFound(error);
+    }
+  }
+
+  async removeMcpServer({ name, directory } = {}) {
+    try {
+      await this.client.removeMcpServer({ name, directory });
+    } catch (error) {
+      if (error?.status === 404) return;
+      throw error;
+    }
+  }
+
+  configureBackgroundCompaction(enabled) {
+    this.client.configureBackgroundCompaction?.(enabled);
   }
 
   close() {
@@ -235,12 +401,12 @@ export class OpenCodeProvider {
     if (rootSession && sessionID !== rootSession && isRootOnlyEvent(raw.type)) return;
     const data = raw.data ?? {};
     if (raw.type === 'permission.asked' && data.id !== undefined) {
-      this.pending.set(data.id, { kind: 'permission', nativeThreadId: sessionID });
+      this.pending.set(data.id, { kind: 'permission', threadId, nativeThreadId: sessionID });
     } else if (raw.type === 'form.created' && data.form?.id !== undefined) {
       const mapped = mapOpenCodeForm(data.form);
       const supported = 'questions' in mapped && mapped.questions.length > 0;
       if (supported) {
-        this.pending.set(data.form.id, { kind: 'question', nativeThreadId: sessionID, form: data.form });
+        this.pending.set(data.form.id, { kind: 'question', threadId, nativeThreadId: sessionID, form: data.form });
       } else {
         this.pending.delete(data.form.id);
         this.declineForm(sessionID, data.form.id);
