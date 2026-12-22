@@ -31,10 +31,10 @@ import { prepareAttachments } from './attachments.mjs';
 import { applyRunEvent } from './events.mjs';
 import { PERMISSION_LEVELS, normalizePermissionLevel, permissionLevel } from './permissions.mjs';
 import {
-  activateProviderThread,
   activeProviderThread,
-  createProviderThreadRecord,
+  buildProviderHandoff,
   hydrateProviderThreads,
+  selectProviderThreadForTurn,
   setProviderThreadNative,
 } from './providerThreads.mjs';
 import {
@@ -822,19 +822,6 @@ export class Chat {
     return sendMessage(this, input);
   }
 
-  ensureProviderThreadForTurn(chat, selection) {
-    hydrateProviderThreads(chat);
-    const active = activeProviderThread(chat);
-    if (active && active.instanceId === selectionInstanceId(selection)) return active;
-    const thread = createProviderThreadRecord(chat.id, selection, {
-      permission: permissionLevel(chat.permission ?? 'full-access'),
-      directory: chat.directory,
-    });
-    chat.providerThreads.push(thread);
-    activateProviderThread(chat, thread, null);
-    return thread;
-  }
-
   async startTurn(
     { entry, selection, prompt, files, names, context, media = [], handoff, injection },
     chat = this.activeRecord(),
@@ -845,11 +832,13 @@ export class Chat {
       chat.queueHeld = false;
       this.persistChat(chat);
     }
-    const providerThread = this.ensureProviderThreadForTurn(chat, selection);
+    const { providerThread, switched } = selectProviderThreadForTurn(chat, selection, chat.directory);
     const permission = permissionLevel(chat.permission ?? 'full-access');
     providerThread.selection = selection;
     providerThread.permission = permission;
     providerThread.updated = Date.now();
+    const providerHandoff = switched ? buildProviderHandoff(chat) : null;
+    this.persistChat(chat);
     const turn = {
       id: randomUUID(),
       text: prompt,
@@ -884,6 +873,7 @@ export class Chat {
       accepted: false,
       promptMessageId: null,
       providerThread,
+      providerHandoff,
       providerCapabilities: this.providerCapabilities(selection),
     };
     this.setCompaction(chat, undefined);
@@ -916,11 +906,13 @@ export class Chat {
         }
         nativeThreadId = opened.nativeThreadId;
         setProviderThreadNative(chat, providerThread, nativeThreadId);
+        this.persistChat(chat);
       };
       if (!nativeThreadId) await openNative();
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
-      const userText = [handoff, prompt, context].filter(Boolean).join('\n\n') || 'See attached image.';
+      const userText =
+        [handoff, providerHandoff, prompt, context].filter(Boolean).join('\n\n') || 'See attached image.';
       const runStart = async () => {
         if (run.lost) throw run.lost;
         if (run.cancelled) throw new Error('Send stopped.');

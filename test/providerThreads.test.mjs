@@ -3,11 +3,14 @@ import { test } from 'node:test';
 import {
   activateProviderThread,
   activeProviderThread,
+  buildProviderHandoff,
   createProviderThreadRecord,
   hydrateProviderThreads,
   legacyProviderThreadId,
+  selectProviderThreadForTurn,
   setProviderThreadNative,
 } from '../src/engine/chat/providerThreads.mjs';
+import { SUMMARY_CONTEXT_MAX_CHARS } from '../src/engine/chat/summary.mjs';
 
 test('legacy session hydrates one OpenCode provider thread and syncs active session alias', () => {
   const record = {
@@ -97,4 +100,89 @@ test('setProviderThreadNative updates active session alias only for the active t
   setProviderThreadNative(record, first, 'native-a');
   assert.equal(first.nativeThreadId, 'native-a');
   assert.equal(record.session, 'native-a');
+});
+
+test('selectProviderThreadForTurn reuses same instance with compatible directory and switches otherwise', () => {
+  const record = {
+    id: 'c6',
+    permission: 'supervised',
+    providerThreads: [],
+    activeProviderThreadId: null,
+  };
+  const firstSelection = { instanceId: 'opencode', providerID: 'test', id: 'a' };
+  const initial = selectProviderThreadForTurn(record, firstSelection, '/w');
+  assert.equal(initial.switched, false);
+  assert.equal(initial.previous, null);
+  assert.equal(initial.providerThread.instanceId, 'opencode');
+  assert.equal(record.session, null);
+
+  activateProviderThread(record, initial.providerThread, 'native-a');
+  const reused = selectProviderThreadForTurn(record, { instanceId: 'opencode', providerID: 'test', id: 'b' }, '/w');
+  assert.equal(reused.switched, false);
+  assert.equal(reused.providerThread, initial.providerThread);
+  assert.equal(reused.previous, null);
+
+  const missingDirectory = selectProviderThreadForTurn(
+    { ...record, providerThreads: [{ ...initial.providerThread, directory: undefined }] },
+    { instanceId: 'opencode', providerID: 'test', id: 'c' },
+    '/other',
+  );
+  assert.equal(missingDirectory.switched, false);
+  assert.equal(missingDirectory.providerThread.id, initial.providerThread.id);
+
+  const differentDirectory = selectProviderThreadForTurn(
+    record,
+    { instanceId: 'opencode', providerID: 'test', id: 'd' },
+    '/other',
+  );
+  assert.equal(differentDirectory.switched, true);
+  assert.equal(differentDirectory.previous, initial.providerThread);
+  assert.notEqual(differentDirectory.providerThread.id, initial.providerThread.id);
+  assert.equal(record.session, null);
+
+  const switched = selectProviderThreadForTurn(record, { instanceId: 'codex', providerID: 'codex', id: 'gpt-6' }, '/w');
+  assert.equal(switched.switched, true);
+  assert.equal(switched.previous.id, differentDirectory.providerThread.id);
+  assert.equal(switched.providerThread.instanceId, 'codex');
+  assert.equal(record.activeProviderThreadId, switched.providerThread.id);
+  assert.equal(record.providerThreads.length, 3);
+});
+
+test('buildProviderHandoff returns null without context and bounded context with prior turns', () => {
+  assert.equal(buildProviderHandoff({ id: 'c7', turns: [] }), null);
+  const record = {
+    id: 'c8',
+    title: 'Work',
+    turns: [
+      {
+        id: 't1',
+        text: 'first request',
+        attachments: [],
+        status: 'completed',
+        items: [{ id: 'a', kind: 'text', text: 'first answer' }],
+      },
+    ],
+  };
+  const handoff = buildProviderHandoff(record);
+  assert.match(
+    handoff,
+    /^Continue this conversation in a new provider session\. Use this prior GolemCode thread context and do not repeat completed work\.\n\n/,
+  );
+  assert.match(handoff, /first request/);
+  assert.match(handoff, /first answer/);
+
+  const longRecord = {
+    id: 'c9',
+    title: 'Long',
+    turns: Array.from({ length: 20 }, (_, index) => ({
+      id: 't' + index,
+      text: 'request ' + index + ' ' + 'x'.repeat(1200),
+      attachments: [],
+      status: 'completed',
+      items: [{ id: 'i' + index, kind: 'text', text: 'answer ' + index + ' ' + 'y'.repeat(2000) }],
+    })),
+  };
+  const bounded = buildProviderHandoff(longRecord);
+  assert.ok(bounded.length <= 120 + SUMMARY_CONTEXT_MAX_CHARS);
+  assert.match(bounded, /earlier turns omitted/);
 });

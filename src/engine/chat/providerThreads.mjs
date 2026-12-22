@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_PROVIDER_INSTANCE, selectionInstanceId } from '../providers/contracts.mjs';
 import { permissionLevel } from './permissions.mjs';
+import { buildSessionSummaryContext, hasSessionSummaryContext } from './summary.mjs';
 
 export function legacyProviderThreadId(chatId) {
   return 'legacy:' + chatId;
@@ -70,4 +71,37 @@ export function setProviderThreadNative(record, thread, nativeThreadId) {
   thread.updated = Date.now();
   if (record.activeProviderThreadId === thread.id) record.session = nativeThreadId;
   return thread;
+}
+
+export function selectProviderThreadForTurn(record, selection, directory) {
+  hydrateProviderThreads(record);
+  const active = activeProviderThread(record);
+  if (
+    active &&
+    active.instanceId === selectionInstanceId(selection) &&
+    (!active.directory || active.directory === directory)
+  ) {
+    return { providerThread: active, switched: false, previous: null };
+  }
+  const providerThread = createProviderThreadRecord(record.id, selection, {
+    permission: record.permission ?? 'full-access',
+    directory,
+  });
+  record.providerThreads.push(providerThread);
+  activateProviderThread(record, providerThread, null);
+  return {
+    providerThread,
+    switched: Boolean(active),
+    previous: active ?? null,
+  };
+}
+
+export function buildProviderHandoff(record, { agents = [] } = {}) {
+  if (!record || !hasSessionSummaryContext(record, { agents })) return null;
+  const context = buildSessionSummaryContext(record, { agents });
+  if (!context || !context.trim()) return null;
+  return (
+    'Continue this conversation in a new provider session. Use this prior GolemCode thread context and do not repeat completed work.\n\n' +
+    context
+  );
 }
