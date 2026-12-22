@@ -114,6 +114,21 @@ export class Store {
     const queued = this.db.prepare(
       'SELECT id, text, attachments, selection, created FROM queued_messages WHERE chat_id = ? ORDER BY position',
     );
+    const providerThreads = this.db.prepare(
+      'SELECT * FROM provider_threads WHERE chat_id = ? ORDER BY created ASC, rowid ASC',
+    );
+    const hydrateProviderThread = (entry) => ({
+      id: entry.id,
+      chatId: entry.chat_id,
+      instanceId: entry.instance_id,
+      driver: entry.driver,
+      nativeThreadId: entry.native_thread_id ?? null,
+      selection: entry.selection ? JSON.parse(entry.selection) : null,
+      permission: entry.permission ?? null,
+      status: entry.status ?? 'idle',
+      created: entry.created,
+      updated: entry.updated,
+    });
     const hydrateRow = (row) => {
       const project = projectsById.get(row.project_id);
       const record = {
@@ -134,6 +149,10 @@ export class Store {
         record.parentId = row.parent_chat_id;
       }
       if (row.session !== null) record.session = row.session;
+      record.providerThreads = providerThreads.all(row.id).map(hydrateProviderThread);
+      if (row.active_provider_thread_id !== null && row.active_provider_thread_id !== undefined) {
+        record.activeProviderThreadId = row.active_provider_thread_id;
+      }
       if (row.origin !== null && row.origin !== undefined) record.origin = row.origin;
       if (row.selection !== null) record.selection = JSON.parse(row.selection);
       if (row.permission !== null) record.permission = row.permission;
@@ -158,6 +177,9 @@ export class Store {
         if (turn.finished !== null) hydrated.finished = turn.finished;
         if (turn.error !== null) hydrated.error = turn.error;
         if (turn.images !== null && turn.images !== undefined) hydrated.images = JSON.parse(turn.images);
+        if (turn.provider_thread_id !== null && turn.provider_thread_id !== undefined) {
+          hydrated.providerThreadId = turn.provider_thread_id;
+        }
         return hydrated;
       });
       return record;
@@ -205,43 +227,94 @@ export class Store {
     const directory = project.workspaceRoot;
     const titleSource =
       chat.titleSource === 'initial' || chat.titleSource === 'generated' ? chat.titleSource : 'manual';
-    this.db
-      .prepare(
-        `INSERT INTO chats (id, project_id, directory, title, title_source, summary, summary_updated, updated, created, parent_chat_id, session, selection, permission, queue_held, origin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           project_id = excluded.project_id,
-           directory = excluded.directory,
-           title = excluded.title,
-           title_source = excluded.title_source,
-           summary = excluded.summary,
-           summary_updated = excluded.summary_updated,
-           updated = excluded.updated,
-           created = excluded.created,
-           parent_chat_id = excluded.parent_chat_id,
-           session = excluded.session,
-           selection = excluded.selection,
-           permission = excluded.permission,
-           queue_held = excluded.queue_held,
-           origin = excluded.origin`,
-      )
-      .run(
-        chat.id,
-        project.id,
-        directory,
-        chat.title,
-        titleSource,
-        typeof chat.summary === 'string' && chat.summary ? chat.summary : null,
-        Number.isFinite(chat.summaryUpdated) ? chat.summaryUpdated : null,
-        chat.updated,
-        chat.created ?? chat.updated ?? Date.now(),
-        chat.parentId ?? null,
-        chat.session ?? null,
-        chat.selection ? JSON.stringify(chat.selection) : null,
-        chat.permission ?? null,
-        chat.queueHeld ? 1 : 0,
-        chat.origin ?? null,
-      );
+    this.db.exec('SAVEPOINT write_chat');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO chats (id, project_id, directory, title, title_source, summary, summary_updated, updated, created, parent_chat_id, session, selection, permission, queue_held, origin, active_provider_thread_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             project_id = excluded.project_id,
+             directory = excluded.directory,
+             title = excluded.title,
+             title_source = excluded.title_source,
+             summary = excluded.summary,
+             summary_updated = excluded.summary_updated,
+             updated = excluded.updated,
+             created = excluded.created,
+             parent_chat_id = excluded.parent_chat_id,
+             session = excluded.session,
+             selection = excluded.selection,
+             permission = excluded.permission,
+             queue_held = excluded.queue_held,
+             origin = excluded.origin,
+             active_provider_thread_id = excluded.active_provider_thread_id`,
+        )
+        .run(
+          chat.id,
+          project.id,
+          directory,
+          chat.title,
+          titleSource,
+          typeof chat.summary === 'string' && chat.summary ? chat.summary : null,
+          Number.isFinite(chat.summaryUpdated) ? chat.summaryUpdated : null,
+          chat.updated,
+          chat.created ?? chat.updated ?? Date.now(),
+          chat.parentId ?? null,
+          chat.session ?? null,
+          chat.selection ? JSON.stringify(chat.selection) : null,
+          chat.permission ?? null,
+          chat.queueHeld ? 1 : 0,
+          chat.origin ?? null,
+          chat.activeProviderThreadId ?? null,
+        );
+      if (Array.isArray(chat.providerThreads)) {
+        const ids = chat.providerThreads.map((thread) => thread?.id).filter(Boolean);
+        if (ids.length) {
+          this.db
+            .prepare(`DELETE FROM provider_threads WHERE chat_id = ? AND id NOT IN (${ids.map(() => '?').join(', ')})`)
+            .run(chat.id, ...ids);
+        } else {
+          this.db.prepare('DELETE FROM provider_threads WHERE chat_id = ?').run(chat.id);
+        }
+        const upsert = this.db.prepare(
+          `INSERT INTO provider_threads (id, chat_id, instance_id, driver, native_thread_id, selection, permission, status, created, updated)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             chat_id = excluded.chat_id,
+             instance_id = excluded.instance_id,
+             driver = excluded.driver,
+             native_thread_id = excluded.native_thread_id,
+             selection = excluded.selection,
+             permission = excluded.permission,
+             status = excluded.status,
+             created = excluded.created,
+             updated = excluded.updated`,
+        );
+        for (const thread of chat.providerThreads) {
+          if (!thread?.id) continue;
+          const created = thread.created ?? chat.created ?? chat.updated ?? Date.now();
+          const updated = thread.updated ?? chat.updated ?? created;
+          upsert.run(
+            thread.id,
+            chat.id,
+            thread.instanceId ?? 'opencode',
+            thread.driver ?? thread.instanceId ?? 'opencode',
+            thread.nativeThreadId ?? null,
+            thread.selection ? JSON.stringify(thread.selection) : null,
+            thread.permission ?? null,
+            thread.status ?? 'idle',
+            created,
+            updated,
+          );
+        }
+      }
+      this.db.exec('RELEASE write_chat');
+    } catch (error) {
+      this.db.exec('ROLLBACK TO write_chat');
+      this.db.exec('RELEASE write_chat');
+      throw error;
+    }
   }
 
   saveChat(chat) {
@@ -340,8 +413,8 @@ export class Store {
   writeTurn(chatId, turn, position) {
     this.db
       .prepare(
-        `INSERT INTO turns (id, chat_id, position, text, attachments, images, status, model, created, finished, error, resume_attempts)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO turns (id, chat_id, position, text, attachments, images, status, model, created, finished, error, resume_attempts, provider_thread_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            chat_id = excluded.chat_id,
            position = excluded.position,
@@ -353,7 +426,8 @@ export class Store {
            created = excluded.created,
            finished = excluded.finished,
            error = excluded.error,
-           resume_attempts = excluded.resume_attempts`,
+           resume_attempts = excluded.resume_attempts,
+           provider_thread_id = excluded.provider_thread_id`,
       )
       .run(
         turn.id,
@@ -368,6 +442,7 @@ export class Store {
         turn.finished ?? null,
         turn.error ?? null,
         turn.resumeAttempts ?? 0,
+        turn.providerThreadId ?? null,
       );
     this.db.prepare('DELETE FROM items WHERE turn_id = ?').run(turn.id);
     (turn.items ?? []).forEach((item, index) => this.writeItem(turn.id, item, index));

@@ -112,6 +112,52 @@ function migrateV8(db) {
   db.exec('ALTER TABLE chats ADD COLUMN origin TEXT');
 }
 
+function migrateV9(db) {
+  db.exec(`
+    ALTER TABLE chats ADD COLUMN active_provider_thread_id TEXT;
+    CREATE TABLE provider_threads (
+      id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      instance_id TEXT NOT NULL,
+      driver TEXT NOT NULL,
+      native_thread_id TEXT,
+      selection TEXT,
+      permission TEXT,
+      status TEXT,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL
+    );
+    CREATE INDEX provider_threads_chat_id ON provider_threads(chat_id);
+    ALTER TABLE turns ADD COLUMN provider_thread_id TEXT;
+  `);
+  const insert = db.prepare(
+    `INSERT INTO provider_threads (id, chat_id, instance_id, driver, native_thread_id, selection, permission, status, created, updated)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const setActive = db.prepare('UPDATE chats SET active_provider_thread_id = ? WHERE id = ?');
+  const rows = db
+    .prepare('SELECT id, session, selection, permission, created, updated FROM chats WHERE session IS NOT NULL')
+    .all();
+  for (const row of rows) {
+    const id = randomUUID();
+    const created = row.created ?? row.updated ?? Date.now();
+    const updated = row.updated ?? row.created ?? Date.now();
+    insert.run(
+      id,
+      row.id,
+      'opencode',
+      'opencode',
+      row.session,
+      row.selection ?? null,
+      row.permission ?? null,
+      'idle',
+      created,
+      updated,
+    );
+    setActive.run(id, row.id);
+  }
+}
+
 export const MIGRATIONS = [
   `
   CREATE TABLE meta (
@@ -171,4 +217,5 @@ export const MIGRATIONS = [
   migrateV6,
   migrateV7,
   migrateV8,
+  migrateV9,
 ];

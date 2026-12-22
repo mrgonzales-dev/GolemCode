@@ -28,7 +28,7 @@ function addProject(store, workspaceRoot = '/w', title = 'Workspace', overrides 
   return project;
 }
 
-test('store creates schema v8, is private, and round-trips project and chat metadata', async (t) => {
+test('store creates schema v9, is private, and round-trips project and chat metadata', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
   const one = addProject(store, '/work/one', 'One', { updated: 10 });
@@ -62,7 +62,7 @@ test('store creates schema v8, is private, and round-trips project and chat meta
   const mode = (await stat(path)).mode & 0o777;
   assert.equal(mode, 0o600);
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 9);
   raw.close();
 
   store = new Store(path);
@@ -103,7 +103,7 @@ test('store creates schema v8, is private, and round-trips project and chat meta
   store.close();
 });
 
-test('schema v8 round-trips agent origin and omits it when unset', async (t) => {
+test('schema v9 round-trips agent origin and omits it when unset', async (t) => {
   const { path } = await tempDb(t);
   let store = new Store(path);
   const project = addProject(store, '/w');
@@ -128,7 +128,7 @@ test('schema v8 round-trips agent origin and omits it when unset', async (t) => 
   store.close();
 
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 9);
   raw.close();
 
   store = new Store(path);
@@ -492,7 +492,7 @@ test('project store supports upsert, soft delete, and active-root uniqueness', a
   reopened.close();
 });
 
-test('opening a v1 database upgrades to v8 without losing transcript', async (t) => {
+test('opening a v1 database upgrades to v9 without losing transcript', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -530,7 +530,7 @@ test('opening a v1 database upgrades to v8 without losing transcript', async (t)
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 9);
   check.close();
   const loaded = store.load();
   const record = loaded.records[0];
@@ -755,7 +755,7 @@ test('schema v4 saves agents as child chats and cascades parent delete', async (
   raw.close();
 });
 
-test('v3 database upgrades to v8 with parent, summary, image, title source, and origin columns', async (t) => {
+test('v3 database upgrades to v9 with parent, summary, image, title source, and origin columns', async (t) => {
   const { path } = await tempDb(t);
   const raw = new DatabaseSync(path);
   raw.exec(`
@@ -800,7 +800,7 @@ test('v3 database upgrades to v8 with parent, summary, image, title source, and 
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 9);
   const columns = check
     .prepare('PRAGMA table_info(chats)')
     .all()
@@ -817,5 +817,186 @@ test('v3 database upgrades to v8 with parent, summary, image, title source, and 
   assert.equal(loaded.records[0].id, 'c1');
   assert.equal(loaded.records[0].created, 7);
   assert.deepEqual(loaded.agents, []);
+  store.close();
+});
+
+test('provider threads round-trip, replace stale rows, and keep session alias', async (t) => {
+  const { path } = await tempDb(t);
+  let store = new Store(path);
+  const project = addProject(store, '/w');
+  const first = {
+    id: 'pt1',
+    chatId: 'a',
+    instanceId: 'opencode',
+    driver: 'opencode',
+    nativeThreadId: 'native-a',
+    selection: { providerID: 'p', id: 'm' },
+    permission: 'supervised',
+    status: 'active',
+    created: 10,
+    updated: 20,
+  };
+  const second = {
+    id: 'pt2',
+    chatId: 'a',
+    instanceId: 'codex',
+    driver: 'codex',
+    nativeThreadId: 'native-b',
+    selection: { instanceId: 'codex', providerID: 'codex', id: 'gpt-6' },
+    permission: 'full-access',
+    status: 'idle',
+    created: 30,
+    updated: 40,
+  };
+  store.saveChat({
+    id: 'a',
+    projectId: project.id,
+    directory: '/w',
+    title: 'A',
+    updated: 40,
+    session: 'native-b',
+    providerThreads: [first, second],
+    activeProviderThreadId: 'pt2',
+  });
+  store.close();
+
+  store = new Store(path);
+  const record = store.load().records[0];
+  assert.equal(record.session, 'native-b');
+  assert.equal(record.activeProviderThreadId, 'pt2');
+  assert.deepEqual(record.providerThreads, [first, second]);
+  store.saveChat({ ...record, providerThreads: [second], activeProviderThreadId: 'pt2' });
+  store.close();
+
+  store = new Store(path);
+  assert.deepEqual(store.load().records[0].providerThreads, [second]);
+  const raw = new DatabaseSync(path);
+  assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM provider_threads WHERE chat_id = ?').get('a').count, 1);
+  raw.close();
+  store.saveChat({ ...store.load().records[0], providerThreads: [], activeProviderThreadId: null, session: null });
+  store.close();
+
+  store = new Store(path);
+  const empty = store.load().records[0];
+  assert.deepEqual(empty.providerThreads, []);
+  assert.equal(empty.activeProviderThreadId, undefined);
+  store.close();
+});
+
+test('turn providerThreadId round-trips when set and is omitted when unset', async (t) => {
+  const { path } = await tempDb(t);
+  let store = new Store(path);
+  const project = addProject(store, '/w');
+  store.saveChat({ id: 'a', projectId: project.id, directory: '/w', title: 'A', updated: 1 });
+  store.saveTurn(
+    'a',
+    {
+      id: 't1',
+      text: 'first',
+      attachments: [],
+      status: 'completed',
+      created: 10,
+      providerThreadId: 'pt1',
+      items: [],
+    },
+    0,
+  );
+  store.saveTurn('a', { id: 't2', text: 'second', attachments: [], status: 'completed', created: 20, items: [] }, 1);
+  store.close();
+
+  store = new Store(path);
+  const [first, second] = store.load().records[0].turns;
+  assert.equal(first.providerThreadId, 'pt1');
+  assert.equal('providerThreadId' in second, false);
+  store.close();
+});
+
+test('v8 database upgrades to v9 and backfills provider threads for sessions', async (t) => {
+  const { path } = await tempDb(t);
+  const raw = new DatabaseSync(path);
+  raw.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL,
+      created INTEGER NOT NULL, updated INTEGER NOT NULL, deleted_at INTEGER
+    );
+    CREATE UNIQUE INDEX projects_active_root ON projects(workspace_root) WHERE deleted_at IS NULL;
+    CREATE TABLE chats (
+      id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+      directory TEXT NOT NULL, title TEXT NOT NULL, updated INTEGER NOT NULL,
+      session TEXT, selection TEXT, permission TEXT, queue_held INTEGER NOT NULL DEFAULT 0,
+      parent_chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE, created INTEGER NOT NULL DEFAULT 0,
+      summary TEXT, summary_updated INTEGER, title_source TEXT NOT NULL DEFAULT 'manual', origin TEXT
+    );
+    CREATE INDEX chats_project_id ON chats(project_id);
+    CREATE INDEX chats_parent_chat_id ON chats(parent_chat_id);
+    CREATE TABLE turns (
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL, status TEXT NOT NULL,
+      model TEXT, created INTEGER NOT NULL, finished INTEGER, error TEXT,
+      resume_attempts INTEGER NOT NULL DEFAULT 0, images TEXT
+    );
+    CREATE INDEX turns_chat_position ON turns(chat_id, position);
+    CREATE TABLE items (
+      turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, id TEXT NOT NULL,
+      position INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT, text TEXT, data TEXT NOT NULL,
+      PRIMARY KEY (turn_id, id)
+    );
+    CREATE INDEX items_turn_position ON items(turn_id, position);
+    CREATE TABLE queued_messages (
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL,
+      selection TEXT NOT NULL, created INTEGER NOT NULL
+    );
+    CREATE INDEX queued_messages_chat_position ON queued_messages(chat_id, position);
+    CREATE TABLE media (
+      id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL
+    );
+    INSERT INTO projects (id, title, workspace_root, created, updated) VALUES ('p1', 'Work', '/w', 1, 1);
+    INSERT INTO chats (id, project_id, directory, title, updated, created, session, selection, permission)
+      VALUES ('c1', 'p1', '/w', 'Old', 9, 5, 'ses_old', '{"providerID":"p","id":"m","variant":"high"}', 'ask');
+    INSERT INTO chats (id, project_id, directory, title, updated, created)
+      VALUES ('c2', 'p1', '/w', 'Fresh', 10, 6);
+    INSERT INTO meta (key, value) VALUES ('current_chat', 'c2');
+    INSERT INTO meta (key, value) VALUES ('current_project', 'p1');
+    PRAGMA user_version = 8;
+  `);
+  raw.close();
+
+  const store = new Store(path);
+  const check = new DatabaseSync(path);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 9);
+  const columns = check
+    .prepare('PRAGMA table_info(chats)')
+    .all()
+    .map((row) => row.name);
+  assert.ok(columns.includes('active_provider_thread_id'));
+  const turnColumns = check
+    .prepare('PRAGMA table_info(turns)')
+    .all()
+    .map((row) => row.name);
+  assert.ok(turnColumns.includes('provider_thread_id'));
+  assert.equal(check.prepare('SELECT COUNT(*) AS count FROM provider_threads').get().count, 1);
+  check.close();
+
+  const loaded = store.load();
+  const withSession = loaded.records.find((record) => record.id === 'c1');
+  const fresh = loaded.records.find((record) => record.id === 'c2');
+  assert.equal(withSession.session, 'ses_old');
+  assert.equal(withSession.providerThreads.length, 1);
+  const thread = withSession.providerThreads[0];
+  assert.equal(thread.chatId, 'c1');
+  assert.equal(thread.instanceId, 'opencode');
+  assert.equal(thread.driver, 'opencode');
+  assert.equal(thread.nativeThreadId, 'ses_old');
+  assert.deepEqual(thread.selection, { providerID: 'p', id: 'm', variant: 'high' });
+  assert.equal(thread.permission, 'ask');
+  assert.equal(thread.status, 'idle');
+  assert.equal(thread.created, 5);
+  assert.equal(thread.updated, 9);
+  assert.equal(withSession.activeProviderThreadId, thread.id);
+  assert.deepEqual(fresh.providerThreads, []);
+  assert.equal(fresh.activeProviderThreadId, undefined);
   store.close();
 });
