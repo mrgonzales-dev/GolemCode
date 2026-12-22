@@ -866,6 +866,7 @@ export function App() {
     await api.projects.newChat(projectId);
     const next = await api.snapshot();
     grid.setGridMode(false);
+    setEditorOpen(false);
     setSpawnMode(false);
     return next.current?.id ?? null;
   }
@@ -878,9 +879,11 @@ export function App() {
   function openSidebarChat(chatId, projectId) {
     sidebar.revealProject(projectId);
     if (sidebar.isNarrow) sidebar.closeOverlay();
+    setEditorOpen(false);
     void run(async () => {
       await api.open(chatId);
       grid.setGridMode(false);
+      requestAnimationFrame(() => editor.current?.focus());
     });
   }
 
