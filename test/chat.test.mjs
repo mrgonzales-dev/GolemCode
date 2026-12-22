@@ -3,10 +3,16 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { PERMISSION_LEVELS, prepareAttachments } from '../src/engine/chat/index.mjs';
+import { Chat, PERMISSION_LEVELS, prepareAttachments } from '../src/engine/chat/index.mjs';
+import { ProviderRegistry } from '../src/engine/providers/registry.mjs';
 import { readEvents, modelCatalog } from '../src/engine/providers/opencode/index.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
-import { PROVIDER_ERROR_CODES, createChatHarness, providerError } from './helpers/providerHarness.mjs';
+import {
+  PROVIDER_ERROR_CODES,
+  createChatHarness,
+  createProviderHarness,
+  providerError,
+} from './helpers/providerHarness.mjs';
 
 function seed(path, data) {
   const store = new Store(path);
@@ -847,6 +853,51 @@ test('manual compaction on the same session settles early events without writing
   assert.equal(chat.snapshot().current.session, 'native');
   chat.close();
 });
+
+test('manual compaction rejects a selection from another provider instance before sending a turn', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  const record = {
+    id: 'existing',
+    title: 'Existing',
+    updated: Date.now(),
+    directory: dir,
+    session: 'native',
+    turns: [],
+  };
+  seed(path, { current: record.id, records: [record] });
+  const opencode = createProviderHarness({
+    instanceId: 'opencode',
+    driver: 'opencode',
+    models: [{ ...stubModel }],
+  });
+  const other = createProviderHarness({
+    instanceId: 'other',
+    driver: 'other',
+    models: [{ id: 'other-demo', providerID: 'other', name: 'Other', variants: [], images: false }],
+  });
+  const registry = new ProviderRegistry([opencode.provider, other.provider]);
+  const chat = new Chat(registry, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  const otherModel = chat.snapshot().models.find((model) => model.id === 'other-demo');
+  assert.ok(otherModel);
+  assert.equal(otherModel.instanceId, 'other');
+
+  await assert.rejects(chat.compact(otherModel), /send a message with this model first/i);
+  assert.equal(opencode.calls.compact.length, 0);
+  assert.equal(other.calls.compact.length, 0);
+  assert.equal(opencode.calls.openThread.length, 0);
+  assert.equal(other.calls.openThread.length, 0);
+  assert.equal(opencode.calls.startTurn.length, 0);
+  assert.equal(other.calls.startTurn.length, 0);
+  assert.equal(chat.snapshot().compaction, undefined);
+  assert.equal(chat.snapshot().busy, false);
+  assert.equal(chat.snapshot().current.session, 'native');
+});
+
 test('auto compaction activity stays outside the transcript and clear preserves the old chat', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golemcode-compact-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

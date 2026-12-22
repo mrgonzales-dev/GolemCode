@@ -6,6 +6,8 @@ const COMPACTION_TIMEOUT = 120_000;
 const MISSING_SESSION = 'The provider could not find this session. Start a new chat to continue.';
 const BUSY = 'This chat is still running. Try again shortly.';
 const UNSUPPORTED = 'This provider does not support compaction.';
+const CROSS_PROVIDER =
+  'Send a message with this model first, or switch back to the current provider before compacting.';
 
 export async function compact(chat, model) {
   const chatRecord = chat.activeRecord();
@@ -16,6 +18,9 @@ export async function compact(chat, model) {
   const providerThread = activeProviderThread(chatRecord);
   if (!providerThread?.nativeThreadId) throw new Error('Send a message before compacting.');
   const { selection } = chat.resolveModel(model);
+  if ((providerThread.instanceId ?? selectionInstanceId(providerThread.selection)) !== selectionInstanceId(selection)) {
+    throw new Error(CROSS_PROVIDER);
+  }
   const capabilities = chat.providerCapabilities(selection);
   if (capabilities?.manualCompaction === false) throw new Error(UNSUPPORTED);
   const instanceId = providerThread.instanceId ?? selectionInstanceId(selection);
