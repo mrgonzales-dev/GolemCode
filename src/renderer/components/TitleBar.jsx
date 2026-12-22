@@ -1,4 +1,5 @@
 import { FileCode2, LayoutGrid, Minus, PanelLeft, Square, SquareMenu, X } from 'lucide-react';
+import { threadDetailsToggleState } from '../lib/rightPanel.js';
 import { IconButton } from './IconButton.jsx';
 
 export function TitleBar({
@@ -14,6 +15,8 @@ export function TitleBar({
   onMaximize,
   onClose,
 }) {
+  const threadDetailsToggle = threadDetailsToggleState({ rightPanelOpen, workspaceMode });
+
   return (
     <header
       className="titlebar"
@@ -56,9 +59,9 @@ export function TitleBar({
           label="Toggle thread details"
           aria-label="Toggle thread details panel"
           className="right-panel-toggle"
-          aria-pressed={rightPanelOpen}
+          aria-pressed={threadDetailsToggle.pressed}
           data-right-panel-toggle="true"
-          disabled={workspaceMode}
+          disabled={threadDetailsToggle.disabled}
           onClick={onToggleRightPanel}
         >
           <SquareMenu size={15} aria-hidden="true" />

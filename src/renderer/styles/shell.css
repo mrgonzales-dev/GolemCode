@@ -76,7 +76,7 @@
   height: 27px;
 }
 .workspace-toggle[aria-pressed='true'],
-.right-panel-toggle[aria-pressed='true'] {
+.right-panel-toggle[aria-pressed='true']:not(:disabled) {
   background: var(--hover);
   color: var(--primary);
 }
