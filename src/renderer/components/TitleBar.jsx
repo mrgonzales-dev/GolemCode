@@ -1,4 +1,4 @@
-import { LayoutGrid, Minus, PanelLeft, Square, SquareMenu, X } from 'lucide-react';
+import { FileCode2, LayoutGrid, Minus, PanelLeft, Square, SquareMenu, X } from 'lucide-react';
 import { IconButton } from './IconButton.jsx';
 
 export function TitleBar({
@@ -6,6 +6,8 @@ export function TitleBar({
   onToggleSidebar,
   rightPanelOpen,
   onToggleRightPanel,
+  editorOpen = false,
+  onToggleEditor,
   workspaceMode = false,
   onToggleWorkspace,
   onMinimize,
@@ -31,6 +33,17 @@ export function TitleBar({
         <span className="wordmark">GOLEM CODE</span>
       </div>
       <div className="titlebar-end">
+        <IconButton
+          label="Toggle code editor"
+          aria-label="Toggle code editor"
+          className="editor-toggle"
+          aria-pressed={editorOpen}
+          data-editor-toggle="true"
+          disabled={workspaceMode}
+          onClick={onToggleEditor}
+        >
+          <FileCode2 size={15} aria-hidden="true" />
+        </IconButton>
         <IconButton
           label="Toggle workspace overview (Ctrl/Cmd+Shift+G)"
           className="workspace-toggle"

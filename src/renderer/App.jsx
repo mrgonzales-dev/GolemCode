@@ -17,6 +17,7 @@ import { AgentBar } from './components/AgentBar.jsx';
 import { ComposerAttachments } from './components/Attachments.jsx';
 import { BrailleSpinner } from './components/BrailleSpinner.jsx';
 import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './components/ComposerVoice.jsx';
+import { EditorPane } from './components/editor/EditorPane.jsx';
 import { IconButton } from './components/IconButton.jsx';
 import { ModelPicker, modelKey } from './components/ModelPicker.jsx';
 import { ProjectSidebar } from './components/sidebar/ProjectSidebar.jsx';
@@ -34,6 +35,7 @@ import { TimelineMinimap } from './components/TimelineMinimap.jsx';
 import { TitleBar } from './components/TitleBar.jsx';
 import { WorkspaceView } from './components/WorkspaceView.jsx';
 import { TurnView } from './components/TurnView.jsx';
+import { useEditorOpenState } from './hooks/useEditorOpenState.js';
 import { useGridState } from './hooks/useGridState.js';
 import { useRightPanelState } from './hooks/useRightPanelState.js';
 import { useSidebarState } from './hooks/useSidebarState.js';
@@ -74,6 +76,8 @@ export function App() {
   const sidebar = useSidebarState();
   const rightPanel = useRightPanelState();
   const grid = useGridState();
+  const { editorOpen: editorOpenPreference, setEditorOpen } = useEditorOpenState();
+  const editorOpen = editorOpenPreference && !grid.gridMode;
   const sidebarRevealProject = sidebar.revealProject;
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -83,6 +87,7 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState('general');
   const [usageOpen, setUsageOpen] = useState(false);
   const [changesThread, setChangesThread] = useState(null);
+  const [editorRequest, setEditorRequest] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [currentTurn, setCurrentTurn] = useState(-1);
   const [showScrollToEnd, setShowScrollToEnd] = useState(false);
@@ -117,6 +122,7 @@ export function App() {
   const usageButton = useRef(null);
   const workspaceVoiceInsertRef = useRef(null);
   const sendRef = useRef(null);
+  const editorRequestId = useRef(0);
   const revealedInitial = useRef(false);
   const pinToBottom = useCallback(() => {
     const area = scroll.current;
@@ -357,6 +363,10 @@ export function App() {
   }, [state.currentProjectId, state.projects, sidebarRevealProject]);
 
   useEffect(() => {
+    if (grid.gridMode && editorOpenPreference) setEditorOpen(false);
+  }, [grid.gridMode, editorOpenPreference, setEditorOpen]);
+
+  useEffect(() => {
     if (!current || current.id === lastChat.current) return;
     voice.cancel();
     const previousChatId = lastChat.current;
@@ -382,7 +392,7 @@ export function App() {
     scrollingToEnd.current = false;
     hideScrollToEndPill();
     setCurrentTurn(-1);
-    editor.current?.focus();
+    if (!editorOpen) editor.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the chat id changes, not on every turn update
   }, [current?.id]);
 
@@ -874,6 +884,7 @@ export function App() {
     const next = !grid.gridMode;
     voice.cancel();
     if (next) {
+      setEditorOpen(false);
       if (state.selectedAgentId) void run(() => api.agents.select(null));
       setPickerOpen(false);
     }
@@ -888,10 +899,31 @@ export function App() {
     void run(async () => {
       if (state.currentProjectId !== projectId) await api.projects.open(projectId);
       voice.cancel();
+      setEditorOpen(false);
       if (state.selectedAgentId) await api.agents.select(null);
       setPickerOpen(false);
       grid.setGridMode(true);
     });
+  }
+
+  function openInEditor(path, options = {}) {
+    if (!path) return;
+    voice.cancel();
+    const id = ++editorRequestId.current;
+    grid.setGridMode(false);
+    setEditorOpen(true);
+    setEditorRequest({ id, path, line: options.line ?? null });
+  }
+
+  function toggleEditor() {
+    if (editorOpenPreference) {
+      setEditorOpen(false);
+      if (!grid.gridMode) requestAnimationFrame(() => editor.current?.focus());
+      return;
+    }
+    voice.cancel();
+    grid.setGridMode(false);
+    setEditorOpen(true);
   }
 
   async function openWorkspaceThread(id) {
@@ -1051,6 +1083,7 @@ export function App() {
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
         if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
           event.preventDefault();
+          if (editorOpen) return;
           if (!event.repeat && !settingsOpen) voice.toggle();
           return;
         }
@@ -1097,6 +1130,8 @@ export function App() {
         onToggleSidebar={sidebar.toggleSidebar}
         rightPanelOpen={rightPanel.rightPanelOpen}
         onToggleRightPanel={rightPanel.toggleRightPanel}
+        editorOpen={editorOpen}
+        onToggleEditor={toggleEditor}
         workspaceMode={grid.gridMode}
         onToggleWorkspace={toggleWorkspace}
         onMinimize={() => void api.window('minimize')}
@@ -1192,7 +1227,7 @@ export function App() {
             onClearSearchHistory={sidebar.clearSearchHistory}
           />
         )}
-        <div className={'chat-pane' + (grid.gridMode ? ' workspace-mode' : '')}>
+        <div className={'chat-pane' + (grid.gridMode ? ' workspace-mode' : '') + (editorOpen ? ' editor-open' : '')}>
           {grid.gridMode && (
             <WorkspaceView
               projectTitle={workspaceProject?.title ?? 'Workspace'}
@@ -1270,6 +1305,7 @@ export function App() {
                       turn={turn}
                       onReply={(input) => void run(() => api.reply(input))}
                       onError={setLocalError}
+                      onOpenFile={openInEditor}
                     />
                   ))}
                   <div aria-hidden="true" style={{ height: composerSpace }} />
@@ -1713,6 +1749,12 @@ export function App() {
               )}
             </div>
           </footer>
+          <EditorPane
+            open={editorOpen}
+            projectId={state.currentProjectId}
+            projectTitle={workspaceProject?.title ?? ''}
+            request={editorRequest}
+          />
         </div>
         <RightPanel
           open={!grid.gridMode && rightPanel.rightPanelOpen}

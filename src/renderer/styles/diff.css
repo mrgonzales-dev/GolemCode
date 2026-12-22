@@ -31,6 +31,17 @@
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 11.5px;
 }
+.tool-diff-path-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.tool-diff-path-button:hover,
+.tool-diff-path-button:focus-visible {
+  color: var(--primary);
+}
 .tool-diff-body {
   max-height: 360px;
   overflow: auto;

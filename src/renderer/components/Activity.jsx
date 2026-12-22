@@ -9,11 +9,11 @@ import { SteerMessage } from './SteerMessage.jsx';
 import { Thinking } from './Thinking.jsx';
 import { ToolCall } from './ToolCall.jsx';
 
-export function Activity({ item, reply, onError }) {
+export function Activity({ item, reply, onError, onOpenFile }) {
   if (item.kind === 'notice') return null;
   if (item.kind === 'text') return item.text && <Markdown text={item.text} onError={onError} />;
   if (item.kind === 'reasoning') return <Thinking item={item} onError={onError} />;
-  if (item.kind === 'tool') return <ToolCall item={item} />;
+  if (item.kind === 'tool') return <ToolCall item={item} onOpenFile={onOpenFile} />;
   if (item.kind === 'steer') return <SteerMessage item={item} />;
   if (item.kind === 'compaction') return <CompactionDivider item={item} />;
   if (item.kind === 'agent-poke') return <AgentPokeDivider item={item} onError={onError} />;

@@ -11,16 +11,27 @@ function DiffStat({ additions, deletions }) {
   );
 }
 
-export function ToolDiff({ diff, stat = true, showHead = true }) {
+export function ToolDiff({ diff, stat = true, showHead = true, onOpenFile, revealLine = 1 }) {
   return (
     <div className="tool-diff">
       {showHead && (
         <div className="tool-diff-head">
-          {diff.path && (
-            <span className="tool-diff-path" title={diff.path}>
-              {diff.path}
-            </span>
-          )}
+          {diff.path &&
+            (onOpenFile ? (
+              <button
+                type="button"
+                className="tool-diff-path tool-diff-path-button"
+                title={diff.path}
+                aria-label={`Open ${diff.path} in editor`}
+                onClick={() => onOpenFile(diff.path, { line: revealLine })}
+              >
+                {diff.path}
+              </button>
+            ) : (
+              <span className="tool-diff-path" title={diff.path}>
+                {diff.path}
+              </span>
+            ))}
           {stat && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
         </div>
       )}

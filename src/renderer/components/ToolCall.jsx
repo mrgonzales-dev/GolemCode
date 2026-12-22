@@ -13,7 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { DiffStat, ToolDiff } from './ToolDiff.jsx';
-import { toolDiff } from '../lib/toolDiff.js';
+import { diffRevealLine, toolDiff } from '../lib/toolDiff.js';
 
 const toolValue = (value) => {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -96,7 +96,7 @@ function ToolBlock({ label, value, error }) {
   );
 }
 
-export function ToolCall({ item }) {
+export function ToolCall({ item, onOpenFile }) {
   const [open, setOpen] = useState(false);
   const running = item.status === 'running';
   const diff = toolDiff(item);
@@ -137,7 +137,7 @@ export function ToolCall({ item }) {
       {open && hasDetail && (
         <div className="tool-detail">
           {diff ? (
-            <ToolDiff diff={diff} />
+            <ToolDiff diff={diff} onOpenFile={onOpenFile} revealLine={diff ? diffRevealLine(diff) : 1} />
           ) : (
             inputText !== undefined && <ToolBlock label={inputLabel} value={inputText} />
           )}

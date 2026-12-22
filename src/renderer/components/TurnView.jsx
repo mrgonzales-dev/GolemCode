@@ -34,7 +34,7 @@ function UserCopyButton({ text }) {
   );
 }
 
-export function TurnView({ turn, onReply, onError }) {
+export function TurnView({ turn, onReply, onError, onOpenFile }) {
   const assistantItems = turn.items.filter((item) => !(item.kind === 'compaction' && item.source === 'manual'));
   const injected = turn.items.some((item) => item.kind === 'agent-poke');
   const images = Array.isArray(turn.images) ? turn.images : [];
@@ -61,9 +61,9 @@ export function TurnView({ turn, onReply, onError }) {
       <div className="assistant-message" role="group" aria-label="Assistant reply">
         {blocks.map((block) =>
           block.type === 'fold' ? (
-            <TurnFold key={block.id} fold={block} onReply={onReply} onError={onError} />
+            <TurnFold key={block.id} fold={block} onReply={onReply} onError={onError} onOpenFile={onOpenFile} />
           ) : (
-            <Activity key={block.item.id} item={block.item} reply={onReply} onError={onError} />
+            <Activity key={block.item.id} item={block.item} reply={onReply} onError={onError} onOpenFile={onOpenFile} />
           ),
         )}
         {turn.status === 'running' &&

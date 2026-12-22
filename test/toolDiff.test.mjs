@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { toolDiff } from '../src/renderer/lib/toolDiff.js';
+import { diffRevealLine, toolDiff } from '../src/renderer/lib/toolDiff.js';
 
 const assertLineInvariants = (diff) => {
   for (const line of diff.lines) {
@@ -119,6 +119,47 @@ test('identical edits and empty writes return null', () => {
     null,
   );
   assert.equal(toolDiff({ name: 'write', status: 'completed', input: { filePath: 'a.txt', content: '' } }), null);
+});
+
+test('diffRevealLine picks the first added line number', () => {
+  const diff = toolDiff({
+    name: 'write',
+    status: 'completed',
+    input: { filePath: 'note.txt', content: 'a\nb\n' },
+  });
+  assert.equal(diffRevealLine(diff), 1);
+});
+
+test('diffRevealLine uses the first added line in an edit diff', () => {
+  const diff = toolDiff({
+    name: 'edit',
+    status: 'completed',
+    input: {
+      filePath: 'a.txt',
+      oldString: 'one\ntwo\nthree\nfour',
+      newString: 'one\n2\nthree\nfour',
+    },
+  });
+  assert.equal(diffRevealLine(diff), 2);
+});
+
+test('diffRevealLine falls back to the first numbered line for deletion-only diffs', () => {
+  const diff = {
+    lines: [
+      { type: 'hunk', oldLine: null, newLine: null, text: '@@ -4,3 +4,2 @@' },
+      { type: 'context', oldLine: 4, newLine: 7, text: 'context' },
+      { type: 'del', oldLine: 5, newLine: null, text: 'removed' },
+    ],
+  };
+  assert.equal(diffRevealLine(diff), 7);
+});
+
+test('diffRevealLine defaults to line 1 for missing or unnumbered diffs', () => {
+  assert.equal(diffRevealLine(null), 1);
+  assert.equal(diffRevealLine({}), 1);
+  assert.equal(diffRevealLine({ lines: [] }), 1);
+  assert.equal(diffRevealLine({ lines: [{ type: 'hunk', oldLine: null, newLine: null, text: '@@' }] }), 1);
+  assert.equal(diffRevealLine({ lines: [{ type: 'add', oldLine: null, newLine: '2', text: 'x' }] }), 1);
 });
 
 test('oversized edit middles fall back to all deletions then all additions', () => {
