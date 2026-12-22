@@ -1,28 +1,14 @@
 import assert from 'node:assert/strict';
-import {
-  chmod,
-  lstat,
-  mkdtemp,
-  mkdir,
-  readFile,
-  readlink,
-  readdir,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  EDITOR_CONFLICT_MESSAGE,
   EDITOR_OUTSIDE_MESSAGE,
   MAX_EDITOR_FILE_BYTES,
   currentWorkspaceRoot,
   listEditorDirectory,
   readEditorFile,
-  writeEditorFile,
 } from '../src/main/editorFiles.mjs';
 
 async function makeTempDir(t) {
@@ -110,65 +96,6 @@ test('readEditorFile detects binary and oversized files', async (t) => {
   assert.equal(large.kind, 'large');
   assert.equal(large.content, null);
   assert.equal(large.size, MAX_EDITOR_FILE_BYTES + 1);
-});
-
-test('writeEditorFile writes atomically, preserves mode, handles conflicts and errors', async (t) => {
-  const root = await makeTempDir(t);
-  const filePath = path.join(root, 'note.txt');
-  await writeFile(filePath, 'old');
-
-  const before = await stat(filePath);
-  await new Promise((resolve) => setTimeout(resolve, 15));
-  const result = await writeEditorFile(root, 'note.txt', 'new\r\nline', { expectedMtimeMs: before.mtimeMs });
-  assert.equal(result.path, 'note.txt');
-  assert.equal(result.size, Buffer.byteLength('new\r\nline'));
-  assert.equal(await readFile(filePath, 'utf8'), 'new\r\nline');
-  const after = await stat(filePath);
-  assert.equal(result.mtimeMs, after.mtimeMs);
-  assert.ok(after.mtimeMs > before.mtimeMs);
-  assert.deepEqual(
-    (await readdir(root)).filter((name) => name.endsWith('.tmp')),
-    [],
-  );
-
-  await chmod(filePath, 0o640);
-  await writeEditorFile(root, 'note.txt', 'mode');
-  assert.equal((await stat(filePath)).mode & 0o777, 0o640);
-
-  const realPath = path.join(root, 'real.txt');
-  const linkPath = path.join(root, 'link.txt');
-  await writeFile(realPath, 'before');
-  await symlink(realPath, linkPath);
-  const linkResult = await writeEditorFile(root, 'link.txt', 'after');
-  assert.equal(linkResult.path, 'real.txt');
-  assert.equal(await readFile(realPath, 'utf8'), 'after');
-  assert.ok((await lstat(linkPath)).isSymbolicLink());
-  assert.equal(await readlink(linkPath), realPath);
-
-  const current = await stat(filePath);
-  await assert.rejects(() => writeEditorFile(root, 'note.txt', 'clobber', { expectedMtimeMs: current.mtimeMs - 1 }), {
-    message: EDITOR_CONFLICT_MESSAGE,
-  });
-  assert.equal(await readFile(filePath, 'utf8'), 'mode');
-  await writeEditorFile(root, 'note.txt', 'forced', { expectedMtimeMs: null });
-  assert.equal(await readFile(filePath, 'utf8'), 'forced');
-
-  await assert.rejects(() => writeEditorFile(root, 'new.txt', 'content'), { message: 'File not found.' });
-  await assert.rejects(() => writeEditorFile(root, 'new.txt', 'content', { expectedMtimeMs: null }), {
-    message: 'File not found.',
-  });
-  assert.ok(!(await readdir(root)).includes('new.txt'));
-
-  await mkdir(path.join(root, 'folder'));
-  await assert.rejects(() => writeEditorFile(root, 'folder', 'content'), {
-    message: 'Only regular files can be opened.',
-  });
-  await assert.rejects(() => writeEditorFile(root, 'note.txt', 'a'.repeat(MAX_EDITOR_FILE_BYTES + 1)), {
-    message: 'This file is too large to save.',
-  });
-  await assert.rejects(() => writeEditorFile(path.join(root, 'missing-root'), 'note.txt', 'content'), {
-    message: 'Project folder is unavailable.',
-  });
 });
 
 test('listEditorDirectory sorts, filters, truncates, and rejects escapes', async (t) => {

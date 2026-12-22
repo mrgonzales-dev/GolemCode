@@ -38,3 +38,14 @@ test('threadDetailsToggleState is inactive and disabled in workspace view', () =
     disabled: true,
   });
 });
+
+test('threadDetailsToggleState is inactive and disabled in code viewer mode', () => {
+  assert.deepEqual(threadDetailsToggleState({ rightPanelOpen: true, workspaceMode: false, editorOpen: true }), {
+    pressed: false,
+    disabled: true,
+  });
+  assert.deepEqual(threadDetailsToggleState({ rightPanelOpen: false, workspaceMode: false, editorOpen: true }), {
+    pressed: false,
+    disabled: true,
+  });
+});

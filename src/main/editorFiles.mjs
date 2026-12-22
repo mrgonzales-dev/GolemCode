@@ -1,11 +1,9 @@
-import { randomUUID } from 'node:crypto';
-import { chmod, readFile, readdir, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MAX_EDITOR_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_EDITOR_DIRECTORY_ENTRIES = 500;
 export const EDITOR_IGNORED_NAMES = ['.git', 'node_modules', 'dist', 'out'];
-export const EDITOR_CONFLICT_MESSAGE = 'This file changed on disk since you opened it.';
 export const EDITOR_OUTSIDE_MESSAGE = 'That path is outside this project.';
 
 const PROJECT_UNAVAILABLE_MESSAGE = 'Project folder is unavailable.';
@@ -13,7 +11,6 @@ const FILE_NOT_FOUND_MESSAGE = 'File not found.';
 const DIRECTORY_NOT_FOUND_MESSAGE = 'Directory not found.';
 const NOT_A_DIRECTORY_MESSAGE = 'Not a directory.';
 const NOT_A_REGULAR_FILE_MESSAGE = 'Only regular files can be opened.';
-const FILE_TOO_LARGE_MESSAGE = 'This file is too large to save.';
 const NO_PROJECT_MESSAGE = 'Open a project first.';
 
 function isInsideRoot(realRoot, candidate) {
@@ -108,31 +105,6 @@ export async function readEditorFile(root, target) {
     size: info.size,
     mtimeMs: info.mtimeMs,
   };
-}
-
-export async function writeEditorFile(root, target, content, { expectedMtimeMs = null } = {}) {
-  if (typeof content !== 'string') throw new Error(FILE_TOO_LARGE_MESSAGE);
-  if (Buffer.byteLength(content, 'utf8') > MAX_EDITOR_FILE_BYTES) throw new Error(FILE_TOO_LARGE_MESSAGE);
-  const realRoot = await resolveRealRoot(root);
-  const { realTarget, relativePath } = await resolveTarget(realRoot, target, FILE_NOT_FOUND_MESSAGE);
-  const info = await stat(realTarget);
-  if (!info.isFile()) throw new Error(NOT_A_REGULAR_FILE_MESSAGE);
-  if (expectedMtimeMs !== null && info.mtimeMs !== expectedMtimeMs) {
-    throw new Error(EDITOR_CONFLICT_MESSAGE);
-  }
-  const directory = path.dirname(realTarget);
-  const tempPath = path.join(directory, `.${path.basename(realTarget)}.${randomUUID()}.tmp`);
-  const mode = info.mode & 0o777;
-  try {
-    await writeFile(tempPath, content, { encoding: 'utf8', mode, flag: 'wx' });
-    await chmod(tempPath, mode);
-    await rename(tempPath, realTarget);
-  } catch (error) {
-    await unlink(tempPath).catch(() => {});
-    throw error;
-  }
-  const next = await stat(realTarget);
-  return { path: relativePath, size: next.size, mtimeMs: next.mtimeMs };
 }
 
 export async function listEditorDirectory(root, target = '') {

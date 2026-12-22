@@ -100,13 +100,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.editor-tab-dirty {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--secondary);
-}
 .editor-tab-close {
   flex: none;
   width: 20px;

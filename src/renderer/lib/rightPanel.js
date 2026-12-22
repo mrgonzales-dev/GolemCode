@@ -4,8 +4,8 @@ export function parseRightPanelOpen(raw) {
   return raw === true || raw === 'true';
 }
 
-export function threadDetailsToggleState({ rightPanelOpen, workspaceMode }) {
-  const disabled = Boolean(workspaceMode);
+export function threadDetailsToggleState({ rightPanelOpen, workspaceMode, editorOpen = false }) {
+  const disabled = Boolean(workspaceMode || editorOpen);
   return {
     pressed: !disabled && Boolean(rightPanelOpen),
     disabled,

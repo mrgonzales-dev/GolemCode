@@ -16,7 +16,7 @@ export function EditorTabs({ tabs, activePath, onSelect, onClose, explorerOpen, 
         {tabs.map((tab) => {
           const active = tab.path === activePath;
           return (
-            <div key={tab.path} className={'editor-tab' + (active ? ' active' : '') + (tab.dirty ? ' dirty' : '')}>
+            <div key={tab.path} className={'editor-tab' + (active ? ' active' : '')}>
               <button
                 type="button"
                 role="tab"
@@ -25,9 +25,6 @@ export function EditorTabs({ tabs, activePath, onSelect, onClose, explorerOpen, 
                 title={tab.path}
                 onClick={() => onSelect(tab.path)}
               >
-                {tab.dirty && (
-                  <span className="editor-tab-dirty" role="img" aria-label="Unsaved changes" title="Unsaved changes" />
-                )}
                 <span className="editor-tab-name">{tab.name}</span>
               </button>
               <button

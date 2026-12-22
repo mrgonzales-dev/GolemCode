@@ -1,5 +1,3 @@
-export const EDITOR_CONFLICT_MESSAGE = 'This file changed on disk since you opened it.';
-
 const LANGUAGE_BY_EXTENSION = {
   js: 'JavaScript',
   jsx: 'JavaScript',
@@ -14,10 +12,6 @@ const LANGUAGE_BY_EXTENSION = {
   py: 'Python',
   rs: 'Rust',
 };
-
-export function isEditorConflict(error) {
-  return error?.message === EDITOR_CONFLICT_MESSAGE;
-}
 
 export function fileName(path) {
   if (typeof path !== 'string' || !path) return '';
@@ -40,12 +34,6 @@ export function splitEditorText(text) {
   return { text: normalized, eol };
 }
 
-export function joinEditorText(text, eol) {
-  const value = typeof text === 'string' ? text : '';
-  if (eol === '\r\n') return value.replace(/\n/g, '\r\n');
-  return value;
-}
-
 export function createEditorSession() {
   return { tabs: [], activePath: null };
 }
@@ -53,7 +41,7 @@ export function createEditorSession() {
 export function openEditorTab(session, { path, kind }) {
   const exists = session.tabs.some((tab) => tab.path === path);
   if (exists) return { ...session, activePath: path };
-  const tab = { path, name: fileName(path), kind, dirty: false };
+  const tab = { path, name: fileName(path), kind };
   return { ...session, tabs: [...session.tabs, tab], activePath: path };
 }
 
@@ -70,11 +58,6 @@ export function closeEditorTab(session, path) {
   if (session.activePath !== path) return { ...session, tabs };
   const next = tabs[Math.min(index, tabs.length - 1)]?.path ?? null;
   return { tabs, activePath: next };
-}
-
-export function setEditorTabDirty(session, path, dirty) {
-  const tabs = session.tabs.map((tab) => (tab.path === path ? { ...tab, dirty: Boolean(dirty) } : tab));
-  return { ...session, tabs };
 }
 
 export function activeEditorTab(session) {

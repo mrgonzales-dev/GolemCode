@@ -15,7 +15,7 @@ export function TitleBar({
   onMaximize,
   onClose,
 }) {
-  const threadDetailsToggle = threadDetailsToggleState({ rightPanelOpen, workspaceMode });
+  const threadDetailsToggle = threadDetailsToggleState({ rightPanelOpen, workspaceMode, editorOpen });
 
   return (
     <header
@@ -37,8 +37,8 @@ export function TitleBar({
       </div>
       <div className="titlebar-end">
         <IconButton
-          label="Toggle code editor"
-          aria-label="Toggle code editor"
+          label="Toggle code viewer"
+          aria-label="Toggle code viewer"
           className="editor-toggle"
           aria-pressed={editorOpen}
           data-editor-toggle="true"

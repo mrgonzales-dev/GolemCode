@@ -1,17 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { LanguageDescription, bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
+import { defaultKeymap } from '@codemirror/commands';
+import { LanguageDescription, bracketMatching } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState } from '@codemirror/state';
-import {
-  EditorView,
-  dropCursor,
-  highlightActiveLine,
-  highlightActiveLineGutter,
-  keymap,
-  lineNumbers,
-} from '@codemirror/view';
+import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { fileName } from '../../lib/editorModel.js';
 import { editorTheme } from './editorTheme.js';
 
@@ -22,22 +15,15 @@ function createEditorState({ text, entry, key, stateCache, handlersRef }) {
       lineNumbers(),
       highlightActiveLineGutter(),
       highlightActiveLine(),
-      history(),
-      dropCursor(),
       bracketMatching(),
-      indentOnInput(),
-      EditorState.tabSize.of(2),
-      indentUnit.of('  '),
-      keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+      EditorState.readOnly.of(true),
+      keymap.of([...defaultKeymap, ...searchKeymap]),
       search({ top: true }),
       EditorView.updateListener.of((update) => {
         const handlers = handlersRef.current;
         entry.state = update.state;
         stateCache.set(key, entry);
-        if (update.docChanged) {
-          handlers.onDirtyChange?.(update.state.doc.toString() !== (handlers.savedText ?? ''));
-        }
-        if (update.docChanged || update.selectionSet) {
+        if (update.selectionSet) {
           const head = update.state.selection.main.head;
           const line = update.state.doc.lineAt(head);
           handlers.onCursorChange?.({ line: line.number, column: head - line.from + 1 });
@@ -54,23 +40,21 @@ function createEditorState({ text, entry, key, stateCache, handlersRef }) {
 export function CodeEditor({
   documentKey,
   initialText,
-  savedText,
   revision,
   languagePath,
   reveal,
   stateCache,
   controllerRef,
-  onDirtyChange,
   onCursorChange,
 }) {
   const hostRef = useRef(null);
   const viewRef = useRef(null);
   const activeEntryRef = useRef(null);
-  const handlersRef = useRef({ savedText, onDirtyChange, onCursorChange });
+  const handlersRef = useRef({ onCursorChange });
 
   useEffect(() => {
-    handlersRef.current = { savedText, onDirtyChange, onCursorChange };
-  }, [savedText, onDirtyChange, onCursorChange]);
+    handlersRef.current = { onCursorChange };
+  }, [onCursorChange]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -98,7 +82,6 @@ export function CodeEditor({
     }
     if (controllerRef) {
       controllerRef.current = {
-        getText: () => view.state.doc.toString(),
         focus: () => view.focus(),
         requestMeasure: () => view.requestMeasure(),
       };
@@ -107,12 +90,6 @@ export function CodeEditor({
     const line = view.state.doc.lineAt(head);
     handlersRef.current.onCursorChange?.({ line: line.number, column: head - line.from + 1 });
   }, [documentKey, revision, initialText, stateCache, controllerRef]);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    handlersRef.current.onDirtyChange?.(view.state.doc.toString() !== savedText);
-  }, [savedText, documentKey, revision]);
 
   useEffect(() => {
     if (!languagePath) return undefined;

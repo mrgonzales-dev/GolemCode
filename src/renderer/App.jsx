@@ -74,7 +74,7 @@ export function App() {
     agentPoke: { enabled: true, autoStart: true },
   });
   const sidebar = useSidebarState();
-  const rightPanel = useRightPanelState();
+  const { rightPanelOpen, setRightPanelOpen, toggleRightPanel } = useRightPanelState();
   const grid = useGridState();
   const { editorOpen: editorOpenPreference, setEditorOpen } = useEditorOpenState();
   const editorOpen = editorOpenPreference && !grid.gridMode;
@@ -367,6 +367,10 @@ export function App() {
   }, [grid.gridMode, editorOpenPreference, setEditorOpen]);
 
   useEffect(() => {
+    if (editorOpen && rightPanelOpen) setRightPanelOpen(false);
+  }, [editorOpen, rightPanelOpen, setRightPanelOpen]);
+
+  useEffect(() => {
     if (!current || current.id === lastChat.current) return;
     voice.cancel();
     const previousChatId = lastChat.current;
@@ -648,7 +652,7 @@ export function App() {
         model: { id: selected.id, providerID: selected.providerID, instanceId: selected.instanceId, variant },
         attachments: files,
       });
-      rightPanel.setRightPanelOpen(true);
+      setRightPanelOpen(true);
       if (draftId) drafts.current.delete(draftId);
       const activeId = stateRef.current ? snapshotActiveId(stateRef.current) : current?.id;
       if (activeId === draftId) {
@@ -911,6 +915,7 @@ export function App() {
     voice.cancel();
     const id = ++editorRequestId.current;
     grid.setGridMode(false);
+    setRightPanelOpen(false);
     setEditorOpen(true);
     setEditorRequest({ id, path, line: options.line ?? null });
   }
@@ -923,6 +928,7 @@ export function App() {
     }
     voice.cancel();
     grid.setGridMode(false);
+    setRightPanelOpen(false);
     setEditorOpen(true);
   }
 
@@ -1128,8 +1134,8 @@ export function App() {
       <TitleBar
         sidebarVisible={sidebar.visible}
         onToggleSidebar={sidebar.toggleSidebar}
-        rightPanelOpen={rightPanel.rightPanelOpen}
-        onToggleRightPanel={rightPanel.toggleRightPanel}
+        rightPanelOpen={rightPanelOpen}
+        onToggleRightPanel={toggleRightPanel}
         editorOpen={editorOpen}
         onToggleEditor={toggleEditor}
         workspaceMode={grid.gridMode}
@@ -1757,7 +1763,7 @@ export function App() {
           />
         </div>
         <RightPanel
-          open={!grid.gridMode && rightPanel.rightPanelOpen}
+          open={!grid.gridMode && !editorOpen && rightPanelOpen}
           agents={state.agents ?? []}
           selectedAgentId={state.selectedAgentId ?? null}
           handoffAgentId={handoffAgentId}
