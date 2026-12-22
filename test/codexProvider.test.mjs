@@ -1092,6 +1092,7 @@ test('forkThread registers target mapping and removeThread deletes best effort',
         {
           method: 'item/agentMessage/delta',
           params: { threadId: 'forked-1', itemId: 'msg-9', delta: 'forked', emittedAtMs: 1 },
+          delayMs: 20,
         },
       ],
     },

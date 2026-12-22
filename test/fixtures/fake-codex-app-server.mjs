@@ -74,6 +74,9 @@ async function runAfterRequest(method) {
   for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue;
     if (entry.delayMs) await delay(entry.delayMs);
+    if (entry.exit) {
+      process.exit(Number.isInteger(entry.exitCode) ? entry.exitCode : 0);
+    }
     if (entry.serverRequest) {
       const request = entry.serverRequest;
       const frame = { jsonrpc: '2.0', id: request.id, method: request.method };
