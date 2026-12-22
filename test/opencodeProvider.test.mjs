@@ -399,6 +399,169 @@ test('connectEvents translates raw events with threadId and adopts child session
   assert.equal(client.calls.streamClose.length, 1);
 });
 
+test('child session root-only events are ignored while child tools, permissions and forms surface', async () => {
+  const client = makeClient({
+    async session(id) {
+      this.calls.session.push(id);
+      if (id === 'child-1') return { parentID: 'ses_1' };
+      return null;
+    },
+  });
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  const events = [];
+  await provider.connectEvents({ onEvent: (event) => events.push(event) });
+
+  client.emit({ type: 'session.created', id: 'sc-child', data: { sessionID: 'child-1' } });
+  client.emit({
+    type: 'session.text.delta',
+    id: 'child-text',
+    data: { sessionID: 'child-1', assistantMessageID: 'c', ordinal: 0, delta: 'leak' },
+  });
+  client.emit({
+    type: 'session.text.ended',
+    id: 'child-text-end',
+    data: { sessionID: 'child-1', assistantMessageID: 'c', ordinal: 0, text: 'leak' },
+  });
+  client.emit({
+    type: 'session.reasoning.delta',
+    id: 'child-reasoning',
+    data: { sessionID: 'child-1', assistantMessageID: 'cr', ordinal: 0, delta: 'leak' },
+  });
+  client.emit({ type: 'session.execution.succeeded', id: 'child-done', data: { sessionID: 'child-1' } });
+  client.emit({
+    type: 'session.execution.failed',
+    id: 'child-failed',
+    data: { sessionID: 'child-1', error: { message: 'child failed' } },
+  });
+  client.emit({ type: 'session.execution.interrupted', id: 'child-stopped', data: { sessionID: 'child-1' } });
+  client.emit({ type: 'session.inbox.delivered', id: 'child-steer', data: { sessionID: 'child-1', inboxID: 's1' } });
+  client.emit({
+    type: 'session.compaction.started',
+    id: 'child-compact',
+    data: { sessionID: 'child-1', reason: 'auto' },
+  });
+  client.emit({
+    type: 'session.tool.input.started',
+    id: 'child-tool',
+    data: { sessionID: 'child-1', id: 'call_1', name: 'read' },
+  });
+  client.emit({
+    type: 'permission.asked',
+    id: 'child-permission',
+    data: { sessionID: 'child-1', id: 'perm_1', action: 'shell', resources: ['ls'], save: [] },
+  });
+  client.emit({
+    type: 'form.created',
+    id: 'child-form',
+    data: {
+      form: {
+        id: 'form_1',
+        sessionID: 'child-1',
+        title: 'Child question',
+        fields: [{ key: 'q', type: 'string', title: 'Q', options: [] }],
+      },
+    },
+  });
+  client.emit({
+    type: 'session.text.delta',
+    id: 'root-text',
+    data: { sessionID: 'ses_1', assistantMessageID: 'r', ordinal: 0, delta: 'root' },
+  });
+  client.emit({ type: 'session.execution.succeeded', id: 'root-done', data: { sessionID: 'ses_1' } });
+  await tick();
+  await tick();
+
+  assert.deepEqual(
+    events.map((event) => event.id),
+    ['root-text', 'root-done', 'child-tool', 'child-permission', 'child-form'],
+  );
+  const byId = new Map(events.map((event) => [event.id, event]));
+  assert.equal(byId.get('root-done').type, 'turn.completed');
+  assert.equal(byId.get('root-done').status, 'completed');
+  assert.equal(byId.get('child-tool').threadId, 'chat-1');
+  assert.equal(byId.get('child-tool').toolId, 'tool:child-1:call_1');
+  assert.equal(byId.get('child-permission').type, 'permission.requested');
+  assert.equal(byId.get('child-permission').threadId, 'chat-1');
+  assert.equal(byId.get('child-form').type, 'question.requested');
+  assert.equal(byId.get('child-form').request.id, 'form_1');
+  assert.equal(byId.get('child-form').threadId, 'chat-1');
+});
+
+test('session.created parent adoption does not override explicit thread mappings', async () => {
+  const client = makeClient();
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-parent',
+    nativeThreadId: 'ses_parent',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  await provider.openThread({
+    threadId: 'chat-fork',
+    nativeThreadId: 'ses_fork',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  const events = [];
+  await provider.connectEvents({ onEvent: (event) => events.push(event) });
+
+  client.emit({ type: 'session.created', id: 'sc-fork', data: { sessionID: 'ses_fork', parentID: 'ses_parent' } });
+  client.emit({
+    type: 'session.text.delta',
+    id: 'fork-text',
+    data: { sessionID: 'ses_fork', assistantMessageID: 'f', ordinal: 0, delta: 'fork' },
+  });
+  client.emit({
+    type: 'session.text.delta',
+    id: 'parent-text',
+    data: { sessionID: 'ses_parent', assistantMessageID: 'p', ordinal: 0, delta: 'parent' },
+  });
+
+  // Re-registering the explicit mapping must not delete the parent thread's reverse mapping.
+  await provider.openThread({
+    threadId: 'chat-fork',
+    nativeThreadId: 'ses_fork',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  client.emit({ type: 'session.created', id: 'sc-child', data: { sessionID: 'child-parent', parentID: 'ses_parent' } });
+  client.emit({
+    type: 'session.text.delta',
+    id: 'child-text',
+    data: { sessionID: 'child-parent', assistantMessageID: 'c', ordinal: 0, delta: 'leak' },
+  });
+  client.emit({ type: 'session.execution.succeeded', id: 'child-done', data: { sessionID: 'child-parent' } });
+  client.emit({
+    type: 'session.tool.input.started',
+    id: 'child-tool',
+    data: { sessionID: 'child-parent', id: 'call_1', name: 'read' },
+  });
+  client.emit({
+    type: 'session.text.delta',
+    id: 'fork-text-2',
+    data: { sessionID: 'ses_fork', assistantMessageID: 'f2', ordinal: 0, delta: 'still fork' },
+  });
+
+  const byId = new Map(events.map((event) => [event.id, event]));
+  assert.equal(byId.get('fork-text').threadId, 'chat-fork');
+  assert.equal(byId.get('parent-text').threadId, 'chat-parent');
+  assert.equal(byId.get('fork-text-2').threadId, 'chat-fork');
+  assert.equal(byId.has('child-text'), false);
+  assert.equal(byId.has('child-done'), false);
+  assert.equal(byId.get('child-tool').threadId, 'chat-parent');
+  assert.equal(byId.get('child-tool').toolId, 'tool:child-parent:call_1');
+});
+
 test('unsupported forms are declined natively while supported forms are surfaced', async () => {
   const client = makeClient();
   const provider = new OpenCodeProvider({ client });

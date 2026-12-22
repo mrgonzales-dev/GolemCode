@@ -12,6 +12,17 @@ import {
 const MAX_PENDING_CHILD_EVENTS = 500;
 const MAX_CHILD_DEPTH = 5;
 const MISSING_SESSION = 'The provider could not find this session. Start a new chat to continue.';
+const ROOT_ONLY_EVENT_PREFIXES = [
+  'session.text.',
+  'session.reasoning.',
+  'session.execution.',
+  'session.inbox.',
+  'session.compaction.',
+];
+
+function isRootOnlyEvent(type) {
+  return ROOT_ONLY_EVENT_PREFIXES.some((prefix) => type.startsWith(prefix));
+}
 
 function messageIdOf(admitted) {
   const id = admitted?.data?.id ?? admitted?.id;
@@ -128,6 +139,7 @@ export class OpenCodeProvider {
 
   registerSession(sessionID, threadId) {
     if (!sessionID || !threadId) return;
+    if (this.nativeToThread.has(sessionID)) return;
     this.nativeToThread.set(sessionID, threadId);
   }
 
@@ -136,7 +148,9 @@ export class OpenCodeProvider {
     const sessionID = sessionOfEvent(raw);
     if (!sessionID) return;
     const type = raw.type;
+    const mappedThreadId = this.nativeToThread.get(sessionID);
     if (type === 'session.created') {
+      if (mappedThreadId) return;
       const data = raw.data ?? {};
       const parent = data.parentID ?? data.info?.parentID;
       if (typeof parent === 'string' && parent !== sessionID) {
@@ -144,14 +158,12 @@ export class OpenCodeProvider {
         if (parentThread) {
           this.registerSession(sessionID, parentThread);
           this.flushSession(sessionID, parentThread, onEvent);
+          return;
         }
-        return;
       }
     }
-    const threadId = this.nativeToThread.get(sessionID);
-    if (threadId) {
-      if (type === 'session.created') return;
-      this.emitRaw(sessionID, threadId, raw, onEvent);
+    if (mappedThreadId) {
+      this.emitRaw(sessionID, mappedThreadId, raw, onEvent);
       return;
     }
     let buffered = this.pendingEvents.get(sessionID);
@@ -206,7 +218,8 @@ export class OpenCodeProvider {
     }
     for (const sessionID of chain.reverse()) {
       this.registerSession(sessionID, reachedThreadId);
-      this.flushSession(sessionID, reachedThreadId, onEvent);
+      const threadId = this.nativeToThread.get(sessionID) ?? reachedThreadId;
+      this.flushSession(sessionID, threadId, onEvent);
     }
   }
 
@@ -218,6 +231,8 @@ export class OpenCodeProvider {
   }
 
   emitRaw(sessionID, threadId, raw, onEvent) {
+    const rootSession = this.threadToNative.get(threadId);
+    if (rootSession && sessionID !== rootSession && isRootOnlyEvent(raw.type)) return;
     const data = raw.data ?? {};
     if (raw.type === 'permission.asked' && data.id !== undefined) {
       this.pending.set(data.id, { kind: 'permission', nativeThreadId: sessionID });
