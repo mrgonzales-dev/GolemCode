@@ -745,6 +745,71 @@ test('respond translates permission decisions and normalized question answers, i
   }
 });
 
+test('respond retains pending request on transient reply failure and clears it on 404', async () => {
+  const replies = [];
+  const client = makeClient({
+    async reply(...args) {
+      replies.push(args);
+      if (replies.length === 1) throw new Error('network down');
+    },
+  });
+  const provider = new OpenCodeProvider({ client });
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  await provider.connectEvents({ onEvent: () => {} });
+  client.emit({
+    type: 'permission.asked',
+    id: 'pe1',
+    data: { sessionID: 'ses_1', id: 'p1', action: 'shell', resources: ['ls'], save: [] },
+  });
+
+  await assert.rejects(
+    provider.respond({ threadId: 'chat-1', nativeThreadId: 'ses_1', requestId: 'p1', decision: 'once' }),
+    /network down/,
+  );
+  await provider.respond({ threadId: 'chat-1', nativeThreadId: 'ses_1', requestId: 'p1', decision: 'once' });
+  assert.deepEqual(replies, [
+    ['ses_1', 'permission', 'p1', 'once'],
+    ['ses_1', 'permission', 'p1', 'once'],
+  ]);
+  await provider.respond({ threadId: 'chat-1', nativeThreadId: 'ses_1', requestId: 'p1', decision: 'once' });
+  assert.equal(replies.length, 2);
+
+  const goneReplies = [];
+  const missing = Object.assign(new Error('missing'), { status: 404 });
+  const goneClient = makeClient({
+    async reply(...args) {
+      goneReplies.push(args);
+      throw missing;
+    },
+  });
+  const goneProvider = new OpenCodeProvider({ client: goneClient });
+  await goneProvider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'ses_1',
+    directory: '/w',
+    selection,
+    permission: 'supervised',
+  });
+  await goneProvider.connectEvents({ onEvent: () => {} });
+  goneClient.emit({
+    type: 'permission.asked',
+    id: 'pe2',
+    data: { sessionID: 'ses_1', id: 'p2', action: 'shell', resources: ['ls'], save: [] },
+  });
+  await assert.rejects(
+    goneProvider.respond({ threadId: 'chat-1', nativeThreadId: 'ses_1', requestId: 'p2', decision: 'once' }),
+    (error) => error.code === 'provider.not_found',
+  );
+  await goneProvider.respond({ threadId: 'chat-1', nativeThreadId: 'ses_1', requestId: 'p2', decision: 'once' });
+  assert.equal(goneReplies.length, 1);
+});
+
 test('compact rejects active threads and selects the model before compacting', async () => {
   const activeClient = makeClient({ active: async () => true });
   const activeProvider = new OpenCodeProvider({ client: activeClient });

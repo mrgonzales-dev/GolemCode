@@ -202,7 +202,7 @@ export class OpenCodeProvider {
     try {
       await this.client.reply(pending.nativeThreadId, kind, requestId, value);
     } catch (error) {
-      this.pending.delete(requestId);
+      if (error?.status === 404) this.pending.delete(requestId);
       throw mapNotFound(error);
     }
     this.pending.delete(requestId);
