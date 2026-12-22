@@ -1,5 +1,5 @@
 export const PROVIDER_ALIASES = { 'opencode-go': 'opencode' };
-export const PROVIDER_LABELS = { opencode: 'OpenCode' };
+export const PROVIDER_LABELS = { opencode: 'OpenCode', codex: 'Codex' };
 
 export const providerGroup = (providerID) => PROVIDER_ALIASES[providerID] ?? providerID;
 

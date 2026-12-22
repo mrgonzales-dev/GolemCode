@@ -1340,7 +1340,8 @@ export function App() {
                 <div className="notice" role="status">
                   <CircleAlert size={15} />
                   <span>
-                    No models available. Run <code>opencode</code> and use <code>/connect</code> to connect a provider.
+                    No models available. Connect OpenCode with <code>opencode</code> → <code>/connect</code>, or sign in
+                    to Codex with <code>codex login</code>.
                   </span>
                   <button className="notice-action" type="button" onClick={() => void run(() => api.refresh())}>
                     Refresh

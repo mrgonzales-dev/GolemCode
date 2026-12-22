@@ -2,6 +2,12 @@ import { app, dialog, ipcMain, shell } from 'electron';
 import { externalUrl } from './links.mjs';
 import { pickFiles } from './files.mjs';
 
+function readyProviderVersion(providers, instanceId) {
+  const list = Array.isArray(providers) ? providers : [];
+  const provider = list.find((entry) => entry?.instanceId === instanceId && entry.status === 'ready');
+  return typeof provider?.version === 'string' && provider.version ? provider.version : null;
+}
+
 export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsage, trustedUrl }) {
   const handle = (name, action) => {
     ipcMain.handle(name, async (event, value) => {
@@ -65,11 +71,15 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('projects:new-chat', (projectId) => getChat().newChat(projectId));
   handle('projects:delete', (input) => getChat().deleteProject(input?.id, { force: input?.force === true }));
   handle('projects:open', (id) => getChat().openProject(id));
-  handle('app:info', () => ({
-    appVersion: app.getVersion(),
-    electronVersion: process.versions.electron,
-    opencodeVersion: getChat().version ?? null,
-  }));
+  handle('app:info', () => {
+    const providers = getChat().providers;
+    return {
+      appVersion: app.getVersion(),
+      electronVersion: process.versions.electron,
+      opencodeVersion: readyProviderVersion(providers, 'opencode'),
+      codexVersion: readyProviderVersion(providers, 'codex'),
+    };
+  });
   handle('usage:summary', (input) =>
     getUsage().summary(input && typeof input === 'object' && !Array.isArray(input) ? input : {}),
   );
