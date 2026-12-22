@@ -55,8 +55,7 @@ export function Markdown({ text, onError }) {
       const pending = Promise.resolve()
         .then(() => api.workspaceImage(path))
         .then((media) => {
-          const src =
-            media && media.mime && media.bytes ? bytesDataUrl(media.bytes, media.mime) : null;
+          const src = media && media.mime && media.bytes ? bytesDataUrl(media.bytes, media.mime) : null;
           const value = src
             ? { src, name: typeof media.name === 'string' && media.name ? media.name : basenameOf(path) }
             : null;
@@ -164,13 +163,7 @@ export function Markdown({ text, onError }) {
         }}
         dangerouslySetInnerHTML={{ __html: html }}
       />
-      {preview && (
-        <ImagePreviewDialog
-          images={preview.images}
-          index={preview.index}
-          onClose={() => setPreview(null)}
-        />
-      )}
+      {preview && <ImagePreviewDialog images={preview.images} index={preview.index} onClose={() => setPreview(null)} />}
     </>
   );
 }

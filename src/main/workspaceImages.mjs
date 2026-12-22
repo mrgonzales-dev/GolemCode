@@ -12,12 +12,7 @@ export const WORKSPACE_IMAGE_TOO_LARGE_MESSAGE = 'Image must be 10 MB or smaller
 export const WORKSPACE_IMAGE_UNSUPPORTED_MESSAGE = 'Only PNG, JPEG, GIF, and WebP images can be embedded.';
 
 export async function readWorkspaceImage(root, target, { maxBytes = MAX_WORKSPACE_IMAGE_BYTES } = {}) {
-  if (
-    typeof target !== 'string' ||
-    !target.trim() ||
-    target.length > MAX_PATH_LENGTH ||
-    target.includes('\0')
-  ) {
+  if (typeof target !== 'string' || !target.trim() || target.length > MAX_PATH_LENGTH || target.includes('\0')) {
     throw new Error(WORKSPACE_IMAGE_REQUIRED_MESSAGE);
   }
   const realRoot = await resolveWorkspaceRoot(root);

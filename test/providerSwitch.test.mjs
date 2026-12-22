@@ -109,7 +109,11 @@ test('queued message with another provider instance switches and hands off when 
   assert.equal(codex.calls.startTurn.length, 1);
   assert.equal(opencode.calls.startTurn.length, 1);
   assert.equal(codex.calls.startTurn[0].nativeThreadId, 'codex-native');
-  assert.ok(codex.calls.startTurn[0].message.text.startsWith(withRuntimeInstructions('Continue this conversation in a new provider session.')));
+  assert.ok(
+    codex.calls.startTurn[0].message.text.startsWith(
+      withRuntimeInstructions('Continue this conversation in a new provider session.'),
+    ),
+  );
   assert.match(codex.calls.startTurn[0].message.text, /first request/);
   assert.match(codex.calls.startTurn[0].message.text, /queued request/);
   assert.equal(chat.current.providerThreads.length, 2);
