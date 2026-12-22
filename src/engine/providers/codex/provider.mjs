@@ -7,20 +7,46 @@ import {
   codexTurnInput,
   resolveCodexBinary,
 } from './catalog.mjs';
-import { mapCodexNotification, mapCodexTurnCompleted } from './events.mjs';
+import {
+  codexPermissionReply,
+  codexUserInputResponse,
+  describeCodexServerRequest,
+  mapCodexNotification,
+  mapCodexTurnCompleted,
+} from './events.mjs';
 import { CodexRpc } from './rpc.mjs';
 
 const VERSION_PATTERN = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/;
 const NOT_FOUND_PATTERN = /not found|no rollout|unknown thread|no such thread|does not exist/i;
+const STEER_REJECTED_MESSAGE = 'This turn can no longer be steered.';
 const COMPLETED_TURN_LIMIT = 100;
 const ERROR_MESSAGE_LIMIT = 500;
+
+function createdFrom(params) {
+  for (const key of ['emittedAtMs', 'startedAtMs', 'completedAtMs']) {
+    if (Number.isFinite(params?.[key])) return params[key];
+  }
+  return undefined;
+}
+
+function boundedError(error, fallback = 'Codex request failed.') {
+  const message = error instanceof Error ? error.message : String(error ?? fallback);
+  return new Error((message || fallback).slice(0, ERROR_MESSAGE_LIMIT));
+}
 
 function threadError(error, fallback = 'Codex could not find this thread.') {
   if (error instanceof Error && NOT_FOUND_PATTERN.test(error.message)) {
     return providerError(PROVIDER_ERROR_CODES.NOT_FOUND, fallback);
   }
-  const message = error instanceof Error ? error.message : String(error ?? 'Codex request failed.');
-  return new Error(message.slice(0, ERROR_MESSAGE_LIMIT));
+  return boundedError(error);
+}
+
+function steerError(error) {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if ((error && typeof error === 'object' && error.code !== undefined) || /steer|active turn/i.test(message)) {
+    return providerError(PROVIDER_ERROR_CODES.REQUEST_GONE, STEER_REJECTED_MESSAGE);
+  }
+  return boundedError(error, 'Codex could not steer this turn.');
 }
 
 export class CodexProvider {
@@ -90,6 +116,10 @@ export class CodexProvider {
 
   handleNotification(method, params) {
     if (!params || typeof params !== 'object') return;
+    if (method === 'serverRequest/resolved') {
+      this.resolveServerRequest(params);
+      return;
+    }
     const nativeThreadId = typeof params.threadId === 'string' ? params.threadId : null;
     if (!nativeThreadId) return;
     const threadId = this.threadByNative.get(nativeThreadId);
@@ -104,8 +134,8 @@ export class CodexProvider {
     }
 
     if (method === 'turn/completed') {
-      const turnId = params.turn?.id;
-      if (typeof turnId === 'string' && turnId) {
+      const turnId = typeof params.turn?.id === 'string' ? params.turn.id : '';
+      if (turnId) {
         this.completedTurns.add(turnId);
         if (this.completedTurns.size > COMPLETED_TURN_LIMIT) {
           const oldest = this.completedTurns.values().next().value;
@@ -113,36 +143,135 @@ export class CodexProvider {
         }
         const active = this.activeTurns.get(nativeThreadId);
         if (!active || active.turnId === turnId) this.activeTurns.delete(nativeThreadId);
+      } else {
+        this.activeTurns.delete(nativeThreadId);
       }
       const compaction = this.compactions.get(nativeThreadId);
       this.compactions.delete(nativeThreadId);
-      if (compaction) {
-        const created = [params.emittedAtMs, params.startedAtMs, params.completedAtMs].find((value) =>
-          Number.isFinite(value),
-        );
-        this.emitEvent({
-          type: 'compaction.completed',
-          threadId,
-          ...(created === undefined ? {} : { created }),
-          reason: compaction.reason ?? 'manual',
-          ...(compaction.inputId ? { inputId: compaction.inputId } : {}),
-        });
-      }
       const turnEvent = mapCodexTurnCompleted(params.turn, { threadId, compaction });
+      if (compaction) {
+        const created = createdFrom(params);
+        const reason = compaction.reason ?? 'manual';
+        if (params.turn?.status === 'failed' || params.turn?.status === 'interrupted') {
+          this.emitEvent({
+            type: 'compaction.failed',
+            threadId,
+            ...(created === undefined ? {} : { created }),
+            reason,
+            ...(compaction.inputId ? { inputId: compaction.inputId } : {}),
+            error: {
+              message:
+                turnEvent?.error?.message ||
+                (params.turn?.status === 'interrupted'
+                  ? 'Codex stopped while compacting the thread.'
+                  : 'Codex could not compact this thread.'),
+            },
+          });
+        } else {
+          this.emitEvent({
+            type: 'compaction.completed',
+            threadId,
+            ...(created === undefined ? {} : { created }),
+            reason,
+            ...(compaction.inputId ? { inputId: compaction.inputId } : {}),
+          });
+        }
+      }
       if (turnEvent) this.emitEvent(turnEvent);
       return;
     }
 
+    const compaction = this.compactions.get(nativeThreadId);
+    if (method === 'item/started' && params.item?.type === 'contextCompaction' && compaction) {
+      return;
+    }
+    if (method === 'item/completed' && params.item?.type === 'contextCompaction' && compaction) {
+      const created = createdFrom(params);
+      this.emitEvent({
+        type: 'compaction.completed',
+        threadId,
+        ...(created === undefined ? {} : { created }),
+        reason: compaction.reason ?? 'manual',
+        ...(compaction.inputId ? { inputId: compaction.inputId } : {}),
+      });
+      this.compactions.delete(nativeThreadId);
+      return;
+    }
     const events = mapCodexNotification(method, params, {
       threadId,
       nativeThreadId,
-      compaction: this.compactions.get(nativeThreadId),
+      compaction,
     });
     for (const event of events) this.emitEvent(event);
   }
 
-  handleServerRequest() {
-    return Promise.resolve({ handled: false });
+  resolveServerRequest(params) {
+    const requestId = params?.requestId ?? params?.id;
+    if (requestId === undefined || requestId === null) return;
+    const nativeThreadId = typeof params?.threadId === 'string' ? params.threadId : null;
+    for (const [publicId, pending] of [...this.pendingRequests]) {
+      if (pending.rpcId !== requestId) continue;
+      if (nativeThreadId && pending.nativeThreadId && pending.nativeThreadId !== nativeThreadId) continue;
+      this.pendingRequests.delete(publicId);
+      const result =
+        pending.kind === 'question'
+          ? codexUserInputResponse({})
+          : codexPermissionReply(pending.method, 'cancel', pending.params);
+      pending.resolve(result);
+      this.emitEvent(
+        pending.kind === 'question'
+          ? { type: 'question.resolved', threadId: pending.threadId, requestId: publicId, declined: true }
+          : { type: 'permission.resolved', threadId: pending.threadId, requestId: publicId, decision: 'reject' },
+      );
+    }
+  }
+
+  handleServerRequest(method, params, rpcId) {
+    const described = describeCodexServerRequest(method, params ?? {}, rpcId);
+    if (!described) return Promise.resolve({ handled: false });
+    const nativeThreadId =
+      typeof params?.threadId === 'string'
+        ? params.threadId
+        : typeof params?.conversationId === 'string'
+          ? params.conversationId
+          : null;
+    const threadId = nativeThreadId ? this.threadByNative.get(nativeThreadId) : null;
+    if (!nativeThreadId || !threadId) return Promise.resolve({ handled: false });
+    const publicId = described.request.id;
+    return new Promise((resolve) => {
+      this.pendingRequests.set(publicId, {
+        rpcId,
+        method,
+        params: params ?? {},
+        kind: described.kind,
+        threadId,
+        nativeThreadId,
+        resolve: (result) => resolve({ handled: true, result }),
+      });
+      const created = createdFrom(params);
+      this.emitEvent({
+        type: described.kind === 'question' ? 'question.requested' : 'permission.requested',
+        threadId,
+        ...(created === undefined ? {} : { created }),
+        request: described.request,
+      });
+    });
+  }
+
+  settlePendingRequests() {
+    const pendingRequests = [...this.pendingRequests.values()];
+    this.pendingRequests.clear();
+    for (const pending of pendingRequests) {
+      try {
+        pending.resolve(
+          pending.kind === 'question'
+            ? codexUserInputResponse({})
+            : codexPermissionReply(pending.method, 'cancel', pending.params),
+        );
+      } catch {
+        /* Settling on exit is best effort. */
+      }
+    }
   }
 
   handleExit(error) {
@@ -153,7 +282,7 @@ export class CodexProvider {
     this.loaded.clear();
     this.completedTurns.clear();
     this.compactions.clear();
-    this.pendingRequests.clear();
+    this.settlePendingRequests();
     this.threadByNative.clear();
     this.nativeByThread.clear();
     for (const turn of active) {
@@ -345,6 +474,151 @@ export class CodexProvider {
     return this.activeTurns.has(nativeThreadId);
   }
 
+  async respond({ threadId, nativeThreadId, requestId, decision, answers } = {}) {
+    if (requestId === undefined || requestId === null) return;
+    const pending = this.pendingRequests.get(requestId);
+    if (!pending) return;
+    if (threadId && pending.threadId && pending.threadId !== threadId) {
+      throw providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'The request belongs to another chat.');
+    }
+    if (nativeThreadId && pending.nativeThreadId && pending.nativeThreadId !== nativeThreadId) {
+      throw providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'The request belongs to another chat.');
+    }
+    this.pendingRequests.delete(requestId);
+    const result =
+      pending.kind === 'question'
+        ? codexUserInputResponse(answers ?? {})
+        : codexPermissionReply(pending.method, decision, pending.params);
+    pending.resolve(result);
+  }
+
+  async steer({ threadId, nativeThreadId, steerId, message } = {}) {
+    const active = this.activeTurns.get(nativeThreadId);
+    if (!active?.turnId) {
+      throw providerError(PROVIDER_ERROR_CODES.REQUEST_GONE, STEER_REJECTED_MESSAGE);
+    }
+    try {
+      await this.rpc.request(
+        'turn/steer',
+        {
+          threadId: nativeThreadId,
+          expectedTurnId: active.turnId,
+          input: codexTurnInput(message?.text, message?.files ?? []),
+          clientUserMessageId: steerId,
+        },
+        { timeout: 30_000 },
+      );
+    } catch (error) {
+      throw steerError(error);
+    }
+    this.emitEvent({
+      type: 'steer.delivered',
+      threadId: threadId ?? active.threadId,
+      steerId,
+    });
+  }
+
+  async compact({ threadId, nativeThreadId, inputId } = {}) {
+    await this.start();
+    if (typeof nativeThreadId !== 'string' || !nativeThreadId) {
+      throw providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'Codex could not find this thread.');
+    }
+    if (threadId && !this.threadByNative.has(nativeThreadId)) {
+      this.registerThread(threadId, nativeThreadId);
+    }
+    const targetThreadId = threadId ?? this.threadByNative.get(nativeThreadId);
+    if (!targetThreadId) {
+      throw providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'Codex could not find this thread.');
+    }
+    const compaction = { inputId, reason: 'manual' };
+    this.compactions.set(nativeThreadId, compaction);
+    this.emitEvent({
+      type: 'compaction.started',
+      threadId: targetThreadId,
+      reason: 'manual',
+      ...(inputId ? { inputId } : {}),
+    });
+    try {
+      await this.rpc.request('thread/compact/start', { threadId: nativeThreadId }, { timeout: 30_000 });
+    } catch (error) {
+      const current = this.compactions.get(nativeThreadId);
+      if (current === compaction) this.compactions.delete(nativeThreadId);
+      throw threadError(error);
+    }
+  }
+
+  async forkThread({ sourceThreadId, sourceNativeThreadId, targetThreadId } = {}) {
+    await this.start();
+    const sourceNative =
+      typeof sourceNativeThreadId === 'string' && sourceNativeThreadId
+        ? sourceNativeThreadId
+        : typeof sourceThreadId === 'string'
+          ? this.nativeByThread.get(sourceThreadId)
+          : undefined;
+    if (!sourceNative) {
+      throw providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'Codex could not find this thread.');
+    }
+    if (typeof targetThreadId !== 'string' || !targetThreadId) {
+      throw new Error('A target chat is required.');
+    }
+    let response;
+    try {
+      response = await this.rpc.request(
+        'thread/fork',
+        { threadId: sourceNative, excludeTurns: true },
+        { timeout: 30_000 },
+      );
+    } catch (error) {
+      throw threadError(error);
+    }
+    const nativeId = response?.thread?.id;
+    if (typeof nativeId !== 'string' || !nativeId) throw new Error('Codex did not return a forked thread.');
+    this.registerThread(targetThreadId, nativeId);
+    this.loaded.add(nativeId);
+    return { nativeThreadId: nativeId };
+  }
+
+  async removeThread({ threadId, nativeThreadId } = {}) {
+    const mappedThread = typeof nativeThreadId === 'string' ? this.threadByNative.get(nativeThreadId) : undefined;
+    const targetThreadId = typeof threadId === 'string' && threadId ? threadId : mappedThread;
+    const mappedNative =
+      typeof nativeThreadId === 'string' && nativeThreadId
+        ? nativeThreadId
+        : typeof targetThreadId === 'string'
+          ? this.nativeByThread.get(targetThreadId)
+          : undefined;
+    if (this.rpc?.running && mappedNative) {
+      try {
+        await this.rpc.request('thread/delete', { threadId: mappedNative }, { timeout: 10_000 });
+      } catch {
+        /* Removing a local chat should succeed even if Codex forgot the thread. */
+      }
+    }
+    if (mappedNative) {
+      this.threadByNative.delete(mappedNative);
+      this.activeTurns.delete(mappedNative);
+      this.loaded.delete(mappedNative);
+      this.compactions.delete(mappedNative);
+    }
+    if (typeof targetThreadId === 'string' && targetThreadId) {
+      const previousNative = this.nativeByThread.get(targetThreadId);
+      this.nativeByThread.delete(targetThreadId);
+      if (previousNative && previousNative !== mappedNative) {
+        this.threadByNative.delete(previousNative);
+      }
+    }
+    for (const [publicId, pending] of [...this.pendingRequests]) {
+      if (pending.threadId === targetThreadId || (mappedNative && pending.nativeThreadId === mappedNative)) {
+        this.pendingRequests.delete(publicId);
+        pending.resolve(
+          pending.kind === 'question'
+            ? codexUserInputResponse({})
+            : codexPermissionReply(pending.method, 'cancel', pending.params),
+        );
+      }
+    }
+  }
+
   close() {
     const rpc = this.rpc;
     this.rpc = null;
@@ -358,7 +632,7 @@ export class CodexProvider {
     this.activeTurns.clear();
     this.completedTurns.clear();
     this.compactions.clear();
-    this.pendingRequests.clear();
+    this.settlePendingRequests();
     if (rpc) rpc.close();
   }
 }

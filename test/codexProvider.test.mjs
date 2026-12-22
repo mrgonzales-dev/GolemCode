@@ -555,3 +555,596 @@ test('provider start failure resets so a later start retries', async (t) => {
   assert.equal(info.codexHome, '/tmp/codex');
   provider.close();
 });
+
+test('tool notifications emit neutral shell and write events with diff metadata', async (t) => {
+  const { provider } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'turn/start': { turn: { id: 'turn-1' } },
+    },
+    afterRequest: {
+      'turn/start': [
+        {
+          method: 'item/started',
+          params: {
+            threadId: 'codex-thread-1',
+            turnId: 'turn-1',
+            item: { type: 'commandExecution', id: 'exec-1', command: 'echo hi', status: 'inProgress' },
+            startedAtMs: 1000,
+          },
+        },
+        {
+          method: 'item/completed',
+          params: {
+            threadId: 'codex-thread-1',
+            turnId: 'turn-1',
+            item: {
+              type: 'commandExecution',
+              id: 'exec-1',
+              status: 'completed',
+              aggregatedOutput: 'hi\n',
+              exitCode: 0,
+            },
+            completedAtMs: 1100,
+          },
+        },
+        {
+          method: 'item/started',
+          params: {
+            threadId: 'codex-thread-1',
+            turnId: 'turn-1',
+            item: {
+              type: 'fileChange',
+              id: 'fc-1',
+              status: 'inProgress',
+              changes: [{ path: 'src/a.js', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-old\n+new' }],
+            },
+            startedAtMs: 1200,
+          },
+        },
+        {
+          method: 'item/completed',
+          params: {
+            threadId: 'codex-thread-1',
+            turnId: 'turn-1',
+            item: {
+              type: 'fileChange',
+              id: 'fc-1',
+              status: 'completed',
+              changes: [{ path: 'src/a.js', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-old\n+new' }],
+            },
+            completedAtMs: 1300,
+          },
+        },
+        {
+          method: 'turn/completed',
+          params: { threadId: 'codex-thread-1', turn: { id: 'turn-1', status: 'completed' }, emittedAtMs: 1400 },
+        },
+      ],
+    },
+  });
+  const events = [];
+  const stream = await provider.connectEvents({ onEvent: (event) => events.push(event), onLost: () => {} });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await provider.startTurn({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+    message: { id: 'u1', text: 'run', files: [] },
+  });
+  await waitFor(() => events.some((event) => event.type === 'turn.completed'));
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ['tool.started', 'tool.input', 'tool.completed', 'tool.started', 'tool.input', 'tool.completed', 'turn.completed'],
+  );
+  const shellStart = events[0];
+  assert.equal(shellStart.name, 'shell');
+  assert.deepEqual(shellStart.input ?? events[1].input, { command: 'echo hi' });
+  const shellDone = events[2];
+  assert.deepEqual(shellDone.content, [{ type: 'text', text: 'hi\n' }]);
+  const writeStart = events[3];
+  assert.equal(writeStart.name, 'write');
+  assert.deepEqual(events[4].input, { filePath: 'src/a.js' });
+  const writeDone = events[5];
+  assert.deepEqual(writeDone.metadata.files, [
+    { file: 'src/a.js', path: 'src/a.js', status: 'modified', patch: '@@ -1 +1 @@\n-old\n+new' },
+  ]);
+  assert.ok(events.every((event) => event.threadId === 'chat-1'));
+});
+
+test('command approval server request holds turn until respond sends acceptForSession/decline', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'turn/start': { turn: { id: 'turn-1' } },
+    },
+    afterRequest: {
+      'turn/start': [
+        {
+          serverRequest: {
+            id: 900,
+            method: 'item/commandExecution/requestApproval',
+            params: {
+              threadId: 'codex-thread-1',
+              turnId: 'turn-1',
+              itemId: 'exec-1',
+              approvalId: null,
+              command: 'rm -rf build',
+              cwd: '/work',
+              reason: 'cleanup',
+              startedAtMs: 123,
+            },
+          },
+          waitForResponse: true,
+        },
+        {
+          serverRequest: {
+            id: 901,
+            method: 'item/fileChange/requestApproval',
+            params: {
+              threadId: 'codex-thread-1',
+              turnId: 'turn-1',
+              itemId: 'fc-1',
+              reason: 'edit',
+              startedAtMs: 124,
+            },
+          },
+          waitForResponse: true,
+        },
+        {
+          method: 'turn/completed',
+          params: { threadId: 'codex-thread-1', turn: { id: 'turn-1', status: 'completed' }, emittedAtMs: 1500 },
+        },
+      ],
+    },
+  });
+  const events = [];
+  const stream = await provider.connectEvents({ onEvent: (event) => events.push(event), onLost: () => {} });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'supervised',
+  });
+  await provider.startTurn({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    directory: '/work',
+    selection,
+    permission: 'supervised',
+    message: { id: 'u1', text: 'delete build', files: [] },
+  });
+  await waitFor(() => events.filter((event) => event.type === 'permission.requested').length === 1);
+  const first = events.find((event) => event.type === 'permission.requested');
+  assert.equal(first.threadId, 'chat-1');
+  assert.equal(first.created, 123);
+  assert.deepEqual(first.request, {
+    id: 'codex-request:900',
+    name: 'Run command',
+    resources: ['rm -rf build', '/work', 'cleanup'],
+    save: ['command'],
+  });
+  await provider.respond({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    requestId: 'codex-request:900',
+    decision: 'always',
+  });
+  await waitFor(() => events.filter((event) => event.type === 'permission.requested').length === 2);
+  const second = events.filter((event) => event.type === 'permission.requested')[1];
+  assert.equal(second.request.id, 'codex-request:901');
+  assert.equal(second.request.name, 'Edit files');
+  await provider.respond({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    requestId: 'codex-request:901',
+    decision: 'reject',
+  });
+  await waitFor(() => events.some((event) => event.type === 'turn.completed'));
+  const log = await readLog();
+  assert.deepEqual(log.find((entry) => entry.id === 900 && 'result' in entry).result, {
+    decision: 'acceptForSession',
+  });
+  assert.deepEqual(log.find((entry) => entry.id === 901 && 'result' in entry).result, {
+    decision: 'decline',
+  });
+  assert.equal(
+    log.some((entry) => entry.method === 'turn/completed' && entry.id === 900),
+    false,
+  );
+});
+
+test('requestUserInput maps questions/answers and dismissal', async (t) => {
+  const questions = [
+    {
+      id: 'choice',
+      header: 'Pick one',
+      question: 'Which option?',
+      isOther: true,
+      isSecret: false,
+      options: [
+        { label: 'A', description: 'Option A' },
+        { label: 'C', description: 'Option C' },
+      ],
+    },
+  ];
+  const runCase = async (answers) => {
+    const { provider, readLog } = await makeProvider(t, {
+      responses: {
+        'thread/start': { thread: { id: 'codex-thread-1' } },
+        'turn/start': { turn: { id: 'turn-1' } },
+      },
+      afterRequest: {
+        'turn/start': [
+          {
+            serverRequest: {
+              id: 910,
+              method: 'item/tool/requestUserInput',
+              params: { threadId: 'codex-thread-1', turnId: 'turn-1', itemId: 'call_1', questions },
+            },
+            waitForResponse: true,
+          },
+          {
+            method: 'turn/completed',
+            params: { threadId: 'codex-thread-1', turn: { id: 'turn-1', status: 'completed' }, emittedAtMs: 1600 },
+          },
+        ],
+      },
+    });
+    const events = [];
+    const stream = await provider.connectEvents({ onEvent: (event) => events.push(event), onLost: () => {} });
+    t.after(() => stream.close());
+    const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+    await provider.openThread({
+      threadId: 'chat-1',
+      nativeThreadId: null,
+      directory: '/work',
+      selection,
+      permission: 'supervised',
+    });
+    await provider.startTurn({
+      threadId: 'chat-1',
+      nativeThreadId: 'codex-thread-1',
+      directory: '/work',
+      selection,
+      permission: 'supervised',
+      message: { id: 'u1', text: 'ask me', files: [] },
+    });
+    await waitFor(() => events.some((event) => event.type === 'question.requested'));
+    const question = events.find((event) => event.type === 'question.requested');
+    assert.equal(question.threadId, 'chat-1');
+    assert.equal(question.request.id, 'codex-request:910');
+    assert.equal(question.request.title, 'Input requested');
+    assert.deepEqual(question.request.questions, [
+      {
+        id: 'choice',
+        header: 'Pick one',
+        question: 'Which option?',
+        options: [
+          { label: 'A', value: 'A', description: 'Option A' },
+          { label: 'C', value: 'C', description: 'Option C' },
+        ],
+        multiSelect: false,
+        allowCustomAnswer: true,
+        required: true,
+      },
+    ]);
+    await provider.respond({
+      threadId: 'chat-1',
+      nativeThreadId: 'codex-thread-1',
+      requestId: 'codex-request:910',
+      answers,
+    });
+    await waitFor(() => events.some((event) => event.type === 'turn.completed'));
+    const log = await readLog();
+    return log.find((entry) => entry.id === 910 && 'result' in entry).result;
+  };
+  assert.deepEqual(await runCase({ choice: 'A', free: 'custom' }), {
+    answers: { choice: { answers: ['A'] }, free: { answers: ['custom'] } },
+  });
+  assert.deepEqual(await runCase(null), { answers: {} });
+});
+
+test('steer uses active turn id and rejects when no active turn', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'turn/start': { turn: { id: 'turn-1' } },
+      'turn/steer': {},
+    },
+  });
+  const events = [];
+  const stream = await provider.connectEvents({ onEvent: (event) => events.push(event), onLost: () => {} });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await provider.startTurn({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+    message: { id: 'u1', text: 'work', files: [] },
+  });
+  await provider.steer({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    steerId: 'steer-1',
+    message: { text: 'more', files: [{ uri: 'data:image/png;base64,abc' }] },
+  });
+  const log = await readLog();
+  assert.deepEqual(log.find((entry) => entry.method === 'turn/steer').params, {
+    threadId: 'codex-thread-1',
+    expectedTurnId: 'turn-1',
+    input: [
+      { type: 'text', text: 'more' },
+      { type: 'image', url: 'data:image/png;base64,abc' },
+    ],
+    clientUserMessageId: 'steer-1',
+  });
+  assert.deepEqual(
+    events.filter((event) => event.type === 'steer.delivered').map((event) => [event.threadId, event.steerId]),
+    [['chat-1', 'steer-1']],
+  );
+
+  const idle = await makeProvider(t, {});
+  await assert.rejects(
+    idle.provider.steer({
+      threadId: 'chat-1',
+      nativeThreadId: 'codex-thread-1',
+      steerId: 'steer-2',
+      message: { text: 'late', files: [] },
+    }),
+    (error) => error.code === PROVIDER_ERROR_CODES.REQUEST_GONE && /steered/.test(error.message),
+  );
+
+  const rejected = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'turn/start': { turn: { id: 'turn-1' } },
+      'turn/steer': { error: { code: -32600, message: 'no active turn to steer' } },
+    },
+  });
+  await rejected.provider.openThread({
+    threadId: 'chat-r',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await rejected.provider.startTurn({
+    threadId: 'chat-r',
+    nativeThreadId: 'codex-thread-1',
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+    message: { id: 'u1', text: 'work', files: [] },
+  });
+  await assert.rejects(
+    rejected.provider.steer({
+      threadId: 'chat-r',
+      nativeThreadId: 'codex-thread-1',
+      steerId: 'steer-3',
+      message: { text: 'more', files: [] },
+    }),
+    (error) => error.code === PROVIDER_ERROR_CODES.REQUEST_GONE,
+  );
+});
+
+test('compact emits manual compaction events and handles failure', async (t) => {
+  const { provider } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'thread/compact/start': {},
+    },
+    afterRequest: {
+      'thread/compact/start': [
+        {
+          method: 'item/started',
+          params: {
+            threadId: 'codex-thread-1',
+            item: { type: 'contextCompaction', id: 'c1' },
+            startedAtMs: 2000,
+          },
+        },
+        {
+          method: 'item/completed',
+          params: {
+            threadId: 'codex-thread-1',
+            item: { type: 'contextCompaction', id: 'c1' },
+            completedAtMs: 2100,
+          },
+        },
+        {
+          method: 'turn/completed',
+          params: { threadId: 'codex-thread-1', turn: { id: 'turn-c', status: 'completed' }, emittedAtMs: 2200 },
+        },
+      ],
+    },
+  });
+  const events = [];
+  const stream = await provider.connectEvents({ onEvent: (event) => events.push(event), onLost: () => {} });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await provider.compact({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    inputId: 'in-1',
+    selection,
+  });
+  await waitFor(() => events.some((event) => event.type === 'turn.completed'));
+  assert.deepEqual(
+    events.map((event) => [event.type, event.reason, event.inputId ?? null]),
+    [
+      ['compaction.started', 'manual', 'in-1'],
+      ['compaction.completed', 'manual', 'in-1'],
+      ['turn.completed', undefined, null],
+    ],
+  );
+
+  const missing = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'thread/compact/start': { error: { code: -32000, message: 'no rollout found for thread' } },
+    },
+  });
+  await missing.provider.openThread({
+    threadId: 'chat-m',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await assert.rejects(
+    missing.provider.compact({
+      threadId: 'chat-m',
+      nativeThreadId: 'codex-thread-1',
+      inputId: 'in-2',
+      selection,
+    }),
+    (error) => error.code === PROVIDER_ERROR_CODES.NOT_FOUND,
+  );
+
+  const failed = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'thread/compact/start': {},
+    },
+    afterRequest: {
+      'thread/compact/start': [
+        {
+          method: 'turn/completed',
+          params: {
+            threadId: 'codex-thread-1',
+            turn: { id: 'turn-c', status: 'failed', error: { message: 'context too small' } },
+            emittedAtMs: 2300,
+          },
+        },
+      ],
+    },
+  });
+  const failedEvents = [];
+  const failedStream = await failed.provider.connectEvents({
+    onEvent: (event) => failedEvents.push(event),
+    onLost: () => {},
+  });
+  t.after(() => failedStream.close());
+  await failed.provider.openThread({
+    threadId: 'chat-f',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await failed.provider.compact({
+    threadId: 'chat-f',
+    nativeThreadId: 'codex-thread-1',
+    inputId: 'in-3',
+    selection,
+  });
+  await waitFor(() => failedEvents.some((event) => event.type === 'turn.completed'));
+  assert.deepEqual(
+    failedEvents.map((event) => [event.type, event.reason, event.inputId ?? null]),
+    [
+      ['compaction.started', 'manual', 'in-3'],
+      ['compaction.failed', 'manual', 'in-3'],
+      ['turn.completed', undefined, null],
+    ],
+  );
+  assert.equal(failedEvents.at(-1).status, 'failed');
+});
+
+test('forkThread registers target mapping and removeThread deletes best effort', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'thread/fork': { thread: { id: 'forked-1' } },
+      'thread/delete': {},
+    },
+    afterRequest: {
+      'thread/fork': [
+        {
+          method: 'item/agentMessage/delta',
+          params: { threadId: 'forked-1', itemId: 'msg-9', delta: 'forked', emittedAtMs: 1 },
+        },
+      ],
+    },
+  });
+  const events = [];
+  const stream = await provider.connectEvents({ onEvent: (event) => events.push(event), onLost: () => {} });
+  t.after(() => stream.close());
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  await provider.openThread({
+    threadId: 'chat-1',
+    nativeThreadId: 'codex-thread-1',
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  const forked = await provider.forkThread({
+    sourceThreadId: 'chat-1',
+    sourceNativeThreadId: 'codex-thread-1',
+    before: 'turn-1',
+    targetThreadId: 'chat-2',
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  assert.deepEqual(forked, { nativeThreadId: 'forked-1' });
+  await waitFor(() => events.some((event) => event.type === 'text.delta' && event.threadId === 'chat-2'));
+  const delta = events.find((event) => event.type === 'text.delta' && event.threadId === 'chat-2');
+  assert.equal(delta.delta, 'forked');
+  const log = await readLog();
+  assert.deepEqual(log.find((entry) => entry.method === 'thread/fork').params, {
+    threadId: 'codex-thread-1',
+    excludeTurns: true,
+  });
+  await provider.removeThread({ threadId: 'chat-2', nativeThreadId: 'forked-1' });
+  assert.deepEqual((await readLog()).find((entry) => entry.method === 'thread/delete').params, {
+    threadId: 'forked-1',
+  });
+  const countAfterRemove = events.length;
+  await provider.rpc.request('thread/delete', { threadId: 'unknown' }).catch(() => {});
+  assert.ok(events.length >= countAfterRemove);
+
+  const errors = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-2' } },
+      'thread/delete': { error: { code: -32000, message: 'boom' } },
+    },
+  });
+  await errors.provider.openThread({
+    threadId: 'chat-e',
+    nativeThreadId: null,
+    directory: '/work',
+    selection,
+    permission: 'full-access',
+  });
+  await errors.provider.removeThread({ threadId: 'chat-e', nativeThreadId: 'codex-thread-2' });
+});
