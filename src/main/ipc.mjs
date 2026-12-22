@@ -2,6 +2,7 @@ import { app, dialog, ipcMain, shell } from 'electron';
 import { externalUrl } from './links.mjs';
 import { pickFiles } from './files.mjs';
 import { currentWorkspaceRoot, listEditorDirectory, readEditorFile } from './editorFiles.mjs';
+import { readWorkspaceImage } from './workspaceImages.mjs';
 
 function readyProviderVersion(providers, instanceId) {
   const list = Array.isArray(providers) ? providers : [];
@@ -54,6 +55,11 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('chat:recover-storage', () => getChat().recoverStorage());
   handle('chat:pick-files', (limit) => pickFiles(getWindow(), limit));
   handle('chat:media', (id) => getChat().media(id));
+  handle('chat:workspace-image', (input) => {
+    const chat = getChat();
+    const root = chat.activeRecord?.()?.directory ?? currentWorkspaceRoot(chat);
+    return readWorkspaceImage(root, input?.path);
+  });
   handle('editor:read', (input) => readEditorFile(currentWorkspaceRoot(getChat()), input?.path));
   handle('editor:list', (input) => listEditorDirectory(currentWorkspaceRoot(getChat()), input?.path ?? ''));
   handle('agents:spawn', (input) => getChat().spawnAgent(input));

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Chat, CLOSE_INTERRUPTION, CONTINUATION_PROMPT } from '../src/engine/chat/index.mjs';
+import { withRuntimeInstructions } from '../src/engine/chat/runtimeInstructions.mjs';
 import { providerCapabilities } from '../src/engine/providers/contracts.mjs';
 import { ProviderRegistry } from '../src/engine/providers/registry.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
@@ -674,8 +675,8 @@ test('reopening auto-resumes interrupted root and current-thread agents in paral
   assert.deepEqual(
     second.calls.prompts.map(([session, payload]) => [session, payload.text]),
     [
-      ['root-session', CONTINUATION_PROMPT],
-      ['agent-session-1', CONTINUATION_PROMPT],
+      ['root-session', withRuntimeInstructions(CONTINUATION_PROMPT)],
+      ['agent-session-1', withRuntimeInstructions(CONTINUATION_PROMPT)],
     ].sort(([left], [right]) => (left === 'root-session' ? -1 : right === 'root-session' ? 1 : 0)),
   );
   assert.equal(
@@ -854,10 +855,10 @@ test('startup auto-resume covers every interrupted thread and agent with isolate
       .map(([session, payload]) => [session, payload.text])
       .sort(([left], [right]) => left.localeCompare(right)),
     [
-      ['root-session', CONTINUATION_PROMPT],
-      ['agent-ok-session', CONTINUATION_PROMPT],
-      ['other-root-session', CONTINUATION_PROMPT],
-      ['agent-other-session', CONTINUATION_PROMPT],
+      ['root-session', withRuntimeInstructions(CONTINUATION_PROMPT)],
+      ['agent-ok-session', withRuntimeInstructions(CONTINUATION_PROMPT)],
+      ['other-root-session', withRuntimeInstructions(CONTINUATION_PROMPT)],
+      ['agent-other-session', withRuntimeInstructions(CONTINUATION_PROMPT)],
     ].sort(([left], [right]) => left.localeCompare(right)),
   );
   assert.equal(harness.calls.creates.length, 0);
@@ -978,7 +979,7 @@ test('pending agent auto-resume does not block navigation and resumes in backgro
   await settleUntil(() => harness.calls.prompts.length === 1);
   assert.equal(harness.calls.prompts.length, 1);
   assert.equal(harness.calls.prompts[0][0], 'agent-session-1');
-  assert.equal(harness.calls.prompts[0][1].text, CONTINUATION_PROMPT);
+  assert.equal(harness.calls.prompts[0][1].text, withRuntimeInstructions(CONTINUATION_PROMPT));
   harness.emit('session.execution.succeeded', { sessionID: 'agent-session-1' });
   assert.equal(chat.snapshot().current.turns.length, 0);
   const stored = new Store(path);
@@ -1149,7 +1150,7 @@ test('spawnAgent idle forks full parent session and inherits selection and permi
   assert.equal(harness.calls.creates.length, 0);
   assert.equal(harness.calls.prompts.length, 2);
   assert.equal(harness.calls.prompts[1][0], 'forked-1');
-  assert.deepEqual(harness.calls.prompts[1][1], { text: 'inspect   tests' });
+  assert.deepEqual(harness.calls.prompts[1][1], { text: withRuntimeInstructions('inspect   tests') });
   assert.deepEqual(harness.calls.selects, [
     ['forked-1', { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' }],
   ]);
@@ -1367,7 +1368,7 @@ test('spawnAgent from blank draft promotes thread and creates fresh agent, survi
   assert.equal(harness.calls.creates.length, 1);
   assert.equal(harness.calls.creates[0][0], resolve(dir));
   assert.equal(harness.calls.prompts.at(-1)[0], 'native-1');
-  assert.equal(harness.calls.prompts.at(-1)[1].text, 'inspect tests');
+  assert.equal(harness.calls.prompts.at(-1)[1].text, withRuntimeInstructions('inspect tests'));
   let snapshot = chat.snapshot();
   assert.equal(snapshot.current.id, parentId);
   assert.equal(snapshot.selectedAgentId, null);
@@ -1662,7 +1663,7 @@ test('spawnAgentForRoot spawns under explicit root while another chat and agent 
   assert.equal(chat.current.id, 'other-root');
   assert.equal(chat.snapshot().selectedAgentId, 'agent-1');
   assert.deepEqual(harness.calls.forks, [['root-session', {}]]);
-  assert.equal(harness.calls.prompts.at(-1)[1].text, 'scope task');
+  assert.equal(harness.calls.prompts.at(-1)[1].text, withRuntimeInstructions('scope task'));
   const agent = chat.agents.find((entry) => entry.id === result.id);
   assert.equal(agent.parentId, 'root');
   assert.equal(agent.origin, 'mcp');
@@ -1920,7 +1921,7 @@ test('delegated completion wakes parent independently of Agent Poke and does not
   await settleUntil(() => harness.calls.prompts.length === 3 && !chat.pendingAgentInjections.has('root'));
   assert.equal(harness.calls.prompts[2][0], 'root-session');
   const wakeText = harness.calls.prompts[2][1].text;
-  assert.match(wakeText, /^Delegated agent "agent task" \(agent ID: agent-1\) finished with status completed\./);
+  assert.match(wakeText, /Delegated agent "agent task" \(agent ID: agent-1\) finished with status completed\./);
   assert.match(wakeText, /What it did:\nagent visible result/);
   assert.match(wakeText, /agent_status/);
   assert.equal(wakeText.includes('secret chain of thought'), false);
@@ -1947,7 +1948,7 @@ test('delegated completion wakes parent independently of Agent Poke and does not
   await settleUntil(() => harness.calls.prompts.length === 5 && !chat.pendingAgentInjections.has('root'));
   assert.equal(harness.calls.prompts[3][0], 'agent-session-1');
   assert.equal(harness.calls.prompts[4][0], 'root-session');
-  assert.match(harness.calls.prompts[4][1].text, /^Delegated agent "agent task"/);
+  assert.match(harness.calls.prompts[4][1].text, /Delegated agent "agent task"/);
   assert.equal(harness.calls.prompts[4][1].text.includes('Background agent poke'), false);
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   chat.close();
@@ -2008,7 +2009,7 @@ test('manual takeover suppresses delegated completion wake', async (t) => {
   assert.equal(takeover.queued, false);
   assert.equal(harness.calls.prompts.length, 2);
   assert.equal(harness.calls.prompts[1][0], 'root-session');
-  assert.match(harness.calls.prompts[1][1].text, /^Handoff from GolemCode agent "agent work"/);
+  assert.match(harness.calls.prompts[1][1].text, /Handoff from GolemCode agent "agent work"/);
   assert.match(harness.calls.prompts[1][1].text, /Take over from agent "agent work"\.$/);
   assert.equal(harness.calls.prompts[1][1].text.includes('Delegated agent'), false);
   assert.equal(chat.pendingAgentInjections.has('root'), false);
@@ -2062,7 +2063,7 @@ test('queued completion survives Agent Poke toggles, retries after failure, and 
   await chat.refresh();
   await settleUntil(() => chat.runs.has('root') && !chat.pendingAgentInjections.has('root'));
   assert.equal(harness.calls.prompts.at(-1)[0], 'root-session');
-  assert.match(harness.calls.prompts.at(-1)[1].text, /^Delegated agent "agent task"/);
+  assert.match(harness.calls.prompts.at(-1)[1].text, /Delegated agent "agent task"/);
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
 
   chat.selectAgent(null);
@@ -2124,7 +2125,7 @@ test('persisted delegated origin wakes parent after restart resume', async (t) =
   harness.emit('session.execution.succeeded', { sessionID: 'agent-session-1' });
   await settleUntil(() => harness.calls.prompts.length === 2);
   assert.equal(harness.calls.prompts[1][0], 'root-session');
-  assert.match(harness.calls.prompts[1][1].text, /^Delegated agent "Resumed task"/);
+  assert.match(harness.calls.prompts[1][1].text, /Delegated agent "Resumed task"/);
   assert.match(harness.calls.prompts[1][1].text, /resumed result/);
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   chat.close();
@@ -2167,7 +2168,7 @@ test('failed auto-resume of a delegated agent wakes its parent with a failed com
   assert.equal(harness.calls.prompts[0][0], 'root-session');
   assert.match(
     harness.calls.prompts[0][1].text,
-    /^Delegated agent "Agent task" \(agent ID: agent-1\) finished with status failed\./,
+    /Delegated agent "Agent task" \(agent ID: agent-1\) finished with status failed\./,
   );
   assert.equal(chat.agentById('agent-1').turns[0].status, 'failed');
   assert.equal(chat.agentById('agent-1').turns[0].error, 'The provider could not find this session to continue.');
@@ -2215,7 +2216,7 @@ test('capped interrupted delegated agent wakes parent after catalog refresh once
   assert.equal(harness.calls.prompts[0][0], 'root-session');
   assert.match(
     harness.calls.prompts[0][1].text,
-    /^Delegated agent "Agent task" \(agent ID: agent-1\) finished with status failed\./,
+    /Delegated agent "Agent task" \(agent ID: agent-1\) finished with status failed\./,
   );
   assert.match(harness.calls.prompts[0][1].text, /GolemCode closed while resuming this turn too many times\./);
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
@@ -2266,7 +2267,7 @@ test('cancelling pending delegated auto-resume wakes parent with a stopped compl
   assert.equal(harness.calls.prompts[0][0], 'root-session');
   assert.match(
     harness.calls.prompts[0][1].text,
-    /^Delegated agent "Agent task" \(agent ID: agent-1\) finished with status stopped\./,
+    /Delegated agent "Agent task" \(agent ID: agent-1\) finished with status stopped\./,
   );
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   chat.close();
@@ -2308,7 +2309,7 @@ test('manual takeover of a pending delegated auto-resume suppresses its stopped 
   assert.equal(result.queued, false);
   assert.equal(harness.calls.prompts.length, 1);
   assert.equal(harness.calls.prompts[0][0], 'root-session');
-  assert.match(harness.calls.prompts[0][1].text, /^Handoff from GolemCode agent "Agent task"/);
+  assert.match(harness.calls.prompts[0][1].text, /Handoff from GolemCode agent "Agent task"/);
   assert.equal(harness.calls.prompts[0][1].text.includes('Delegated agent'), false);
   assert.equal(chat.pendingAgentInjections.has('root'), false);
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
@@ -2439,7 +2440,7 @@ test('handoffAgent takes over a running agent by stopping it and continuing in t
   assert.equal(harness.calls.prompts.length, 2);
   assert.equal(harness.calls.prompts[1][0], 'root-session');
   const rootText = harness.calls.prompts[1][1].text;
-  assert.match(rootText, /^Handoff from GolemCode agent "Fix the parser test" \(agent ID: agent-1\)\./);
+  assert.match(rootText, /Handoff from GolemCode agent "Fix the parser test" \(agent ID: agent-1\)\./);
   assert.match(rootText, /The user stopped this agent to take over its work in the main thread\./);
   assert.match(rootText, /Original task:\nFix the parser test/);
   assert.match(rootText, /Parser fix is halfway done\./);
@@ -2554,7 +2555,7 @@ test('handoffAgent queues behind a busy root, prioritizes root queue, and flushe
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   await settleUntil(() => harness.calls.prompts.length === 3);
   assert.equal(harness.calls.prompts[2][0], 'root-session');
-  assert.equal(harness.calls.prompts[2][1].text, 'queued root message');
+  assert.equal(harness.calls.prompts[2][1].text, withRuntimeInstructions('queued root message'));
   assert.equal(chat.pendingAgentInjections.get('root').length, 1);
   assert.equal(chat.runs.has('root'), true);
 
@@ -2779,7 +2780,7 @@ test('completed agent auto-pokes the idle main thread with a compact indicator t
   await settleUntil(() => harness.calls.prompts.length === 2);
   const rootPrompt = harness.calls.prompts[1];
   assert.equal(rootPrompt[0], 'root-session');
-  assert.match(rootPrompt[1].text, /^Background agent poke from "Inspect tests" \(agent ID: agent-1\)\./);
+  assert.match(rootPrompt[1].text, /Background agent poke from "Inspect tests" \(agent ID: agent-1\)\./);
   assert.match(rootPrompt[1].text, /What it did:\nFixed parser test and verified suite\./);
   assert.match(rootPrompt[1].text, /Tools used: edit/);
   assert.match(rootPrompt[1].text, /Agent "Inspect tests" finished in the background\.$/);
@@ -2888,7 +2889,7 @@ test('agent poke waits for busy root and queued root messages to finish first', 
 
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
   await settleUntil(() => harness.calls.prompts.length === 3);
-  assert.equal(harness.calls.prompts[2][1].text, 'queued root message');
+  assert.equal(harness.calls.prompts[2][1].text, withRuntimeInstructions('queued root message'));
   assert.equal(chat.pendingAgentInjections.get('root').length, 1);
 
   harness.emit('session.execution.succeeded', { sessionID: 'root-session' });
@@ -2918,7 +2919,7 @@ test('agent poke waits for queued agent follow-ups and skips failed or stopped e
   await chat.send({ text: 'queued agent task', model, mode: 'queue' });
   harness.emit('session.execution.succeeded', { sessionID: 'agent-session-1' });
   await settleUntil(() => harness.calls.prompts.length === 2);
-  assert.equal(harness.calls.prompts[1][1].text, 'queued agent task');
+  assert.equal(harness.calls.prompts[1][1].text, withRuntimeInstructions('queued agent task'));
   assert.equal(
     harness.calls.prompts.some(([session]) => session === 'root-session'),
     false,

@@ -3,6 +3,7 @@ import { PROVIDER_ERROR_CODES, isProviderError, selectionInstanceId } from '../p
 import { queueOrDeferAgentCompletion } from './agents.mjs';
 import { activeProviderThread, hydrateProviderThreads } from './providerThreads.mjs';
 import { permissionLevel } from './permissions.mjs';
+import { withRuntimeInstructions } from './runtimeInstructions.mjs';
 
 export const CLOSE_INTERRUPTION = 'GolemCode closed before this turn finished.';
 export const CONTINUATION_PROMPT =
@@ -251,7 +252,7 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
       directory: chatRecord.directory,
       selection,
       permission,
-      message: { id: turn.id, text: CONTINUATION_PROMPT, files: [] },
+      message: { id: turn.id, text: withRuntimeInstructions(CONTINUATION_PROMPT), files: [] },
       ...(mcpServer ? { mcpServer } : {}),
     });
     run.promptMessageId = admitted?.messageId ?? null;

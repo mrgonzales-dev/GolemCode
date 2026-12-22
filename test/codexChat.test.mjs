@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Chat } from '../src/engine/chat/index.mjs';
+import { withRuntimeInstructions } from '../src/engine/chat/runtimeInstructions.mjs';
 import { activeProviderThread } from '../src/engine/chat/providerThreads.mjs';
 import { ProviderRegistry } from '../src/engine/providers/registry.mjs';
 import { CodexProvider } from '../src/engine/providers/codex/index.mjs';
@@ -248,7 +249,7 @@ test('sends a root chat turn through Codex and renders streamed text/tool diff i
   assert.equal(turnStart.params.threadId, 'codex-thread-1');
   assert.equal(turnStart.params.model, 'gpt-6-luna');
   assert.equal(turnStart.params.effort, 'high');
-  assert.deepEqual(turnStart.params.input, [{ type: 'text', text: 'Create a file' }]);
+  assert.deepEqual(turnStart.params.input, [{ type: 'text', text: withRuntimeInstructions('Create a file') }]);
 });
 
 test('Codex approval request renders a permission item and reply sends native decision', async (t) => {
@@ -418,7 +419,7 @@ test('provider switch from OpenCode to Codex injects handoff and preserves visib
   const log = await readLog();
   const turnStart = log.find((entry) => entry.method === 'turn/start');
   const inputText = turnStart.params.input.find((entry) => entry.type === 'text').text;
-  assert.match(inputText, /^Continue this conversation in a new provider session\./);
+  assert.ok(inputText.startsWith(withRuntimeInstructions('Continue this conversation in a new provider session.')));
   assert.match(inputText, /first request/);
   assert.match(inputText, /first answer/);
   assert.match(inputText, /second request/);

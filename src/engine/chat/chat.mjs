@@ -70,6 +70,7 @@ import { searchChats as searchRecords } from './search.mjs';
 import { buildThreadUpdatePrompt, parseThreadUpdate } from './threadUpdate.mjs';
 import { workspaceSnapshot } from './workspace.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
+import { withRuntimeInstructions } from './runtimeInstructions.mjs';
 
 export { MAX_FILE_BYTES, MAX_FILES, prepareAttachments } from './attachments.mjs';
 export { PERMISSION_LEVELS, permissionLevel } from './permissions.mjs';
@@ -965,8 +966,9 @@ export class Chat {
       if (!nativeThreadId) await openNative();
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
-      const userText =
-        [handoff, providerHandoff, prompt, context].filter(Boolean).join('\n\n') || 'See attached image.';
+      const userText = withRuntimeInstructions(
+        [handoff, providerHandoff, prompt, context].filter(Boolean).join('\n\n') || 'See attached image.',
+      );
       const runStart = async () => {
         if (run.lost) throw run.lost;
         if (run.cancelled) throw new Error('Send stopped.');

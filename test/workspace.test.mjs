@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Chat } from '../src/engine/chat/index.mjs';
+import { withRuntimeInstructions } from '../src/engine/chat/runtimeInstructions.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
 import { GRID_MODE_KEY, parseGridMode } from '../src/renderer/lib/gridPreferences.js';
 import { buildProjectSidebar } from '../src/renderer/lib/projectSidebar.js';
@@ -425,7 +426,7 @@ test('send with chatId and steer mode steers a busy target instead of queueing',
   assert.equal(harness.calls.steer.length, 1);
   assert.equal(harness.calls.steer[0].threadId, 'root-b');
   assert.equal(harness.calls.steer[0].nativeThreadId, 'root-b-session');
-  assert.equal(harness.calls.steer[0].message.text, 'steer b now');
+  assert.equal(harness.calls.steer[0].message.text, withRuntimeInstructions('steer b now'));
   assert.equal(chat.records.find((record) => record.id === 'root-b').queue.length, 0);
 });
 

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { CLOSE_INTERRUPTION, CONTINUATION_PROMPT } from '../src/engine/chat/index.mjs';
+import { withRuntimeInstructions } from '../src/engine/chat/runtimeInstructions.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
 import { PROVIDER_ERROR_CODES, createChatHarness, providerError } from './helpers/providerHarness.mjs';
 
@@ -75,7 +76,7 @@ test('graceful close marks an active turn interrupted and reopening continues th
   await settleUntil(() => second.calls.startTurn.length === 1);
   assert.equal(second.calls.startTurn.length, 1);
   assert.equal(second.calls.startTurn[0].nativeThreadId, 'native');
-  assert.equal(second.calls.startTurn[0].message.text, CONTINUATION_PROMPT);
+  assert.equal(second.calls.startTurn[0].message.text, withRuntimeInstructions(CONTINUATION_PROMPT));
   assert.equal(second.calls.openThread.length, 0);
   const resumingTurn = second.chat.snapshot().current.turns[0];
   assert.equal(resumingTurn.status, 'running');
@@ -151,8 +152,8 @@ test('graceful close resumes every interrupted thread on reopen', async (t) => {
       .map((input) => [input.nativeThreadId, input.message.text])
       .sort(([left], [right]) => left.localeCompare(right)),
     [
-      ['native', CONTINUATION_PROMPT],
-      ['native-2', CONTINUATION_PROMPT],
+      ['native', withRuntimeInstructions(CONTINUATION_PROMPT)],
+      ['native-2', withRuntimeInstructions(CONTINUATION_PROMPT)],
     ].sort(([left], [right]) => left.localeCompare(right)),
   );
   assert.equal(second.calls.openThread.length, 0);
@@ -196,7 +197,7 @@ test('crash hydration converts stored running turns to interrupted and resumes o
   await reopened.refresh();
   await settleUntil(() => second.calls.startTurn.length === 1);
   assert.equal(second.calls.startTurn.length, 1);
-  assert.equal(second.calls.startTurn[0].message.text, CONTINUATION_PROMPT);
+  assert.equal(second.calls.startTurn[0].message.text, withRuntimeInstructions(CONTINUATION_PROMPT));
   assert.equal(second.calls.openThread.length, 0);
   second.emit('turn.completed', { status: 'completed' });
   await settleUntil(() => reopened.snapshot().current.turns[0].status === 'completed');
@@ -226,7 +227,7 @@ test('resume appends output to the same turn and continues again after another i
   assert.equal(chat.snapshot().current.turns[0].resumeAttempts, 1);
   await chat.refresh();
   await settleUntil(() => third.calls.startTurn.length === 1);
-  assert.equal(third.calls.startTurn[0].message.text, CONTINUATION_PROMPT);
+  assert.equal(third.calls.startTurn[0].message.text, withRuntimeInstructions(CONTINUATION_PROMPT));
   third.emit('turn.completed', { status: 'completed' });
   await settleUntil(() => chat.snapshot().current.turns[0].status === 'completed');
   const turn = chat.snapshot().current.turns[0];
@@ -261,7 +262,7 @@ test('queued messages stay paused through recovery and wait for explicit resume'
   await reopened.refresh();
   await settleUntil(() => second.calls.startTurn.length === 1);
   assert.equal(second.calls.startTurn.length, 1);
-  assert.equal(second.calls.startTurn[0].message.text, CONTINUATION_PROMPT);
+  assert.equal(second.calls.startTurn[0].message.text, withRuntimeInstructions(CONTINUATION_PROMPT));
   assert.equal(reopened.snapshot().current.queue.length, 1);
   second.emit('turn.completed', { status: 'completed' });
   await settleUntil(() => reopened.snapshot().current.turns[0].status === 'completed');
@@ -579,7 +580,7 @@ test('offline refresh keeps pending recovery until a ready refresh succeeds', as
   await chat.refresh();
   await settleUntil(() => second.calls.startTurn.length === 1);
   assert.equal(second.calls.startTurn.length, 1);
-  assert.equal(second.calls.startTurn[0].message.text, CONTINUATION_PROMPT);
+  assert.equal(second.calls.startTurn[0].message.text, withRuntimeInstructions(CONTINUATION_PROMPT));
   second.emit('turn.completed', { status: 'completed' });
   await settleUntil(() => chat.snapshot().current.turns[0].status === 'completed');
   chat.close();

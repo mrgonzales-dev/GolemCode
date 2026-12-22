@@ -1,54 +1,30 @@
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  OUTSIDE_PROJECT_MESSAGE,
+  isInsideRoot,
+  resolveWorkspaceRoot,
+  resolveWorkspaceTarget,
+  toRelativePath,
+} from './workspacePaths.mjs';
 
 export const MAX_EDITOR_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_EDITOR_DIRECTORY_ENTRIES = 500;
 export const EDITOR_IGNORED_NAMES = ['.git', 'node_modules', 'dist', 'out'];
-export const EDITOR_OUTSIDE_MESSAGE = 'That path is outside this project.';
+export const EDITOR_OUTSIDE_MESSAGE = OUTSIDE_PROJECT_MESSAGE;
 
-const PROJECT_UNAVAILABLE_MESSAGE = 'Project folder is unavailable.';
 const FILE_NOT_FOUND_MESSAGE = 'File not found.';
 const DIRECTORY_NOT_FOUND_MESSAGE = 'Directory not found.';
 const NOT_A_DIRECTORY_MESSAGE = 'Not a directory.';
 const NOT_A_REGULAR_FILE_MESSAGE = 'Only regular files can be opened.';
 const NO_PROJECT_MESSAGE = 'Open a project first.';
 
-function isInsideRoot(realRoot, candidate) {
-  const relative = path.relative(realRoot, candidate);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-}
-
-function toRelativePath(realRoot, realTarget) {
-  const relative = path.relative(realRoot, realTarget);
-  return relative === '.' ? '' : relative.split(path.sep).join('/');
-}
-
 async function resolveRealRoot(root) {
-  if (typeof root !== 'string' || !root.trim()) throw new Error(PROJECT_UNAVAILABLE_MESSAGE);
-  try {
-    const realRoot = await realpath(root);
-    const info = await stat(realRoot);
-    if (!info.isDirectory()) throw new Error(PROJECT_UNAVAILABLE_MESSAGE);
-    return realRoot;
-  } catch (error) {
-    if (error?.message === PROJECT_UNAVAILABLE_MESSAGE) throw error;
-    throw new Error(PROJECT_UNAVAILABLE_MESSAGE);
-  }
+  return resolveWorkspaceRoot(root);
 }
 
 async function resolveTarget(realRoot, target, missingMessage) {
-  if (typeof target !== 'string') throw new Error(missingMessage);
-  const candidate = path.resolve(realRoot, target);
-  if (!isInsideRoot(realRoot, candidate)) throw new Error(EDITOR_OUTSIDE_MESSAGE);
-  let realTarget;
-  try {
-    realTarget = await realpath(candidate);
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') throw new Error(missingMessage);
-    throw error;
-  }
-  if (!isInsideRoot(realRoot, realTarget)) throw new Error(EDITOR_OUTSIDE_MESSAGE);
-  return { realTarget, relativePath: toRelativePath(realRoot, realTarget) };
+  return resolveWorkspaceTarget(realRoot, target, missingMessage);
 }
 
 function isBinary(bytes) {
