@@ -694,7 +694,7 @@ export function App() {
       return;
     }
     if (route === 'spawn') {
-      if (!selected || sending || (!draftText.trim() && !draftAttachments.length)) return;
+      if (sending || (!draftText.trim() && !draftAttachments.length)) return;
       await submitSpawn(draftText, { attachments: draftAttachments });
       return;
     }
@@ -844,6 +844,7 @@ export function App() {
     await api.projects.newChat(projectId);
     const next = await api.snapshot();
     grid.setGridMode(false);
+    setSpawnMode(false);
     return next.current?.id ?? null;
   }
 
@@ -900,6 +901,7 @@ export function App() {
     const projectId = state.currentProjectId ?? state.current?.projectId;
     if (!projectId) throw new Error('Open a project first.');
     await api.projects.newChat(projectId);
+    setSpawnMode(false);
     await api.send({
       text: clean,
       attachments,
@@ -1646,8 +1648,8 @@ export function App() {
                     <button
                       type="submit"
                       className="send-button"
-                      aria-label={dictationCopy?.label ?? 'Send message'}
-                      title={dictationCopy?.title ?? 'Send message'}
+                      aria-label={dictationCopy?.label ?? actionLabel}
+                      title={dictationCopy?.title ?? actionTitle}
                       aria-busy={dictationSendMode === 'pending' || undefined}
                       disabled={sendDisabled}
                     >
