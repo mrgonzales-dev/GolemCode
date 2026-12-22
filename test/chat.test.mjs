@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Chat, PERMISSION_LEVELS, prepareAttachments } from '../src/engine/chat/index.mjs';
+import { withRuntimeInstructions } from '../src/engine/chat/runtimeInstructions.mjs';
 import { ProviderRegistry } from '../src/engine/providers/registry.mjs';
 import { readEvents, modelCatalog } from '../src/engine/providers/opencode/index.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
@@ -1027,7 +1028,7 @@ test('steering an active turn adds a pending steer item and marks delivery', asy
   const { nativeThreadId: session, steerId: inboxID, message: body } = calls.steer[0];
   assert.equal(session, 'native');
   assert.match(inboxID, /^msg_golem_steer_/);
-  assert.equal(body.text, 'focus on tests');
+  assert.equal(body.text, withRuntimeInstructions('focus on tests'));
   const item = chat.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer');
   assert.equal(item.id, 'steer:' + inboxID);
   assert.equal(item.status, 'pending');
@@ -1329,7 +1330,7 @@ test('sendQueuedNow promotes a queued message to steer on an active turn', async
   const result = await chat.sendQueuedNow(queued.id);
   assert.equal(result.steered, true);
   assert.equal(calls.steer.length, 1);
-  assert.equal(calls.steer[0].message.text, 'now steer');
+  assert.equal(calls.steer[0].message.text, withRuntimeInstructions('now steer'));
   assert.equal(chat.snapshot().current.queue.length, 0);
   const steer = chat.snapshot().current.turns[0].items.find((entry) => entry.kind === 'steer');
   assert.equal(steer.promoted, true);

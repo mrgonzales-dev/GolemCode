@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PROVIDER_ERROR_CODES, isProviderError } from '../providers/contracts.mjs';
 import { isProjectDraft } from './projects.mjs';
+import { withRuntimeInstructions } from './runtimeInstructions.mjs';
 
 export function persistQueue(chat, chatRecord = chat.activeRecord()) {
   if (isProjectDraft(chat, chatRecord.id)) return;
@@ -192,7 +193,9 @@ export async function steerMessage(chat, run, prepared, { promoted = false } = {
   run.turn.items.push(item);
   run.steers.set(inboxID, item);
   chat.emit();
-  const userText = [prepared.prompt, prepared.context].filter(Boolean).join('\n\n') || 'See attached image.';
+  const userText = withRuntimeInstructions(
+    [prepared.prompt, prepared.context].filter(Boolean).join('\n\n') || 'See attached image.',
+  );
   const providerThread = run.providerThread;
   try {
     if (!providerThread) throw new Error('The provider session is unavailable.');

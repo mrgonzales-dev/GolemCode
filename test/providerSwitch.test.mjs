@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Chat } from '../src/engine/chat/index.mjs';
+import { withRuntimeInstructions } from '../src/engine/chat/runtimeInstructions.mjs';
 import { activeProviderThread } from '../src/engine/chat/providerThreads.mjs';
 import { ProviderRegistry } from '../src/engine/providers/registry.mjs';
 import { createProviderHarness } from './helpers/providerHarness.mjs';
@@ -56,7 +57,7 @@ test('same instance model switch reuses the provider thread without handoff', as
   assert.equal(opencode.calls.openThread.length, 1);
   assert.equal(opencode.calls.startTurn.length, 2);
   assert.equal(opencode.calls.startTurn[1].nativeThreadId, 'opencode-native');
-  assert.equal(opencode.calls.startTurn[1].message.text, 'second');
+  assert.equal(opencode.calls.startTurn[1].message.text, withRuntimeInstructions('second'));
   assert.equal(codex.calls.startTurn.length, 0);
   assert.equal(chat.current.providerThreads.length, 1);
   assert.equal(chat.current.turns[0].providerThreadId, chat.current.turns[1].providerThreadId);
@@ -79,7 +80,7 @@ test('switching provider instance creates a new provider thread and injects prio
   assert.equal(codex.calls.startTurn.length, 1);
   assert.equal(codex.calls.startTurn[0].nativeThreadId, 'codex-native');
   const text = codex.calls.startTurn[0].message.text;
-  assert.match(text, /^Continue this conversation in a new provider session\./);
+  assert.ok(text.startsWith(withRuntimeInstructions('Continue this conversation in a new provider session.')));
   assert.match(text, /first request/);
   assert.match(text, /first answer/);
   assert.match(text, /second request/);
@@ -108,7 +109,7 @@ test('queued message with another provider instance switches and hands off when 
   assert.equal(codex.calls.startTurn.length, 1);
   assert.equal(opencode.calls.startTurn.length, 1);
   assert.equal(codex.calls.startTurn[0].nativeThreadId, 'codex-native');
-  assert.match(codex.calls.startTurn[0].message.text, /^Continue this conversation in a new provider session\./);
+  assert.ok(codex.calls.startTurn[0].message.text.startsWith(withRuntimeInstructions('Continue this conversation in a new provider session.')));
   assert.match(codex.calls.startTurn[0].message.text, /first request/);
   assert.match(codex.calls.startTurn[0].message.text, /queued request/);
   assert.equal(chat.current.providerThreads.length, 2);
@@ -149,7 +150,7 @@ test('switching back to the first provider creates a third thread with handoff',
   assert.equal(opencode.calls.startTurn.length, 2);
   assert.equal(opencode.calls.startTurn[1].nativeThreadId, 'opencode-native');
   const text = opencode.calls.startTurn[1].message.text;
-  assert.match(text, /^Continue this conversation in a new provider session\./);
+  assert.ok(text.startsWith(withRuntimeInstructions('Continue this conversation in a new provider session.')));
   assert.match(text, /codex request/);
   assert.match(text, /codex answer/);
   assert.match(text, /back request/);

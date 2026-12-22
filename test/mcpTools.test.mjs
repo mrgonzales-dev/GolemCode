@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Chat } from '../src/engine/chat/index.mjs';
+import { withRuntimeInstructions } from '../src/engine/chat/runtimeInstructions.mjs';
 import { McpService, mcpServerName } from '../src/engine/mcp/index.mjs';
 import { registerMcpTools } from '../src/engine/mcp/tools.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
@@ -457,7 +458,7 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
   assert.equal(calls.prompts.length, 2);
   assert.equal(calls.prompts[1][0], 'forked-1');
   assert.match(calls.prompts[1][1].text, /Parent request:\nroot active task/);
-  assert.match(calls.prompts[1][1].text, /Your task:\n\nchild task$/);
+  assert.ok(calls.prompts[1][1].text.endsWith('Your task:\n\nchild task'));
   const childRecord = chat.agents.find((agent) => agent.id === child.agentId);
   assert.equal(childRecord.origin, 'mcp');
   assert.equal(childRecord.parentId, 'root');
@@ -514,7 +515,7 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
   emit('session.execution.succeeded', { sessionID: 'root-session' });
   await until(() => calls.prompts.length === 4 && !chat.pendingAgentInjections.has('root'));
   assert.equal(calls.prompts[3][0], 'root-session');
-  assert.match(calls.prompts[3][1].text, /^Delegated agent "cancel me"/);
+  assert.ok(calls.prompts[3][1].text.startsWith(withRuntimeInstructions('Delegated agent "cancel me"')));
   assert.match(calls.prompts[3][1].text, /finished with status stopped/);
   emit('session.execution.succeeded', { sessionID: 'root-session' });
 
@@ -527,7 +528,7 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
   emit('session.execution.succeeded', { sessionID: 'forked-1' });
   await until(() => calls.prompts.length === 5 && !chat.pendingAgentInjections.has('root'));
   assert.equal(calls.prompts[4][0], 'root-session');
-  assert.match(calls.prompts[4][1].text, /^Delegated agent "Delegated child"/);
+  assert.ok(calls.prompts[4][1].text.startsWith(withRuntimeInstructions('Delegated agent "Delegated child"')));
   assert.match(calls.prompts[4][1].text, /child finished result/);
   const finished = await rpc(service, rootToken, {
     jsonrpc: '2.0',
