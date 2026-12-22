@@ -24,6 +24,12 @@
   --glass: color-mix(in srgb, var(--glass-surface) 80%, transparent);
   --glass-blur: blur(22px) saturate(1.5);
   --column: 46rem;
+  --syntax-comment: #77746a;
+  --syntax-keyword: #e883a4;
+  --syntax-string: #d9d28a;
+  --syntax-number: #b59ce6;
+  --syntax-function: #9bd67a;
+  --syntax-type: #86cadc;
 }
 * {
   box-sizing: border-box;

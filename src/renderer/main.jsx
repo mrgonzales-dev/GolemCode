@@ -21,6 +21,7 @@ import './styles/usage.css';
 import './styles/changes.css';
 import './styles/voice.css';
 import './styles/workspace.css';
+import './styles/editor.css';
 import './styles/attachments.css';
 
 createRoot(document.getElementById('root')).render(
