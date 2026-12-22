@@ -8,6 +8,10 @@
 .cm-editor {
   height: 100%;
 }
+.cm-editor ::selection {
+  background: var(--primary);
+  color: var(--canvas);
+}
 
 .titlebar-end .editor-toggle {
   width: 32px;

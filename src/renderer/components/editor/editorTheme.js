@@ -39,7 +39,7 @@ const editorViewTheme = EditorView.theme(
       color: 'var(--primary)',
     },
     '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {
-      backgroundColor: 'color-mix(in srgb, var(--accent) 62%, var(--canvas))',
+      backgroundColor: 'var(--primary)',
     },
     '.cm-cursor, .cm-dropCursor': {
       borderLeftColor: 'var(--primary)',

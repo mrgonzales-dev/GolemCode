@@ -6,7 +6,6 @@ import { search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState } from '@codemirror/state';
 import {
   EditorView,
-  drawSelection,
   dropCursor,
   highlightActiveLine,
   highlightActiveLineGutter,
@@ -24,7 +23,6 @@ function createEditorState({ text, entry, key, stateCache, handlersRef }) {
       highlightActiveLineGutter(),
       highlightActiveLine(),
       history(),
-      drawSelection(),
       dropCursor(),
       bracketMatching(),
       indentOnInput(),
