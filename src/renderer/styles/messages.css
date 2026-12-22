@@ -113,7 +113,7 @@
   background: var(--panel);
   object-fit: contain;
 }
-.markdown img[data-local-image]:not([src]) {
+.markdown img[data-local-image]:not([data-loaded='true']) {
   width: min(100%, 15rem);
   min-height: 4.5rem;
   max-height: none;

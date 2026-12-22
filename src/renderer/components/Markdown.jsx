@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { bytesDataUrl } from '../lib/attachments.js';
+import { bindLocalImageLoad } from '../lib/localImageLoad.js';
 import { markdownHtml } from '../lib/markdown.js';
 import { ImagePreviewDialog } from './Attachments.jsx';
 
@@ -78,11 +79,19 @@ export function Markdown({ text, onError }) {
         replaceUnavailable(img, image.alt);
         return;
       }
-      img.src = loaded.src;
-      img.dataset.loaded = 'true';
       const label = image.alt || loaded.name;
-      img.alt = label;
-      img.setAttribute('aria-label', 'Preview ' + label);
+      bindLocalImageLoad(img, loaded.src, {
+        isActive: () => active,
+        onLoad: () => {
+          if (!img.isConnected) return;
+          img.alt = label;
+          img.setAttribute('aria-label', 'Preview ' + label);
+        },
+        onError: () => {
+          loadedRef.current.set(image.path, null);
+          replaceUnavailable(img, image.alt);
+        },
+      });
     };
 
     for (const img of root.querySelectorAll('img[data-local-image]')) {
@@ -111,6 +120,7 @@ export function Markdown({ text, onError }) {
   }, [html, images]);
 
   function openPreview(img) {
+    if (img.dataset.loaded !== 'true') return false;
     const image = images[Number(img.getAttribute('data-local-image'))];
     if (!image) return false;
     const loaded = loadedRef.current.get(image.path);
