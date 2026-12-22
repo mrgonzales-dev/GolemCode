@@ -1,5 +1,6 @@
 import { FileCode2, LayoutGrid, Minus, PanelLeft, Square, SquareMenu, X } from 'lucide-react';
 import { threadDetailsToggleState } from '../lib/rightPanel.js';
+import { GolemLogo } from './GolemLogo.jsx';
 import { IconButton } from './IconButton.jsx';
 
 export function TitleBar({
@@ -33,7 +34,10 @@ export function TitleBar({
         >
           <PanelLeft size={15} />
         </IconButton>
-        <span className="wordmark">GOLEM CODE</span>
+        <span className="wordmark">
+          <GolemLogo size={20} />
+          GOLEM CODE
+        </span>
       </div>
       <div className="titlebar-end">
         <IconButton

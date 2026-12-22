@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { aboutInfoLines } from '../../lib/aboutInfo.js';
+import { GolemLogo } from '../GolemLogo.jsx';
 import { SettingsGroup, SettingsPage, SettingsRow, SettingsSection } from './SettingsLayout.jsx';
 
 const defaultLoadInfo = () => window.golem.app.info();
@@ -26,6 +27,7 @@ export function AboutSettings({ loadInfo = defaultLoadInfo }) {
   return (
     <SettingsPage>
       <SettingsSection title="About GolemCode" description="Desktop app and runtime versions for this installation.">
+        <GolemLogo size={64} />
         {error ? (
           <div className="settings-error" role="alert">
             <span>{error}</span>

@@ -24,6 +24,7 @@
   min-width: 0;
 }
 .wordmark {
+  gap: 7px;
   display: inline-flex;
   align-items: center;
   height: 30px;

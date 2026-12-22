@@ -4,6 +4,7 @@ import { allowMediaPermission } from './permissions.mjs';
 import { nextZoomLevel, zoomAction } from './zoom.mjs';
 
 const rendererPath = fileURLToPath(new URL('../../dist/index.html', import.meta.url));
+export const appIcon = fileURLToPath(new URL('../renderer/public/golem-logo.png', import.meta.url));
 const preload = fileURLToPath(new URL('./preload.cjs', import.meta.url));
 
 export function rendererUrl() {
@@ -14,6 +15,7 @@ export function rendererUrl() {
 export function createWindow() {
   const window = new BrowserWindow({
     title: 'GolemCode',
+    icon: appIcon,
     width: 1040,
     height: 760,
     minWidth: 410,

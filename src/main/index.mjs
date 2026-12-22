@@ -10,11 +10,12 @@ import { resolveOpenCodeDataDirs } from '../engine/providers/opencode/usage.mjs'
 import { registerIpc } from './ipc.mjs';
 import { SpeechService } from './speech/service.mjs';
 import { UsageService } from './usage/service.mjs';
-import { createWindow, rendererUrl } from './window.mjs';
+import { appIcon, createWindow, rendererUrl } from './window.mjs';
 
 const devUrl = process.env.GOLEMCODE_DEV_URL ? new URL(process.env.GOLEMCODE_DEV_URL).href : undefined;
 if (devUrl) app.setPath('userData', join(app.getPath('appData'), 'GolemCode-dev'));
 app.setName('GolemCode');
+app.whenReady().then(() => app.dock?.setIcon(appIcon));
 if (!app.requestSingleInstanceLock()) app.exit(0);
 const adapter = new ProviderRegistry([new OpenCodeProvider(), new CodexProvider()]);
 let window;

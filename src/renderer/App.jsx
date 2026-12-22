@@ -1,3 +1,4 @@
+import { GolemLogo } from './components/GolemLogo.jsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
@@ -1347,6 +1348,7 @@ export function App() {
             <div className="composer-region">
               {!current?.turns.length && (
                 <div className="composer-welcome">
+                  <GolemLogo size={64} />
                   <h1 className="composer-heading">What should Golem do?</h1>
                   {workspaceName && (
                     <p className="composer-workspace" title={workspaceRoot || undefined}>

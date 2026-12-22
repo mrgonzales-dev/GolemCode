@@ -1,10 +1,19 @@
+<img src="src/renderer/public/golem-logo.png" alt="" width="88" />
+
 # GolemCode
 
-A desktop workspace for coding with OpenCode 2 and Codex CLI. Keep a project's conversations together, follow parallel agents, and read the code they worked on in the same window.
+GolemCode is a desktop coding harness for programmers who want to run their own agent sessions. Inspired by T3 Code, it gives you one workspace to assign work, follow agents as they run, and read the code they change.
 
 [Run GolemCode](#quick-start) · [Watch the walkthrough](#fieldnotes-demo)
 
 ![GolemCode home screen with the Fieldnotes project and a new thread composer](assets/readme/home.png)
+
+## How you work in GolemCode
+
+- **Give each agent a job.** Keep implementing in your main thread while one agent reads the tests and another traces a dependency. Spawn them yourself, follow their progress, and take over when you want to dig in.
+- **Pick up a thread without rereading it.** Scan the workspace overview to see which threads are active, then open a thread’s summary and agent activity to get back up to speed.
+- **Review the actual changes.** Open per-file diffs from the workspace or read a source file in the built-in code viewer with the conversation close at hand.
+- **Bring your own provider.** Connect a supported provider and choose your model in the composer.
 
 ## Fieldnotes demo
 
@@ -22,14 +31,14 @@ Open `score.mjs` in GolemCode to inspect the calculation without leaving the pro
 
 ## Quick start
 
-Install Node.js 24+ and OpenCode 2. To use Codex, install the Codex CLI and run `codex login`.
+Install Node.js 24 or newer, then set up and authenticate a supported coding provider on your machine.
 
 ```sh
 npm ci
 npm start
 ```
 
-If the OpenCode model list is empty, run `opencode`, connect a provider with `/connect`, then refresh models in GolemCode.
+Select your provider and model in the composer.
 
 ## Development
 
