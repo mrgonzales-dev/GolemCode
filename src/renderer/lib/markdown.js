@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify';
-import { marked } from 'marked';
+import { prepareMarkdown } from './markdownImages.js';
 
 const ALLOWED_TAGS = [
   'p',
@@ -30,13 +30,17 @@ const ALLOWED_TAGS = [
   'img',
 ];
 
-const ALLOWED_ATTR = ['href', 'src', 'alt'];
+const ALLOWED_ATTR = ['href', 'src', 'alt', 'data-local-image'];
 export const ALLOWED_URI_REGEXP = /^(?:(?:https?|mailto):|data:image\/(?:png|jpe?g|gif|webp);base64,)/i;
 
 export function markdownHtml(text) {
-  return DOMPurify.sanitize(marked.parse(text, { gfm: true }), {
-    ALLOWED_TAGS,
-    ALLOWED_ATTR,
-    ALLOWED_URI_REGEXP,
-  });
+  const { html, images } = prepareMarkdown(text);
+  return {
+    html: DOMPurify.sanitize(html, {
+      ALLOWED_TAGS,
+      ALLOWED_ATTR,
+      ALLOWED_URI_REGEXP,
+    }),
+    images,
+  };
 }

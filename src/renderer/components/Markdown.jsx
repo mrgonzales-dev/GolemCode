@@ -1,14 +1,33 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { bytesDataUrl } from '../lib/attachments.js';
 import { markdownHtml } from '../lib/markdown.js';
+import { ImagePreviewDialog } from './Attachments.jsx';
 
 const api = window.golem;
 
+function basenameOf(path) {
+  const parts = String(path ?? '').split(/[\\/]/);
+  return parts.at(-1) || 'image';
+}
+
+function replaceUnavailable(img, alt) {
+  if (!img?.isConnected) return;
+  const fallback = document.createElement('span');
+  fallback.className = 'markdown-image-unavailable';
+  fallback.textContent = alt ? 'Image unavailable · ' + alt : 'Image unavailable';
+  img.replaceWith(fallback);
+}
+
 export function Markdown({ text, onError }) {
   const container = useRef(null);
-  const html = useMemo(() => markdownHtml(text), [text]);
+  const loadedRef = useRef(new Map());
+  const pendingRef = useRef(new Map());
+  const [preview, setPreview] = useState(null);
+  const { html, images } = useMemo(() => markdownHtml(text), [text]);
+
   useEffect(() => {
     const root = container.current;
-    if (!root) return;
+    if (!root) return undefined;
     const buttons = [...root.querySelectorAll('pre')].map((pre) => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -27,19 +46,121 @@ export function Markdown({ text, onError }) {
       pre.appendChild(button);
       return button;
     });
-    return () => buttons.forEach((button) => button.remove());
-  }, [html]);
+
+    let active = true;
+    const resolveLocalImage = (path) => {
+      if (loadedRef.current.has(path)) return Promise.resolve(loadedRef.current.get(path));
+      if (pendingRef.current.has(path)) return pendingRef.current.get(path);
+      const pending = Promise.resolve()
+        .then(() => api.workspaceImage(path))
+        .then((media) => {
+          const src =
+            media && media.mime && media.bytes ? bytesDataUrl(media.bytes, media.mime) : null;
+          const value = src
+            ? { src, name: typeof media.name === 'string' && media.name ? media.name : basenameOf(path) }
+            : null;
+          loadedRef.current.set(path, value);
+          pendingRef.current.delete(path);
+          return value;
+        })
+        .catch(() => {
+          loadedRef.current.set(path, null);
+          pendingRef.current.delete(path);
+          return null;
+        });
+      pendingRef.current.set(path, pending);
+      return pending;
+    };
+
+    const applyLoaded = (img, image, loaded) => {
+      if (!active || !img.isConnected) return;
+      if (!loaded?.src) {
+        replaceUnavailable(img, image.alt);
+        return;
+      }
+      img.src = loaded.src;
+      img.dataset.loaded = 'true';
+      const label = image.alt || loaded.name;
+      img.alt = label;
+      img.setAttribute('aria-label', 'Preview ' + label);
+    };
+
+    for (const img of root.querySelectorAll('img[data-local-image]')) {
+      const image = images[Number(img.getAttribute('data-local-image'))];
+      if (!image) {
+        replaceUnavailable(img, '');
+        continue;
+      }
+      const label = image.alt || basenameOf(image.path);
+      img.setAttribute('role', 'button');
+      img.setAttribute('tabindex', '0');
+      img.draggable = true;
+      img.alt = label;
+      img.setAttribute('aria-label', 'Preview ' + label);
+      if (loadedRef.current.has(image.path)) {
+        applyLoaded(img, image, loadedRef.current.get(image.path));
+      } else {
+        void resolveLocalImage(image.path).then((loaded) => applyLoaded(img, image, loaded));
+      }
+    }
+
+    return () => {
+      active = false;
+      buttons.forEach((button) => button.remove());
+    };
+  }, [html, images]);
+
+  function openPreview(img) {
+    const image = images[Number(img.getAttribute('data-local-image'))];
+    if (!image) return false;
+    const loaded = loadedRef.current.get(image.path);
+    if (!loaded?.src) return false;
+    const entries = [];
+    let selected = -1;
+    for (const entry of images) {
+      const cached = loadedRef.current.get(entry.path);
+      if (!cached?.src) continue;
+      if (entry === image) selected = entries.length;
+      entries.push({ key: entry.index, name: entry.alt || cached.name, src: cached.src });
+    }
+    if (selected < 0) return false;
+    setPreview({ images: entries, index: selected });
+    return true;
+  }
+
   return (
-    <div
-      ref={container}
-      className="markdown"
-      onClick={(event) => {
-        const link = event.target.closest('a[href]');
-        if (!link) return;
-        event.preventDefault();
-        void api.openExternal(link.getAttribute('href')).catch((error) => onError?.(error.message));
-      }}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <>
+      <div
+        ref={container}
+        className="markdown"
+        onClick={(event) => {
+          const image = event.target.closest?.('img[data-local-image]');
+          if (image && !image.closest('a[href]')) {
+            if (openPreview(image)) {
+              event.preventDefault();
+              return;
+            }
+          }
+          const link = event.target.closest?.('a[href]');
+          if (!link) return;
+          event.preventDefault();
+          void api.openExternal(link.getAttribute('href')).catch((error) => onError?.(error.message));
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          const image = event.target.closest?.('img[data-local-image]');
+          if (!image || image.closest('a[href]')) return;
+          if (openPreview(image)) event.preventDefault();
+        }}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {preview && (
+        <ImagePreviewDialog
+          images={preview.images}
+          index={preview.index}
+          onClose={() => setPreview(null)}
+        />
+      )}
+    </>
   );
 }
