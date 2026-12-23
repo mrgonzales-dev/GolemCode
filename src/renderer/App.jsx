@@ -1343,12 +1343,9 @@ export function App() {
               {!current?.turns.length && (
                 <div className="composer-welcome">
                   <GolemLogo size={64} />
-                  <h1 className="composer-heading">What should Golem do?</h1>
-                  {workspaceName && (
-                    <p className="composer-workspace" title={workspaceRoot || undefined}>
-                      {workspaceName}
-                    </p>
-                  )}
+                  <h1 className="composer-heading">
+                    {workspaceName ? `New Thread in ${workspaceName}` : 'New Thread'}
+                  </h1>
                 </div>
               )}
               {error && (
