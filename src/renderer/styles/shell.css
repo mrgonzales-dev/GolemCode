@@ -141,13 +141,13 @@
   gap: 6px;
   height: 30px;
   padding: 0 12px;
-  border: 1px solid color-mix(in srgb, var(--primary) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 9%, transparent);
   border-radius: 999px;
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow:
-    0 6px 22px #00000099,
+    0 14px 44px #000000b8,
     inset 0 1px color-mix(in srgb, var(--primary) 4%, transparent);
   color: var(--secondary);
   font-size: 12px;
