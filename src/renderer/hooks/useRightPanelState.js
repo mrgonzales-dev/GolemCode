@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   RIGHT_PANEL_OPEN_BY_THREAD_KEY,
   RIGHT_PANEL_OPEN_KEY,
@@ -41,41 +41,66 @@ function clearLegacyOpen() {
   }
 }
 
+function normalizeThreadId(threadId) {
+  return typeof threadId === 'string' && threadId ? threadId : '';
+}
+
+function readState(threadId) {
+  const openByThread = readOpenByThread();
+  const legacyRaw = readLegacyOpen();
+  if (legacyRaw === null) {
+    return { openByThread, legacyRaw: null, legacyHandled: true };
+  }
+  if (!threadId) {
+    return { openByThread, legacyRaw, legacyHandled: false };
+  }
+  return {
+    openByThread: seedLegacyRightPanelOpen(openByThread, threadId, legacyRaw),
+    legacyRaw,
+    legacyHandled: true,
+  };
+}
+
 export function useRightPanelState(threadId = null) {
-  const [openByThread, setOpenByThread] = useState(readOpenByThread);
-  const legacyChecked = useRef(false);
-  const activeThreadId = typeof threadId === 'string' && threadId ? threadId : '';
+  const activeThreadId = normalizeThreadId(threadId);
+  const [panelState, setPanelState] = useState(() => readState(activeThreadId));
+
+  if (!panelState.legacyHandled && activeThreadId) {
+    setPanelState({
+      openByThread: seedLegacyRightPanelOpen(panelState.openByThread, activeThreadId, panelState.legacyRaw),
+      legacyRaw: panelState.legacyRaw,
+      legacyHandled: true,
+    });
+  }
 
   useEffect(() => {
-    writeOpenByThread(openByThread);
-  }, [openByThread]);
+    writeOpenByThread(panelState.openByThread);
+  }, [panelState.openByThread]);
 
   useEffect(() => {
-    if (legacyChecked.current) return;
-    const legacyRaw = readLegacyOpen();
-    if (legacyRaw === null) {
-      legacyChecked.current = true;
-      return;
-    }
-    if (!activeThreadId) return;
-    legacyChecked.current = true;
-    setOpenByThread((previous) => seedLegacyRightPanelOpen(previous, activeThreadId, legacyRaw));
-    clearLegacyOpen();
-  }, [activeThreadId]);
+    if (panelState.legacyRaw !== null && panelState.legacyHandled) clearLegacyOpen();
+  }, [panelState.legacyRaw, panelState.legacyHandled]);
 
+  const { openByThread } = panelState;
   const rightPanelOpen = activeThreadId ? Boolean(openByThread[activeThreadId]) : false;
 
   const setRightPanelOpen = useCallback(
     (next) => {
       if (!activeThreadId) return;
-      setOpenByThread((previous) => setThreadRightPanelOpen(previous, activeThreadId, next));
+      setPanelState((previous) => ({
+        ...previous,
+        openByThread: setThreadRightPanelOpen(previous.openByThread, activeThreadId, next),
+      }));
     },
     [activeThreadId],
   );
 
   const toggleRightPanel = useCallback(() => {
     if (!activeThreadId) return;
-    setOpenByThread((previous) => toggleThreadRightPanel(previous, activeThreadId));
+    setPanelState((previous) => ({
+      ...previous,
+      openByThread: toggleThreadRightPanel(previous.openByThread, activeThreadId),
+    }));
   }, [activeThreadId]);
 
   return { rightPanelOpen, setRightPanelOpen, toggleRightPanel };

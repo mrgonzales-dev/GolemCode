@@ -29,8 +29,7 @@ export function setThreadRightPanelOpen(byThread, threadId, open) {
   const next = Boolean(open);
   if (current === next) return map;
   if (next) return { ...map, [threadId]: true };
-  const { [threadId]: _removed, ...rest } = map;
-  return rest;
+  return Object.fromEntries(Object.entries(map).filter(([id]) => id !== threadId));
 }
 
 export function toggleThreadRightPanel(byThread, threadId) {
