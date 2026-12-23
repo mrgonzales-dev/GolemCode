@@ -1344,7 +1344,7 @@ export function App() {
                 <div className="composer-welcome">
                   <GolemLogo size={64} />
                   <h1 className="composer-heading">
-                    {workspaceName ? `New Thread in ${workspaceName}` : 'New Thread'}
+                    {workspaceName ? `New thread in ${workspaceName}` : 'New thread'}
                   </h1>
                 </div>
               )}
