@@ -75,7 +75,7 @@ export function App() {
     agentPoke: { enabled: true, autoStart: true },
   });
   const sidebar = useSidebarState();
-  const { rightPanelOpen, setRightPanelOpen, toggleRightPanel } = useRightPanelState();
+  const { rightPanelOpen, setRightPanelOpen, toggleRightPanel } = useRightPanelState(state.current?.id ?? null);
   const grid = useGridState();
   const { editorOpen: editorOpenPreference, setEditorOpen } = useEditorOpenState();
   const editorOpen = editorOpenPreference && !grid.gridMode;
@@ -366,10 +366,6 @@ export function App() {
   useEffect(() => {
     if (grid.gridMode && editorOpenPreference) setEditorOpen(false);
   }, [grid.gridMode, editorOpenPreference, setEditorOpen]);
-
-  useEffect(() => {
-    if (editorOpen && rightPanelOpen) setRightPanelOpen(false);
-  }, [editorOpen, rightPanelOpen, setRightPanelOpen]);
 
   useEffect(() => {
     if (!current || current.id === lastChat.current) return;
@@ -919,7 +915,6 @@ export function App() {
     voice.cancel();
     const id = ++editorRequestId.current;
     grid.setGridMode(false);
-    setRightPanelOpen(false);
     setEditorOpen(true);
     setEditorRequest({ id, path, line: options.line ?? null });
   }
@@ -932,7 +927,6 @@ export function App() {
     }
     voice.cancel();
     grid.setGridMode(false);
-    setRightPanelOpen(false);
     setEditorOpen(true);
   }
 
