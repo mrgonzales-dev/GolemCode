@@ -53,7 +53,7 @@
 .right-panel {
   flex: none;
   align-self: flex-start;
-  width: 264px;
+  width: 288px;
   min-height: 0;
   max-height: calc(100% - 22px);
   margin: 10px 12px 12px 4px;
@@ -69,17 +69,17 @@
     0 14px 44px #000000b8,
     inset 0 1px color-mix(in srgb, var(--primary) 4%, transparent);
   color: var(--secondary);
-  font-size: 13px;
+  font-size: 13.5px;
 }
 .right-panel-header {
   flex: none;
-  height: 38px;
+  height: 40px;
   display: flex;
   align-items: center;
   gap: 7px;
   padding: 0 14px;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .right-panel-header svg {
@@ -88,7 +88,7 @@
 .thread-details-title {
   margin: 0 0 6px;
   color: var(--primary);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.01em;
@@ -107,20 +107,21 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--primary) 5%, transparent);
   color: var(--secondary);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 550;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 .right-panel-section-head {
   flex: none;
-  height: 32px;
+  height: 36px;
   display: flex;
   align-items: center;
   gap: 7px;
   padding: 0 14px;
+  border-top: 1px solid color-mix(in srgb, var(--primary) 8%, transparent);
   color: var(--secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .right-panel-section-head svg {
@@ -132,16 +133,17 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 0 10px 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--primary) 8%, transparent);
 }
 .thread-summary-head {
   flex: none;
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 2px 4px 6px;
+  padding: 0 4px 7px;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .thread-summary-head > svg {
@@ -187,8 +189,8 @@
   overflow-y: auto;
   padding: 0 4px 2px 24px;
   color: var(--primary);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.55;
   text-align: justify;
   text-align-last: left;
 }
@@ -235,7 +237,7 @@
 .right-panel-empty p {
   margin: 0;
   color: var(--soft);
-  font-size: 12px;
+  font-size: 13px;
 }
 .agents-list {
   flex: 0 1 auto;
@@ -363,7 +365,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--primary);
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -373,7 +375,7 @@
   align-items: center;
   gap: 5px;
   color: var(--soft);
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 500;
   line-height: 1.3;
 }
