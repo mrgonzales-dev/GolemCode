@@ -8,9 +8,9 @@ Before doing project-specific work, read `agents-memory/INDEX.md`. It is the cen
 
 ## Project-local soul
 
-This repository has a root-level `soul.md`. Read it after `agents-memory/INDEX.md` before project-specific work. It defines the project-local identity, judgment, and behavior expected from agents here, including how durable project experience should influence future behavior.
+The project-local soul lives at `agents-memory/soul.md`. Read it after `agents-memory/INDEX.md` before project-specific work. It defines the project-local identity, judgment, and behavior expected from agents here, including how durable project experience should influence future behavior.
 
-Whenever a milestone is reached, or an agent learns something durable about the user, the agent, their collaboration, preferences, identity, or way of working, update `soul.md` when the lesson changes broad future behavior and add the detailed memory to the appropriate `agents-memory/` folder. Keep `agents-memory/INDEX.md` current when memory files are added.
+Whenever a milestone is reached, or an agent learns something durable about the user, the agent, their collaboration, preferences, identity, or way of working, update `agents-memory/soul.md` when the lesson changes broad future behavior and add the detailed memory to the appropriate `agents-memory/` folder. Keep `agents-memory/INDEX.md` current when memory files are added.
 
 ## Memory structure
 
