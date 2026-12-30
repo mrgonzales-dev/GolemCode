@@ -3,7 +3,6 @@ import { CircleAlert, X } from 'lucide-react';
 import { focusedPaneIdOf } from '../lib/workspacePanes.js';
 import { IconButton } from './IconButton.jsx';
 import { WorkspaceSplit } from './WorkspaceSplit.jsx';
-import { WorkspaceTabBar } from './WorkspaceTabBar.jsx';
 
 export function WorkspacePanes({
   project,
@@ -19,11 +18,7 @@ export function WorkspacePanes({
   onDismissError,
   onRetryConnection,
   onRecoverStorage,
-  onActivateTab,
   onFocusPane,
-  onNewTab,
-  onCloseTab,
-  onRenameTab,
   onSplitPane,
   onClosePane,
   onResetPane,
@@ -43,8 +38,6 @@ export function WorkspacePanes({
     return new Map((list ?? []).filter((thread) => thread?.id).map((thread) => [thread.id, thread]));
   }, [threads, snapshot?.workspace?.threads]);
 
-  const tabs = Array.isArray(layout?.tabs) ? layout.tabs : [];
-  const activeTab = tabs.find((tab) => tab.id === layout?.activeTabId) ?? tabs[0] ?? null;
   const noticeText = error || snapshot?.error || snapshot?.storageError || '';
 
   return (
@@ -76,21 +69,8 @@ export function WorkspacePanes({
         </div>
       )}
       {layout && (
-        <WorkspaceTabBar
-          layout={layout}
-          threadsById={threadsById}
-          onActivateTab={onActivateTab}
-          onRenameTab={onRenameTab}
-          onNewTab={onNewTab}
-          onCloseTab={onCloseTab}
-        />
-      )}
-      {activeTab && (
         <WorkspaceSplit
-          key={activeTab.id}
-          node={activeTab.layout}
-          tabId={activeTab.id}
-          activeTabId={layout.activeTabId}
+          node={layout.layout}
           focusedPaneId={focusedPaneIdOf(layout)}
           threadsById={threadsById}
           project={project}

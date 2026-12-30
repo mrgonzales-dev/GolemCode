@@ -12,7 +12,7 @@ export function WorkspaceSplit({ node, ...props }) {
         key={node.id}
         pane={node}
         thread={thread}
-        active={props.activeTabId === props.tabId && props.focusedPaneId === node.id}
+        active={props.focusedPaneId === node.id}
         project={props.project}
         snapshot={props.snapshot}
         drafts={props.drafts}
