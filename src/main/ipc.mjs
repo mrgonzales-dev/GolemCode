@@ -1,4 +1,5 @@
 import { app, dialog, ipcMain, shell } from 'electron';
+import { clearBrowserPartition } from './browser.mjs';
 import { externalUrl } from './links.mjs';
 import { pickFiles } from './files.mjs';
 import { currentWorkspaceRoot, listEditorDirectory, readEditorFile } from './editorFiles.mjs';
@@ -78,7 +79,11 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   });
   handle('projects:create', (input) => getChat().createProject(input));
   handle('projects:new-chat', (projectId) => getChat().newChat(projectId));
-  handle('projects:delete', (input) => getChat().deleteProject(input?.id, { force: input?.force === true }));
+  handle('projects:delete', async (input) => {
+    const result = getChat().deleteProject(input?.id, { force: input?.force === true });
+    if (typeof result?.id === 'string') void clearBrowserPartition(result.id);
+    return result;
+  });
   handle('projects:open', (id) => getChat().openProject(id));
   handle('workspace:browser-update', (input) => getChat().updateBrowser(input));
   handle('app:info', () => {

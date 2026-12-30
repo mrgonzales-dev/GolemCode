@@ -10,7 +10,7 @@ const LOCAL_HOST_PATTERN = /^(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(
 
 function parseUrl(value) {
   try {
-    return new URL(value);
+    return new globalThis.URL(value);
   } catch {
     return null;
   }

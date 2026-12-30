@@ -7,6 +7,7 @@ import { ProviderRegistry } from '../engine/providers/registry.mjs';
 import { CodexProvider } from '../engine/providers/codex/index.mjs';
 import { OpenCodeProvider } from '../engine/providers/opencode/index.mjs';
 import { resolveOpenCodeDataDirs } from '../engine/providers/opencode/usage.mjs';
+import { attachBrowserGuards } from './browser.mjs';
 import { registerIpc } from './ipc.mjs';
 import { SpeechService } from './speech/service.mjs';
 import { UsageService } from './usage/service.mjs';
@@ -38,6 +39,7 @@ function publish(state) {
 
 function openWindow() {
   window = createWindow();
+  attachBrowserGuards(window, { getChat: () => chat });
   window.on('closed', () => {
     window = undefined;
   });
