@@ -74,6 +74,9 @@ contextBridge.exposeInMainWorld('golem', {
   },
   workspace: {
     updateBrowser: (patch) => call('workspace:browser-update', patch),
+    activateTab: (tabId) => call('workspace:tab-activate', tabId),
+    focusPane: (paneId) => call('workspace:pane-focus', paneId),
+    openThread: (threadId) => call('workspace:thread-open', threadId),
   },
   window: (action) => call('window:control', action),
   openExternal: (url) => call('shell:open', url),

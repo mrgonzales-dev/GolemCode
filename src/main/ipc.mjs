@@ -86,6 +86,9 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   });
   handle('projects:open', (id) => getChat().openProject(id));
   handle('workspace:browser-update', (input) => getChat().updateBrowser(input));
+  handle('workspace:tab-activate', (tabId) => getChat().setWorkspaceTab(tabId));
+  handle('workspace:pane-focus', (paneId) => getChat().focusWorkspacePane(paneId));
+  handle('workspace:thread-open', (threadId) => getChat().openWorkspaceThread(threadId));
   handle('app:info', () => {
     const providers = getChat().providers;
     return {

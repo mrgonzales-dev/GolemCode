@@ -69,6 +69,12 @@ import { SUMMARY_IDLE_DELAY_MS, hasCompletedSummaryContext, hasSessionSummaryCon
 import { searchChats as searchRecords } from './search.mjs';
 import { buildThreadUpdatePrompt, parseThreadUpdate } from './threadUpdate.mjs';
 import { browserSnapshot, updateBrowserState } from './browser.mjs';
+import {
+  focusWorkspacePane as focusWorkspacePaneController,
+  layoutSnapshot,
+  openWorkspaceThread as openWorkspaceThreadController,
+  setActiveWorkspaceTab,
+} from './panes.mjs';
 import { workspaceSnapshot } from './workspace.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
 import { withRuntimeInstructions } from './runtimeInstructions.mjs';
@@ -113,6 +119,7 @@ export class Chat {
     this.summaryIdleTimers = new Map();
     this.changeStatsCache = new WeakMap();
     this.browserStates = new Map();
+    this.workspaceLayouts = new Map();
   }
 
   get run() {
@@ -311,6 +318,7 @@ export class Chat {
       this.summaryIdleTimers = new Map();
       this.changeStatsCache = new WeakMap();
       this.browserStates = new Map();
+      this.workspaceLayouts = new Map();
       this.agentPokeEnabled = true;
       this.agentPokeAutoStart = true;
       this.storageError = 'Chat records could not be opened. The original file was preserved.';
@@ -383,7 +391,7 @@ export class Chat {
       projects: this.projects,
       drafts: projectDraftsForSnapshot(this),
       currentProjectId: this.currentProjectId,
-      workspace: { ...workspaceSnapshot(this), browser: browserSnapshot(this) },
+      workspace: { ...workspaceSnapshot(this), browser: browserSnapshot(this), layout: layoutSnapshot(this) },
       models: this.models,
       providers: this.providers,
       version: this.version,
@@ -518,6 +526,18 @@ export class Chat {
     ]);
   }
 
+  setWorkspaceTab(tabId) {
+    return setActiveWorkspaceTab(this, tabId);
+  }
+
+  focusWorkspacePane(paneId) {
+    return focusWorkspacePaneController(this, paneId);
+  }
+
+  openWorkspaceThread(threadId) {
+    return openWorkspaceThreadController(this, threadId);
+  }
+
   workspaceChangeDetails(recordId) {
     if (typeof recordId !== 'string' || !recordId) throw new Error('Thread not found.');
     const candidates = [...(this.records ?? []), this.current, ...(this.projectDrafts?.values?.() ?? [])].filter(
@@ -605,6 +625,7 @@ export class Chat {
     this.summaryAutoAttempts.clear();
     this.changeStatsCache = new WeakMap();
     this.browserStates.clear();
+    this.workspaceLayouts.clear();
     hydrateLoaded(this, data);
     for (const chat of [...this.records, ...this.agents]) {
       chat.queue ??= [];
@@ -639,6 +660,7 @@ export class Chat {
     this.summaryAutoAttempts.clear();
     this.changeStatsCache = new WeakMap();
     this.browserStates.clear();
+    this.workspaceLayouts.clear();
     this.store?.close();
     this.store = undefined;
   }
