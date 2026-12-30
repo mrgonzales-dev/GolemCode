@@ -7,7 +7,7 @@ import {
 } from '../projects/index.mjs';
 import { hydrateAgents } from './agents.mjs';
 import { forgetBrowserState } from './browser.mjs';
-import { forgetWorkspaceLayout } from './panes.mjs';
+import { forgetWorkspaceLayout, pruneThreadFromLayouts } from './panes.mjs';
 import { blankChat } from './state.mjs';
 
 export function fallbackRoot(chat) {
@@ -328,6 +328,7 @@ export function removeChat(chat, id) {
       Boolean(chat.resumePendingFor(chat.records[index])) ||
       agents.some((agent) => chat.runs.has(agent.id) || chat.resumePendingFor(agent));
     if (busy) throw new Error('Stop the running turn before deleting this chat.');
+    pruneThreadFromLayouts(chat, id);
     chat.releaseMcp?.(id);
     chat.cancelIdleSummary?.(id);
     chat.threadUpdates?.delete(id);
@@ -358,6 +359,7 @@ export function removeChat(chat, id) {
   const draftEntry = [...(chat.projectDrafts?.entries() ?? [])].find(([, draft]) => draft.id === id);
   if (!draftEntry) throw new Error('Chat is unavailable.');
   const [projectId] = draftEntry;
+  pruneThreadFromLayouts(chat, id);
   chat.projectDrafts.delete(projectId);
   chat.releaseMcp?.(id);
   chat.cancelIdleSummary?.(id);

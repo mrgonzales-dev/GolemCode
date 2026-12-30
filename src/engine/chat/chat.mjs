@@ -70,10 +70,20 @@ import { searchChats as searchRecords } from './search.mjs';
 import { buildThreadUpdatePrompt, parseThreadUpdate } from './threadUpdate.mjs';
 import { browserSnapshot, updateBrowserState } from './browser.mjs';
 import {
+  closeWorkspacePane as closeWorkspacePaneController,
+  closeWorkspaceTab as closeWorkspaceTabController,
   focusWorkspacePane as focusWorkspacePaneController,
   layoutSnapshot,
+  newThreadPane as newThreadPaneController,
+  newWorkspaceTab as newWorkspaceTabController,
   openWorkspaceThread as openWorkspaceThreadController,
+  pruneThreadFromLayouts as pruneThreadFromLayoutsController,
+  renameWorkspaceTab as renameWorkspaceTabController,
+  resetWorkspacePane as resetWorkspacePaneController,
+  resizeWorkspaceSplit as resizeWorkspaceSplitController,
+  sendNewThread as sendNewThreadController,
   setActiveWorkspaceTab,
+  splitWorkspacePane as splitWorkspacePaneController,
 } from './panes.mjs';
 import { workspaceSnapshot } from './workspace.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
@@ -536,6 +546,46 @@ export class Chat {
 
   openWorkspaceThread(threadId) {
     return openWorkspaceThreadController(this, threadId);
+  }
+
+  splitWorkspacePane(paneId, direction) {
+    return splitWorkspacePaneController(this, paneId, direction);
+  }
+
+  newThreadPane() {
+    return newThreadPaneController(this);
+  }
+
+  newWorkspaceTab() {
+    return newWorkspaceTabController(this);
+  }
+
+  resetWorkspacePane(paneId) {
+    return resetWorkspacePaneController(this, paneId);
+  }
+
+  closeWorkspacePane(paneId) {
+    return closeWorkspacePaneController(this, paneId);
+  }
+
+  closeWorkspaceTab(tabId) {
+    return closeWorkspaceTabController(this, tabId);
+  }
+
+  renameWorkspaceTab(tabId, title) {
+    return renameWorkspaceTabController(this, tabId, title);
+  }
+
+  resizeWorkspaceSplit(splitId, ratio) {
+    return resizeWorkspaceSplitController(this, splitId, ratio);
+  }
+
+  sendNewThread(input) {
+    return sendNewThreadController(this, input);
+  }
+
+  pruneThreadFromLayouts(threadId) {
+    return pruneThreadFromLayoutsController(this, threadId);
   }
 
   workspaceChangeDetails(recordId) {

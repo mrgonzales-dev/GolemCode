@@ -89,6 +89,17 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('workspace:tab-activate', (tabId) => getChat().setWorkspaceTab(tabId));
   handle('workspace:pane-focus', (paneId) => getChat().focusWorkspacePane(paneId));
   handle('workspace:thread-open', (threadId) => getChat().openWorkspaceThread(threadId));
+  handle('workspace:pane-split', (input) => getChat().splitWorkspacePane(input?.paneId ?? input?.id, input?.direction));
+  handle('workspace:tab-new', () => getChat().newWorkspaceTab());
+  handle('workspace:thread-new', () => getChat().newThreadPane());
+  handle('workspace:pane-close', (paneId) => getChat().closeWorkspacePane(paneId));
+  handle('workspace:pane-reset', (paneId) => getChat().resetWorkspacePane(paneId));
+  handle('workspace:tab-close', (tabId) => getChat().closeWorkspaceTab(tabId));
+  handle('workspace:tab-rename', (input) => getChat().renameWorkspaceTab(input?.tabId ?? input?.id, input?.title));
+  handle('workspace:split-resize', (input) =>
+    getChat().resizeWorkspaceSplit(input?.splitId ?? input?.id, input?.ratio),
+  );
+  handle('workspace:thread-send', (input) => getChat().sendNewThread(input));
   handle('app:info', () => {
     const providers = getChat().providers;
     return {
