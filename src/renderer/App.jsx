@@ -1,3 +1,5 @@
+import { defaultBrowserState } from '../shared/browser.js';
+import { BrowserPanel } from './components/BrowserPanel.jsx';
 import { GolemLogo } from './components/GolemLogo.jsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -41,6 +43,7 @@ import { useGridState } from './hooks/useGridState.js';
 import { useRightPanelState } from './hooks/useRightPanelState.js';
 import { useSidebarState } from './hooks/useSidebarState.js';
 import { useVoiceInput } from './hooks/useVoiceInput.js';
+import { browserPanelVisible } from './lib/browserPanel.js';
 import { composerSubmitRoute, resolveComposerDispatch } from './lib/composerDispatch.js';
 import { formatDirectory } from './lib/format.js';
 import { insertDictation } from './lib/dictation.js';
@@ -75,10 +78,14 @@ export function App() {
     agentPoke: { enabled: true, autoStart: true },
   });
   const sidebar = useSidebarState();
-  const { rightPanelOpen, setRightPanelOpen, toggleRightPanel } = useRightPanelState(state.current?.id ?? null);
+  const { rightPanelOpen, setRightPanelOpen } = useRightPanelState(state.current?.id ?? null);
   const grid = useGridState();
   const { editorOpen: editorOpenPreference, setEditorOpen } = useEditorOpenState();
   const editorOpen = editorOpenPreference && !grid.gridMode;
+  const browserState = state.workspace?.browser ?? defaultBrowserState();
+  const browserOpen = Boolean(browserState.open);
+  const browserVisible = browserPanelVisible({ browserOpen, editorOpen });
+  const threadDetailsVisible = Boolean(rightPanelOpen && !browserOpen);
   const sidebarRevealProject = sidebar.revealProject;
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -650,6 +657,7 @@ export function App() {
         attachments: files,
       });
       setRightPanelOpen(true);
+      if (browserOpen) await api.workspace.updateBrowser({ open: false });
       if (draftId) drafts.current.delete(draftId);
       const activeId = stateRef.current ? snapshotActiveId(stateRef.current) : current?.id;
       if (activeId === draftId) {
@@ -661,6 +669,24 @@ export function App() {
     });
     setSending(false);
     return spawned;
+  }
+
+  function toggleBrowserPanel() {
+    if (browserOpen) {
+      void run(() => api.workspace.updateBrowser({ open: false }));
+      return;
+    }
+    setRightPanelOpen(false);
+    void run(() => api.workspace.updateBrowser({ open: true }));
+  }
+
+  function toggleThreadDetails() {
+    if (threadDetailsVisible) {
+      setRightPanelOpen(false);
+      return;
+    }
+    if (browserOpen) void run(() => api.workspace.updateBrowser({ open: false }));
+    if (!rightPanelOpen) setRightPanelOpen(true);
   }
 
   async function send(alternate = false, options = {}) {
@@ -1132,8 +1158,10 @@ export function App() {
       <TitleBar
         sidebarVisible={sidebar.visible}
         onToggleSidebar={sidebar.toggleSidebar}
-        rightPanelOpen={rightPanelOpen}
-        onToggleRightPanel={toggleRightPanel}
+        rightPanelOpen={threadDetailsVisible}
+        onToggleRightPanel={toggleThreadDetails}
+        browserOpen={browserOpen}
+        onToggleBrowser={toggleBrowserPanel}
         editorOpen={editorOpen}
         onToggleEditor={toggleEditor}
         workspaceMode={grid.gridMode}
@@ -1343,9 +1371,7 @@ export function App() {
               {!current?.turns.length && (
                 <div className="composer-welcome">
                   <GolemLogo size={64} />
-                  <h1 className="composer-heading">
-                    {workspaceName ? `New ${workspaceName} session` : 'New session'}
-                  </h1>
+                  <h1 className="composer-heading">{workspaceName ? `New ${workspaceName} session` : 'New session'}</h1>
                 </div>
               )}
               {error && (
@@ -1759,7 +1785,7 @@ export function App() {
           />
         </div>
         <RightPanel
-          open={!grid.gridMode && !editorOpen && rightPanelOpen}
+          open={!grid.gridMode && !editorOpen && threadDetailsVisible}
           agents={state.agents ?? []}
           selectedAgentId={state.selectedAgentId ?? null}
           handoffAgentId={handoffAgentId}
@@ -1779,6 +1805,16 @@ export function App() {
           onStop={(id) => void run(() => api.agents.stop(id))}
           onHandoff={(id) => handoffAgent(id)}
           onRemove={(id) => void run(() => api.agents.remove(id))}
+        />
+        <BrowserPanel
+          key={state.currentProjectId ?? 'none'}
+          open={browserVisible}
+          projectId={state.currentProjectId}
+          url={browserState.url}
+          width={browserState.width}
+          onNavigate={(url) => void run(() => api.workspace.updateBrowser({ url }))}
+          onWidthChange={(width) => void run(() => api.workspace.updateBrowser({ width }))}
+          onOpenExternal={(url) => void run(() => api.openExternal(url))}
         />
       </div>
     </div>

@@ -1,4 +1,5 @@
-import { FileCode2, LayoutGrid, Minus, PanelLeft, Square, SquareMenu, X } from 'lucide-react';
+import { FileCode2, Globe, LayoutGrid, Minus, PanelLeft, Square, SquareMenu, X } from 'lucide-react';
+import { browserToggleState } from '../lib/browserPanel.js';
 import { threadDetailsToggleState } from '../lib/rightPanel.js';
 import { GolemLogo } from './GolemLogo.jsx';
 import { IconButton } from './IconButton.jsx';
@@ -8,6 +9,8 @@ export function TitleBar({
   onToggleSidebar,
   rightPanelOpen,
   onToggleRightPanel,
+  browserOpen = false,
+  onToggleBrowser,
   editorOpen = false,
   onToggleEditor,
   workspaceMode = false,
@@ -17,6 +20,7 @@ export function TitleBar({
   onClose,
 }) {
   const threadDetailsToggle = threadDetailsToggleState({ rightPanelOpen, workspaceMode, editorOpen });
+  const browserToggle = browserToggleState({ browserOpen, editorOpen });
 
   return (
     <header
@@ -58,6 +62,17 @@ export function TitleBar({
           onClick={onToggleWorkspace}
         >
           <LayoutGrid size={15} aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          label="Toggle browser panel"
+          aria-label="Toggle browser panel"
+          className="browser-toggle"
+          aria-pressed={browserToggle.pressed}
+          data-browser-toggle="true"
+          disabled={browserToggle.disabled}
+          onClick={onToggleBrowser}
+        >
+          <Globe size={15} aria-hidden="true" />
         </IconButton>
         <IconButton
           label="Toggle thread details"

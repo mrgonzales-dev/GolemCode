@@ -6,25 +6,11 @@ import { resizeBrowserWidth } from '../lib/browserPanel.js';
 function BrowserWebview({ webviewRef, partition, initialUrl }) {
   const [src] = useState(initialUrl);
   return (
-    <webview
-      ref={webviewRef}
-      className="browser-webview"
-      data-browser-webview="true"
-      partition={partition}
-      src={src}
-    />
+    <webview ref={webviewRef} className="browser-webview" data-browser-webview="true" partition={partition} src={src} />
   );
 }
 
-export function BrowserPanel({
-  open,
-  projectId,
-  url = '',
-  width,
-  onNavigate,
-  onWidthChange,
-  onOpenExternal,
-}) {
+export function BrowserPanel({ open, projectId, url = '', width, onNavigate, onWidthChange, onOpenExternal }) {
   const partition = browserPartition(projectId);
   const [panelWidth, setPanelWidth] = useState(() => clampBrowserWidth(width));
   const [address, setAddress] = useState(url);
@@ -72,7 +58,7 @@ export function BrowserPanel({
 
   useEffect(() => {
     const view = webviewRef.current;
-    if (!hasWebview || !view) return;
+    if (!open || !hasWebview || !view) return;
 
     const syncHistory = () => {
       try {
@@ -125,7 +111,7 @@ export function BrowserPanel({
       view.removeEventListener('dom-ready', onDomReady);
       view.removeEventListener('did-fail-load', onFail);
     };
-  }, [hasWebview, projectId]);
+  }, [hasWebview, open, projectId]);
 
   if (!open || !projectId || !partition) return null;
 
