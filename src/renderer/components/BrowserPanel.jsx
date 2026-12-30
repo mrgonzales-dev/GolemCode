@@ -361,14 +361,21 @@ export function BrowserPanel({
               if (notice.tabId === activeTab.id && notice.message) setNotice({ tabId: null, message: '' });
             }}
             onFocus={() => setEditing(true)}
-            onBlur={() => {
+            onBlur={(event) => {
+              if (event.currentTarget.form?.contains(event.relatedTarget)) return;
               setEditing(false);
               if (!(notice.tabId === activeTab.id && notice.message)) {
                 setAddress({ tabId: activeTab.id, value: activeTab.url });
               }
             }}
           />
-          <button type="submit" className="browser-icon-button" aria-label="Go to address" title="Go">
+          <button
+            type="submit"
+            className="browser-icon-button"
+            aria-label="Go to address"
+            title="Go"
+            onMouseDown={(event) => event.preventDefault()}
+          >
             <CornerUpRight size={13} aria-hidden="true" />
           </button>
         </form>
