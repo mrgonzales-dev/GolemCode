@@ -8,6 +8,11 @@ export function paneTitle(thread) {
   return normalizedTitle(thread?.title) || 'New thread';
 }
 
+export function isDraftId(drafts, id) {
+  if (!id || !Array.isArray(drafts)) return false;
+  return drafts.some((draft) => draft?.id === id);
+}
+
 export function focusedPaneIdOf(layout) {
   if (!layout || !layout.layout) return null;
   if (

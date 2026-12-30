@@ -22,7 +22,7 @@ import { useVoiceInput } from './hooks/useVoiceInput.js';
 import { browserPanelVisible } from './lib/browserPanel.js';
 import { formatDirectory } from './lib/format.js';
 import { buildProjectSidebar } from './lib/projectSidebar.js';
-import { focusedPaneIdOf } from './lib/workspacePanes.js';
+import { focusedPaneIdOf, isDraftId } from './lib/workspacePanes.js';
 
 const api = window.golem;
 const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -241,6 +241,11 @@ export function App() {
     void run(async () => {
       if (grid.gridMode) {
         voice.cancel();
+        if (isDraftId(state.drafts, chatId)) {
+          if (projectId && projectId !== state.currentProjectId) await api.projects.open(projectId);
+          focusPaneComposer();
+          return;
+        }
         await api.workspace.openThread(chatId);
         focusPaneComposer();
         return;

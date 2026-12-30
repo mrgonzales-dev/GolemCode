@@ -109,6 +109,7 @@ export function ThreadPane({
   const [placeholderSelection, setPlaceholderSelection] = useState(null);
   const answeringRef = useRef(false);
   const queuedEditDraft = useRef(null);
+  const queuedEditTarget = useRef(null);
   const editor = useRef(null);
   const scroll = useRef(null);
   const footer = useRef(null);
@@ -299,6 +300,7 @@ export function ThreadPane({
     }
     if (editingQueuedId) void api.cancelQueuedEdit(targetId ?? undefined).catch(() => {});
     queuedEditDraft.current = null;
+    queuedEditTarget.current = null;
     setEditingQueuedId(null);
     lastChat.current = thread.id;
     const saved = draftKey !== null && draftKey !== undefined ? readDraft(drafts, draftKey) : null;
@@ -320,6 +322,16 @@ export function ThreadPane({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the chat id changes, not on every turn update
   }, [thread?.id]);
+
+  useEffect(
+    () => () => {
+      const active = queuedEditTarget.current;
+      if (!active) return;
+      queuedEditTarget.current = null;
+      void api.cancelQueuedEdit(active.targetId ?? undefined).catch(() => {});
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!placeholder) return;
@@ -442,6 +454,7 @@ export function ThreadPane({
       return;
     }
     queuedEditDraft.current = { text, attachments };
+    queuedEditTarget.current = { id: item.id, targetId: targetId ?? undefined };
     setEditingQueuedId(item.id);
     setSpawnMode(false);
     const files = (item.attachments ?? []).map((file) => ({ ...file, id: crypto.randomUUID() }));
@@ -453,6 +466,7 @@ export function ThreadPane({
     if (editingQueuedId === null || voice.sendPending) return;
     const previous = queuedEditDraft.current;
     queuedEditDraft.current = null;
+    queuedEditTarget.current = null;
     setEditingQueuedId(null);
     draft(previous?.text ?? '', previous?.attachments ?? []);
     void api.cancelQueuedEdit(targetId ?? undefined).catch((failure) => reportError(failure.message));
@@ -471,6 +485,7 @@ export function ThreadPane({
         targetId ?? undefined,
       );
       queuedEditDraft.current = null;
+      queuedEditTarget.current = null;
       setEditingQueuedId(null);
       draft(previous?.text ?? '', previous?.attachments ?? []);
       requestAnimationFrame(() => editor.current?.focus());
@@ -775,7 +790,7 @@ export function ThreadPane({
   });
 
   async function stop() {
-    if (stopping) return;
+    if (stopping || placeholder) return;
     setStopping(true);
     await run(() => api.stop(targetId ?? undefined));
     setStopping(false);
@@ -1283,7 +1298,7 @@ export function ThreadPane({
                 selected={selected}
                 variant={variant}
                 permission={thread?.permission}
-                permissions={activeSnapshot.permissions}
+                permissions={placeholder ? [] : activeSnapshot.permissions}
                 open={pickerOpen}
                 onOpenChange={setPickerOpen}
                 disabled={busy || !models.length || editingQueuedId !== null || questionActive || voice.sendPending}
@@ -1374,7 +1389,7 @@ export function ThreadPane({
                     </IconButton>
                   )}
                 </>
-              ) : busy ? (
+              ) : busy && !placeholder ? (
                 <>
                   {(hasContent || voiceSendVisible) && (
                     <button
