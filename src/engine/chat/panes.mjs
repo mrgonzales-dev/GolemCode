@@ -61,6 +61,12 @@ export function layoutSnapshot(chat) {
   return structuredClone(layout);
 }
 
+export function layoutFocusedThreadId(chat, projectId) {
+  if (typeof projectId !== 'string' || !projectId) return null;
+  const layout = ensureProjectLayout(chat, projectId);
+  return fallbackFocusedPane(layout)?.threadId ?? null;
+}
+
 function activateLayoutPane(chat, pane, layout) {
   const previousDirectory = chat.current?.directory;
   layout.focusedPaneId = pane.id;

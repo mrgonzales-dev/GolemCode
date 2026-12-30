@@ -7,7 +7,7 @@ import {
 } from '../projects/index.mjs';
 import { hydrateAgents } from './agents.mjs';
 import { forgetBrowserState } from './browser.mjs';
-import { forgetWorkspaceLayout, pruneThreadFromLayouts } from './panes.mjs';
+import { forgetWorkspaceLayout, layoutFocusedThreadId, pruneThreadFromLayouts } from './panes.mjs';
 import { blankChat } from './state.mjs';
 
 export function fallbackRoot(chat) {
@@ -66,6 +66,16 @@ export function mostRecentPersistedChat(chat, projectId) {
       if (!latest) return entry;
       return (entry.updated ?? 0) > (latest.updated ?? 0) ? entry : latest;
     }, undefined);
+}
+
+function nextChatAfterRemoval(chat, project) {
+  const focusedThreadId = layoutFocusedThreadId(chat, project.id);
+  const focused = focusedThreadId
+    ? chat.records.find(
+        (record) => record.id === focusedThreadId && !record.parentId && record.projectId === project.id,
+      )
+    : undefined;
+  return focused ?? mostRecentPersistedChat(chat, project.id);
 }
 
 export function adoptCurrentBlankDraft(chat) {
@@ -329,6 +339,7 @@ export function removeChat(chat, id) {
       agents.some((agent) => chat.runs.has(agent.id) || chat.resumePendingFor(agent));
     if (busy) throw new Error('Stop the running turn before deleting this chat.');
     pruneThreadFromLayouts(chat, id);
+    if (chat.queueEdit?.chatId === id) chat.queueEdit = null;
     chat.releaseMcp?.(id);
     chat.cancelIdleSummary?.(id);
     chat.threadUpdates?.delete(id);
@@ -350,7 +361,7 @@ export function removeChat(chat, id) {
       chat.projects.find((entry) => entry.id === chat.currentProjectId) ??
       chat.projects[0] ??
       ensureDefaultProject(chat);
-    const nextChat = mostRecentPersistedChat(chat, project.id);
+    const nextChat = nextChatAfterRemoval(chat, project);
     const target = nextChat ?? ensureProjectDraft(chat, project);
     chat.currentProjectId = project.id;
     activateChat(chat, target);
@@ -360,6 +371,7 @@ export function removeChat(chat, id) {
   if (!draftEntry) throw new Error('Chat is unavailable.');
   const [projectId] = draftEntry;
   pruneThreadFromLayouts(chat, id);
+  if (chat.queueEdit?.chatId === id) chat.queueEdit = null;
   chat.projectDrafts.delete(projectId);
   chat.releaseMcp?.(id);
   chat.cancelIdleSummary?.(id);
@@ -375,7 +387,7 @@ export function removeChat(chat, id) {
     chat.projects.find((entry) => entry.id === chat.currentProjectId) ??
     chat.projects[0] ??
     ensureDefaultProject(chat);
-  const nextChat = mostRecentPersistedChat(chat, project.id);
+  const nextChat = nextChatAfterRemoval(chat, project);
   const target = nextChat ?? ensureProjectDraft(chat, project);
   chat.currentProjectId = project.id;
   activateChat(chat, target);

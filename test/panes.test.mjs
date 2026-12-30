@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Chat } from '../src/engine/chat/index.mjs';
-import { layoutSnapshot, projectRootRecords } from '../src/engine/chat/panes.mjs';
+import { layoutFocusedThreadId, layoutSnapshot, projectRootRecords } from '../src/engine/chat/panes.mjs';
 import { Store } from '../src/engine/storage/index.mjs';
 import {
   createPane,
@@ -662,6 +662,57 @@ test('removeChat prunes deleted thread pane and keeps layout valid', async (t) =
   const persistedPane = findPane(persistedB.layout, persistedB.focusedPaneId);
   assert.ok(persistedPane);
   assert.equal(persistedPane.threadId, null);
+});
+
+test('removeChat prefers layout focused thread over a more recently updated thread', async (t) => {
+  const { chat, path, projectA } = await makeWorkspace(t, {
+    beforeClose(store, seeded) {
+      store.saveChat({
+        id: 'd',
+        projectId: seeded.projectA.id,
+        directory: seeded.projectA.workspaceRoot,
+        title: 'Thread D',
+        updated: 90,
+        created: 15,
+        session: 'd-session',
+        selection: model,
+      });
+    },
+  });
+  await chat.init();
+  let layout = chat.snapshot().workspace.layout;
+  assert.deepEqual(
+    projectRootRecords(chat, projectA.id).map((record) => record.id),
+    ['a', 'd', 'b'],
+  );
+  assert.equal(layoutFocusedThreadId(chat, projectA.id), 'a');
+  const bPane = paneByThread(layout, 'b');
+  assert.ok(bPane);
+  chat.focusWorkspacePane(bPane.id);
+  assert.equal(chat.snapshot().current.id, 'b');
+
+  chat.remove('b');
+  const snapshot = chat.snapshot();
+  layout = snapshot.workspace.layout;
+  assert.equal(chat.records.find((record) => record.id === 'd').updated, 90);
+  assert.equal(findPane(layout.layout, layout.focusedPaneId).threadId, 'a');
+  assert.equal(snapshot.current.id, 'a');
+  const store = new Store(path);
+  assert.equal(store.getMeta('current_chat'), 'a');
+  store.close();
+});
+
+test('removeChat clears queueEdit targeting the deleted thread', async (t) => {
+  const { chat } = await makeWorkspace(t);
+  await chat.init();
+  chat.snapshot();
+  const b = chat.records.find((record) => record.id === 'b');
+  b.queue = [{ id: 'queued-b', text: 'queued work', attachments: [], selection: model, created: 1 }];
+  chat.beginQueuedEdit('queued-b', 'b');
+  assert.deepEqual(chat.queueEdit, { chatId: 'b', id: 'queued-b' });
+
+  chat.remove('b');
+  assert.equal(chat.queueEdit, null);
 });
 
 test('layout persists across reopen after structural mutations', async (t) => {
