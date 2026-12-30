@@ -50,13 +50,12 @@ export function TitleBar({
           className="editor-toggle"
           aria-pressed={editorOpen}
           data-editor-toggle="true"
-          disabled={workspaceMode}
           onClick={onToggleEditor}
         >
           <FileCode2 size={15} aria-hidden="true" />
         </IconButton>
         <IconButton
-          label="Toggle workspace overview (Ctrl/Cmd+Shift+G)"
+          label="Toggle workspace panes (Ctrl/Cmd+Shift+G)"
           className="workspace-toggle"
           aria-pressed={workspaceMode}
           onClick={onToggleWorkspace}

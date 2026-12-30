@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { findPane } from '../../shared/workspaceLayout.js';
 import {
   ArrowUp,
   Bot,
@@ -42,6 +43,17 @@ import { dictationSubmitCopy, dictationSubmitMode } from '../lib/voiceUi.js';
 const api = window.golem;
 const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const snapshotActiveId = (value) => value?.activeAgent?.id ?? value?.current?.id ?? null;
+const paneStillBound = (value, paneId, threadId) => {
+  if (!paneId) return false;
+  const tabs = value?.workspace?.layout?.tabs;
+  if (!Array.isArray(tabs)) return false;
+  const expected = threadId ?? null;
+  for (const tab of tabs) {
+    const pane = findPane(tab?.layout, paneId);
+    if (pane) return pane.threadId === expected;
+  }
+  return false;
+};
 
 export function ThreadPane({
   snapshot,
@@ -67,7 +79,6 @@ export function ThreadPane({
   onDraftChange,
   onError,
   error: externalError,
-  hidden = false,
   spawnResetKey = 0,
 }) {
   const focused = mode === 'focused';
@@ -275,7 +286,6 @@ export function ThreadPane({
     insertDictationRef.current = insertDictationText;
   });
 
-  if (hidden && pickerOpen) setPickerOpen(false);
   if (spawnResetKey !== seenSpawnResetKey) {
     setSeenSpawnResetKey(spawnResetKey);
     if (spawnMode) setSpawnMode(false);
@@ -283,7 +293,7 @@ export function ThreadPane({
 
   useEffect(() => {
     if (!thread || thread.id === lastChat.current) return;
-    voice.cancel();
+    if (focused || lastChat.current) voice.cancel();
     const previousChatId = lastChat.current;
     if (editingQueuedId && queuedEditDraft.current && previousChatId) {
       writeDraft(drafts, previousChatId, {
@@ -309,9 +319,17 @@ export function ThreadPane({
     scrollingToEnd.current = false;
     hideScrollToEndPill();
     setCurrentTurn(-1);
-    if (editor.current && editor.current.offsetParent !== null) editor.current.focus();
+    if (editor.current && editor.current.offsetParent !== null) {
+      if (focused || editor.current.closest('.workspace-pane.focused')) editor.current.focus();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the chat id changes, not on every turn update
   }, [thread?.id]);
+
+  useEffect(() => {
+    if (!placeholder) return;
+    const area = editor.current;
+    if (area && area.closest('.workspace-pane.focused')) area.focus();
+  }, [placeholder]);
 
   useLayoutEffect(() => {
     if (atBottom.current) {
@@ -482,7 +500,12 @@ export function ThreadPane({
       : { text, attachments };
     await run(async () => {
       const added = await load(limit);
-      if (!added.length || (!placeholder && snapshotActiveId(snapshotRef.current) !== id)) return;
+      if (!added.length) return;
+      if (paned) {
+        if (!paneStillBound(snapshotRef.current, paneId, placeholder ? null : id)) return;
+      } else if (!placeholder && snapshotActiveId(snapshotRef.current) !== id) {
+        return;
+      }
       if (latest.attachments.length + added.length > 6) throw new Error('Attach up to six files.');
       draft(
         latest.text,
@@ -626,8 +649,10 @@ export function ThreadPane({
       });
       await onSpawned?.(targetId ?? spawnDraftId ?? null);
       if (spawnDraftId) clearDraft(drafts, spawnDraftId);
-      const activeId = snapshotRef.current ? snapshotActiveId(snapshotRef.current) : thread?.id;
-      if (activeId === spawnDraftId) {
+      const stillBound = paned
+        ? paneStillBound(snapshotRef.current, paneId, thread?.id ?? null)
+        : (snapshotRef.current ? snapshotActiveId(snapshotRef.current) : thread?.id) === spawnDraftId;
+      if (stillBound) {
         setText('');
         setAttachments([]);
         notifyDraft({ text: '', attachments: [] });
@@ -719,8 +744,8 @@ export function ThreadPane({
     }
     if (!selected || sending || (!draftText.trim() && !draftAttachments.length)) return;
     const action = resolveComposerDispatch({
-      running: Boolean(activeSnapshot.busy),
-      canSteer: Boolean(activeSnapshot.canSteer),
+      running,
+      canSteer,
       followUpBehavior: activeSnapshot.followUpBehavior ?? 'steer',
       alternate,
     });

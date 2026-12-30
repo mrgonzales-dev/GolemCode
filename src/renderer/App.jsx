@@ -1,20 +1,19 @@
 import { defaultBrowserState } from '../shared/browser.js';
+import { findPane, firstPaneId } from '../shared/workspaceLayout.js';
 import { BrowserPanel } from './components/BrowserPanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentBar } from './components/AgentBar.jsx';
 import { EditorPane } from './components/editor/EditorPane.jsx';
-import { modelKey } from './components/ModelPicker.jsx';
 import { ProjectSidebar } from './components/sidebar/ProjectSidebar.jsx';
 import { AboutSettings } from './components/settings/AboutSettings.jsx';
 import { GeneralSettings } from './components/settings/GeneralSettings.jsx';
 import { SettingsDialog } from './components/settings/SettingsDialog.jsx';
 import { UsageDialog } from './components/UsageDialog.jsx';
-import { WorkspaceChangesDialog } from './components/WorkspaceChangesDialog.jsx';
 import { VoiceSettings } from './components/settings/VoiceSettings.jsx';
 import { RightPanel } from './components/RightPanel.jsx';
 import { ThreadPane } from './components/ThreadPane.jsx';
 import { TitleBar } from './components/TitleBar.jsx';
-import { WorkspaceView } from './components/WorkspaceView.jsx';
+import { WorkspacePanes } from './components/WorkspacePanes.jsx';
 import { useEditorOpenState } from './hooks/useEditorOpenState.js';
 import { useGridState } from './hooks/useGridState.js';
 import { useRightPanelState } from './hooks/useRightPanelState.js';
@@ -23,12 +22,19 @@ import { useVoiceInput } from './hooks/useVoiceInput.js';
 import { browserPanelVisible } from './lib/browserPanel.js';
 import { formatDirectory } from './lib/format.js';
 import { buildProjectSidebar } from './lib/projectSidebar.js';
-import { orderWorkspaceThreads } from './lib/workspaceThreads.js';
-import { workspaceQuickSendInput } from './lib/workspaceQuickChat.js';
+import { focusedPaneIdOf } from './lib/workspacePanes.js';
 
 const api = window.golem;
 const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const noop = () => {};
+
+function focusedPaneVoiceKey(layout, focusedPaneId) {
+  if (!layout || !Array.isArray(layout.tabs) || layout.tabs.length === 0) return null;
+  const tab = layout.tabs.find((entry) => entry.id === layout.activeTabId) ?? layout.tabs[0];
+  const paneId = focusedPaneId || (tab?.layout ? firstPaneId(tab.layout) : null);
+  const pane = paneId ? findPane(tab?.layout, paneId) : null;
+  return pane ? (pane.threadId ?? pane.id) : null;
+}
 
 export function App() {
   const [state, setState] = useState({
@@ -45,8 +51,7 @@ export function App() {
   const sidebar = useSidebarState();
   const { rightPanelOpen, setRightPanelOpen } = useRightPanelState(state.current?.id ?? null);
   const grid = useGridState();
-  const { editorOpen: editorOpenPreference, setEditorOpen } = useEditorOpenState();
-  const editorOpen = editorOpenPreference && !grid.gridMode;
+  const { editorOpen, setEditorOpen } = useEditorOpenState();
   const browserState = state.workspace?.browser ?? defaultBrowserState();
   const browserOpen = Boolean(browserState.open);
   const browserVisible = browserPanelVisible({ browserOpen, editorOpen });
@@ -56,16 +61,15 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
   const [usageOpen, setUsageOpen] = useState(false);
-  const [changesThread, setChangesThread] = useState(null);
   const [editorRequest, setEditorRequest] = useState(null);
   const [handoffAgentId, setHandoffAgentId] = useState(null);
   const [focusedDraft, setFocusedDraft] = useState({ text: '', attachments: [] });
   const [spawnResetKey, setSpawnResetKey] = useState(0);
   const [questionDrafts] = useState(() => ({}));
   const [drafts] = useState(() => new Map());
+  const [voiceActiveKey, setVoiceActiveKey] = useState(null);
   const settingsButton = useRef(null);
   const usageButton = useRef(null);
-  const workspaceVoiceInsertRef = useRef(null);
   const voiceTargetRef = useRef({ key: null, insert: null });
   const editorRequestId = useRef(0);
   const revealedInitial = useRef(false);
@@ -73,27 +77,22 @@ export function App() {
   const handleVoiceFocus = useCallback((key, insert) => {
     if (!insert) {
       if (voiceTargetRef.current.key === key) voiceTargetRef.current = { key: null, insert: null };
+      setVoiceActiveKey((current) => (current === key ? null : current));
       return;
     }
     voiceTargetRef.current = { key, insert };
+    setVoiceActiveKey(key);
   }, []);
   const voice = useVoiceInput({
     onTranscript: (transcript) => {
-      if (grid.gridMode && workspaceVoiceInsertRef.current) {
-        const result = workspaceVoiceInsertRef.current(transcript);
-        if (result?.inserted) return result;
-      }
       const insert = voiceTargetRef.current?.insert;
       if (insert) {
         const result = insert(transcript);
-        if (result) return result;
+        if (result?.inserted) return result;
       }
       return { inserted: false };
     },
   });
-  const registerWorkspaceVoice = useCallback((insert) => {
-    workspaceVoiceInsertRef.current = insert;
-  }, []);
   const dictationShortcut = modLabel === '⌘' ? '⌘⇧D' : 'Ctrl+Shift+D';
   const thread = state.current;
   const activeAgent = state.activeAgent ?? null;
@@ -122,23 +121,16 @@ export function App() {
       thread?.id,
     ],
   );
-  const workspaceGroup = sidebarModel.projects.find((entry) => entry.project.id === state.currentProjectId);
-  const workspaceOrder = workspaceGroup
-    ? [...workspaceGroup.chats.map((chat) => chat.id), ...(workspaceGroup.draft ? [workspaceGroup.draft.id] : [])]
-    : [];
-  const workspaceThreads = orderWorkspaceThreads(state.workspace?.threads ?? [], workspaceOrder);
   const workspaceProject = (state.projects ?? []).find((project) => project.id === state.currentProjectId);
   const workspaceRoot = workspaceProject?.workspaceRoot ?? current?.directory ?? '';
   const workspaceName = workspaceProject?.title?.trim() || (workspaceRoot ? formatDirectory(workspaceRoot) : '');
-  const selection = current?.selection;
-  const selected =
-    state.models.find((model) => selection && modelKey(model) === modelKey(selection)) ??
-    state.models.find((model) => model.isDefault) ??
-    state.models[0];
-  const variant =
-    selected && selection && modelKey(selected) === modelKey(selection) && selected.variants.includes(selection.variant)
-      ? selection.variant
-      : '';
+  const workspaceThreadsById = useMemo(() => {
+    const list = Array.isArray(state.workspace?.threads) ? state.workspace.threads : [];
+    return new Map(list.filter((entry) => entry?.id).map((entry) => [entry.id, entry]));
+  }, [state.workspace]);
+  const workspaceFocusedPaneId = focusedPaneIdOf(state.workspace?.layout);
+  const workspaceVoiceActiveKey =
+    focusedPaneVoiceKey(state.workspace?.layout, workspaceFocusedPaneId) ?? voiceActiveKey;
 
   useEffect(() => {
     let changed = false;
@@ -161,10 +153,6 @@ export function App() {
     revealedInitial.current = true;
     sidebarRevealProject(state.currentProjectId);
   }, [state.currentProjectId, state.projects, sidebarRevealProject]);
-
-  useEffect(() => {
-    if (grid.gridMode && editorOpenPreference) setEditorOpen(false);
-  }, [grid.gridMode, editorOpenPreference, setEditorOpen]);
 
   async function run(action) {
     setLocalError('');
@@ -200,11 +188,26 @@ export function App() {
     });
   }
 
+  function focusPaneComposer() {
+    requestAnimationFrame(() => {
+      const composer = document.querySelector('.workspace-pane.focused .composer textarea');
+      composer?.focus();
+    });
+  }
+
   async function startNewChat(projectId) {
     if (!projectId) return null;
     sidebar.revealProject(projectId);
     sidebar.expandProject(projectId);
     if (sidebar.isNarrow) sidebar.closeOverlay();
+    if (grid.gridMode) {
+      voice.cancel();
+      setEditorOpen(false);
+      if (projectId !== state.currentProjectId) await api.projects.open(projectId);
+      await api.workspace.newThread();
+      focusPaneComposer();
+      return null;
+    }
     await api.projects.newChat(projectId);
     const next = await api.snapshot();
     grid.setGridMode(false);
@@ -222,6 +225,7 @@ export function App() {
   }
 
   async function handleSpawned() {
+    if (grid.gridMode) return;
     setRightPanelOpen(true);
     if (browserOpen) await api.workspace.updateBrowser({ open: false });
   }
@@ -236,6 +240,12 @@ export function App() {
     if (sidebar.isNarrow) sidebar.closeOverlay();
     setEditorOpen(false);
     void run(async () => {
+      if (grid.gridMode) {
+        voice.cancel();
+        await api.workspace.openThread(chatId);
+        focusPaneComposer();
+        return;
+      }
       await api.open(chatId);
       grid.setGridMode(false);
       focusComposer();
@@ -245,23 +255,42 @@ export function App() {
   function toggleWorkspace() {
     const next = !grid.gridMode;
     voice.cancel();
-    if (next) {
-      setEditorOpen(false);
-      if (state.selectedAgentId) void run(() => api.agents.select(null));
+    if (!next) {
+      grid.setGridMode(false);
+      return;
     }
-    grid.setGridMode(next);
+    setSettingsOpen(false);
+    setUsageOpen(false);
+    setEditorOpen(false);
+    grid.setGridMode(true);
+    void run(async () => {
+      if (state.selectedAgentId) await api.agents.select(null);
+      const currentThread = state.current;
+      if (currentThread && (state.history ?? []).some((entry) => entry.id === currentThread.id)) {
+        await api.workspace.openThread(currentThread.id);
+      }
+    });
   }
 
   function toggleWorkspaceForProject(projectId) {
     if (grid.gridMode && state.currentProjectId === projectId) {
+      voice.cancel();
       grid.setGridMode(false);
       return;
     }
     void run(async () => {
-      if (state.currentProjectId !== projectId) await api.projects.open(projectId);
       voice.cancel();
       setEditorOpen(false);
-      if (state.selectedAgentId) await api.agents.select(null);
+      let snapshotState = state;
+      if (state.currentProjectId !== projectId) {
+        await api.projects.open(projectId);
+        snapshotState = await api.snapshot();
+      }
+      if (state.selectedAgentId || snapshotState.selectedAgentId) await api.agents.select(null);
+      const currentThread = snapshotState.current;
+      if (currentThread && (snapshotState.history ?? []).some((entry) => entry.id === currentThread.id)) {
+        await api.workspace.openThread(currentThread.id);
+      }
       grid.setGridMode(true);
     });
   }
@@ -270,55 +299,32 @@ export function App() {
     if (!path) return;
     voice.cancel();
     const id = ++editorRequestId.current;
-    grid.setGridMode(false);
     setEditorOpen(true);
     setEditorRequest({ id, path, line: options.line ?? null });
   }
 
   function toggleEditor() {
-    if (editorOpenPreference) {
+    if (editorOpen) {
       setEditorOpen(false);
       if (!grid.gridMode) focusComposer();
       return;
     }
     voice.cancel();
-    grid.setGridMode(false);
     setEditorOpen(true);
   }
 
-  async function openWorkspaceThread(id) {
-    if (state.selectedAgentId) await api.agents.select(null);
-    if (state.current?.id !== id) await api.open(id);
+  function focusWorkspacePane(paneId) {
+    if (!paneId || paneId === workspaceFocusedPaneId) return undefined;
+    return run(() => api.workspace.focusPane(paneId));
+  }
+
+  function maximizePane(paneId) {
     voice.cancel();
-    grid.setGridMode(false);
-    focusComposer();
-  }
-
-  async function createWorkspaceThread({ text, attachments = [], model, variant: effort = '' }) {
-    const clean = String(text ?? '').trim();
-    if (!clean && !attachments.length) throw new Error('Describe what the thread should do.');
-    if (!model) throw new Error('Choose an available model.');
-    const projectId = state.currentProjectId ?? state.current?.projectId;
-    if (!projectId) throw new Error('Open a project first.');
-    await api.projects.newChat(projectId);
-    setSpawnResetKey((value) => value + 1);
-    await api.send({
-      text: clean,
-      attachments,
-      model: {
-        id: model.id,
-        providerID: model.providerID,
-        instanceId: model.instanceId,
-        ...(effort ? { variant: effort } : {}),
-      },
-      mode: 'auto',
+    return run(async () => {
+      await api.workspace.focusPane(paneId);
+      grid.setGridMode(false);
+      setEditorOpen(false);
     });
-  }
-
-  async function sendWorkspaceMessage({ chatId, text, model, variant = '' }) {
-    const input = workspaceQuickSendInput({ chatId, text, model, variant });
-    if (!input) throw new Error('Enter a message.');
-    return api.send(input);
   }
 
   function addProject() {
@@ -376,7 +382,6 @@ export function App() {
   function openSettings(section = 'general') {
     voice.cancel();
     setUsageOpen(false);
-    setChangesThread(null);
     setSettingsSection(section);
     setSettingsOpen(true);
   }
@@ -384,16 +389,7 @@ export function App() {
   function openUsage() {
     voice.cancel();
     setSettingsOpen(false);
-    setChangesThread(null);
     setUsageOpen(true);
-  }
-
-  function openWorkspaceChanges(threadId) {
-    const target = workspaceThreads.find((thread) => thread.id === threadId);
-    voice.cancel();
-    setSettingsOpen(false);
-    setUsageOpen(false);
-    setChangesThread({ id: threadId, title: target?.title ?? 'Untitled thread' });
   }
 
   async function handoffAgent(id) {
@@ -495,18 +491,6 @@ export function App() {
       )}
 
       {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} returnFocusRef={usageButton} />}
-      {changesThread && (
-        <WorkspaceChangesDialog
-          threadId={changesThread.id}
-          threadTitle={changesThread.title}
-          signature={(() => {
-            const live = workspaceThreads.find((thread) => thread.id === changesThread.id);
-            const changes = live?.changes;
-            return changes ? `${changes.files}:${changes.additions}:${changes.deletions}` : '';
-          })()}
-          onClose={() => setChangesThread(null)}
-        />
-      )}
 
       <div className="workspace">
         {sidebar.visible && (
@@ -553,64 +537,75 @@ export function App() {
           />
         )}
         <div className={'chat-pane' + (grid.gridMode ? ' workspace-mode' : '') + (editorOpen ? ' editor-open' : '')}>
-          {grid.gridMode && (
-            <WorkspaceView
-              projectTitle={workspaceProject?.title ?? 'Workspace'}
-              threads={workspaceThreads}
-              currentId={state.current?.id}
-              models={state.models}
-              defaultModel={selected}
-              defaultVariant={variant}
+          {grid.gridMode ? (
+            <WorkspacePanes
+              project={{ id: state.currentProjectId, title: workspaceName, workspaceRoot }}
+              layout={state.workspace?.layout}
+              threads={workspaceThreadsById}
+              snapshot={state}
+              drafts={drafts}
+              questionDrafts={questionDrafts}
               voice={voice}
+              voiceActiveKey={workspaceVoiceActiveKey}
               dictationShortcut={dictationShortcut}
               error={localError}
-              onDismissError={() => setLocalError('')}
-              onOpenThread={(id) => run(() => openWorkspaceThread(id))}
-              onCreateThread={createWorkspaceThread}
-              onSendMessage={sendWorkspaceMessage}
-              onPickFiles={(limit) => api.pickFiles(limit)}
+              onDismissError={localError ? () => setLocalError('') : undefined}
+              onRetryConnection={() => void run(() => api.refresh())}
+              onRecoverStorage={() => void run(() => api.recoverStorage())}
+              onActivateTab={(tabId) => void run(() => api.workspace.activateTab(tabId))}
+              onFocusPane={focusWorkspacePane}
+              onNewTab={() => void run(() => api.workspace.newTab())}
+              onCloseTab={(tabId) => void run(() => api.workspace.closeTab(tabId))}
+              onRenameTab={(tabId, title) => void run(() => api.workspace.renameTab(tabId, title))}
+              onSplitPane={(paneId, direction) => void run(() => api.workspace.splitPane(paneId, direction))}
+              onClosePane={(paneId) => void run(() => api.workspace.closePane(paneId))}
+              onResetPane={(paneId) => void run(() => api.workspace.resetPane(paneId))}
+              onResizeSplit={(splitId, ratio) => void run(() => api.workspace.resizeSplit(splitId, ratio))}
+              onMaximizePane={maximizePane}
               onOpenSettings={openSettings}
-              registerVoiceInsert={registerWorkspaceVoice}
+              onOpenFile={openInEditor}
               onRenameThread={(id, title) => void renameChat(id, title)}
               onRemoveThread={(id) => void removeChat(id)}
-              onUpdateThreadSummary={updateThreadSummary}
-              onOpenChanges={openWorkspaceChanges}
+              onUpdateThreadSummary={(id) => void updateThreadSummary(id)}
+              onVoiceFocus={handleVoiceFocus}
             />
+          ) : (
+            <>
+              {viewingAgent && activeAgent && (
+                <AgentBar
+                  threadTitle={thread?.title ?? 'Thread'}
+                  agentTitle={activeAgent.title}
+                  onBack={() => void run(() => api.agents.select(null))}
+                />
+              )}
+              <ThreadPane
+                snapshot={state}
+                thread={current}
+                mode="focused"
+                targetId={null}
+                paneId={null}
+                project={{ id: state.currentProjectId, title: workspaceName, workspaceRoot: workspaceRoot }}
+                draftKey={current?.id ?? null}
+                drafts={drafts}
+                questionDrafts={questionDrafts}
+                voice={voice}
+                voiceKey={current?.id ?? null}
+                voiceActive
+                onVoiceFocus={handleVoiceFocus}
+                dictationShortcut={dictationShortcut}
+                onOpenSettings={openSettings}
+                onOpenFile={openInEditor}
+                onFocus={noop}
+                onMaximize={noop}
+                onClear={clearCurrentChat}
+                onSpawned={handleSpawned}
+                onDraftChange={setFocusedDraft}
+                onError={setLocalError}
+                error={localError}
+                spawnResetKey={spawnResetKey}
+              />
+            </>
           )}
-          {viewingAgent && activeAgent && (
-            <AgentBar
-              threadTitle={thread?.title ?? 'Thread'}
-              agentTitle={activeAgent.title}
-              onBack={() => void run(() => api.agents.select(null))}
-            />
-          )}
-          <ThreadPane
-            snapshot={state}
-            thread={current}
-            mode="focused"
-            targetId={null}
-            paneId={null}
-            project={{ id: state.currentProjectId, title: workspaceName, workspaceRoot: workspaceRoot }}
-            draftKey={current?.id ?? null}
-            drafts={drafts}
-            questionDrafts={questionDrafts}
-            voice={voice}
-            voiceKey={current?.id ?? null}
-            voiceActive
-            onVoiceFocus={handleVoiceFocus}
-            dictationShortcut={dictationShortcut}
-            onOpenSettings={openSettings}
-            onOpenFile={openInEditor}
-            onFocus={noop}
-            onMaximize={noop}
-            onClear={clearCurrentChat}
-            onSpawned={handleSpawned}
-            onDraftChange={setFocusedDraft}
-            onError={setLocalError}
-            error={localError}
-            hidden={grid.gridMode}
-            spawnResetKey={spawnResetKey}
-          />
           <EditorPane
             open={editorOpen}
             projectId={state.currentProjectId}

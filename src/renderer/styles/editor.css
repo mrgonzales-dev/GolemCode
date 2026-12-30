@@ -311,9 +311,6 @@
 .chat-pane.editor-open > .main,
 .chat-pane.editor-open > .footer,
 .chat-pane.editor-open > .agent-bar,
-.chat-pane.editor-open > .workspace-view {
-  display: none;
-}
-.chat-pane.workspace-mode > .editor-pane {
+.chat-pane.editor-open > .workspace-panes {
   display: none;
 }
