@@ -79,18 +79,14 @@ import {
 } from './browser.mjs';
 import {
   closeWorkspacePane as closeWorkspacePaneController,
-  closeWorkspaceTab as closeWorkspaceTabController,
   focusWorkspacePane as focusWorkspacePaneController,
   layoutSnapshot,
   newThreadPane as newThreadPaneController,
-  newWorkspaceTab as newWorkspaceTabController,
   openWorkspaceThread as openWorkspaceThreadController,
   pruneThreadFromLayouts as pruneThreadFromLayoutsController,
-  renameWorkspaceTab as renameWorkspaceTabController,
   resetWorkspacePane as resetWorkspacePaneController,
   resizeWorkspaceSplit as resizeWorkspaceSplitController,
   sendNewThread as sendNewThreadController,
-  setActiveWorkspaceTab,
   splitWorkspacePane as splitWorkspacePaneController,
 } from './panes.mjs';
 import { workspaceSnapshot } from './workspace.mjs';
@@ -564,10 +560,6 @@ export class Chat {
     ]);
   }
 
-  setWorkspaceTab(tabId) {
-    return setActiveWorkspaceTab(this, tabId);
-  }
-
   focusWorkspacePane(paneId) {
     return focusWorkspacePaneController(this, paneId);
   }
@@ -584,24 +576,12 @@ export class Chat {
     return newThreadPaneController(this);
   }
 
-  newWorkspaceTab() {
-    return newWorkspaceTabController(this);
-  }
-
   resetWorkspacePane(paneId) {
     return resetWorkspacePaneController(this, paneId);
   }
 
   closeWorkspacePane(paneId) {
     return closeWorkspacePaneController(this, paneId);
-  }
-
-  closeWorkspaceTab(tabId) {
-    return closeWorkspaceTabController(this, tabId);
-  }
-
-  renameWorkspaceTab(tabId, title) {
-    return renameWorkspaceTabController(this, tabId, title);
   }
 
   resizeWorkspaceSplit(splitId, ratio) {

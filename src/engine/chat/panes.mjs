@@ -1,5 +1,4 @@
 import {
-  MAX_TAB_TITLE,
   createDefaultLayout,
   createPane,
   findPane,
@@ -35,29 +34,12 @@ function persistLayoutAndEmit(chat, projectId) {
 }
 
 function locatePane(layout, paneId) {
-  for (const [index, tab] of layout.tabs.entries()) {
-    const pane = findPane(tab.layout, paneId);
-    if (pane) return { index, tab, pane };
-  }
-  return null;
+  const pane = findPane(layout.layout, paneId);
+  return pane ? { pane } : null;
 }
 
-function locateTab(layout, tabId) {
-  const index = layout.tabs.findIndex((tab) => tab.id === tabId);
-  return index === -1 ? null : { index, tab: layout.tabs[index] };
-}
-
-function fallbackFocusedPane(tab) {
-  return findPane(tab.layout, tab.focusedPaneId) ?? findPane(tab.layout, firstPaneId(tab.layout));
-}
-
-function resetTabToPlaceholder(tab, layout) {
-  const replacement = createPane(null);
-  tab.layout = replacement;
-  tab.focusedPaneId = replacement.id;
-  tab.title = '';
-  layout.activeTabId = tab.id;
-  return replacement;
+function fallbackFocusedPane(layout) {
+  return findPane(layout.layout, layout.focusedPaneId) ?? findPane(layout.layout, firstPaneId(layout.layout));
 }
 
 export function ensureProjectLayout(chat, projectId) {
@@ -79,10 +61,9 @@ export function layoutSnapshot(chat) {
   return structuredClone(layout);
 }
 
-function activateLayoutPane(chat, tab, pane, layout) {
+function activateLayoutPane(chat, pane, layout) {
   const previousDirectory = chat.current?.directory;
-  layout.activeTabId = tab.id;
-  tab.focusedPaneId = pane.id;
+  layout.focusedPaneId = pane.id;
   if (pane.threadId === null || pane.threadId === undefined) return false;
   const record = (chat.records ?? []).find(
     (entry) => entry.id === pane.threadId && !entry.parentId && entry.projectId === chat.currentProjectId,
@@ -104,28 +85,13 @@ function emitActivation(chat, changedDirectory) {
   if (changedDirectory) void chat.refresh();
 }
 
-export function setActiveWorkspaceTab(chat, tabId) {
-  const layout = ensureProjectLayout(chat, chat.currentProjectId);
-  const tab = layout.tabs.find((entry) => entry.id === tabId);
-  if (!tab) throw new Error('Tab is unavailable.');
-  const focusedPane = findPane(tab.layout, tab.focusedPaneId) ?? findPane(tab.layout, firstPaneId(tab.layout));
-  if (!focusedPane) throw new Error('Pane is unavailable.');
-  const changedDirectory = activateLayoutPane(chat, tab, focusedPane, layout);
-  persistLayout(chat, chat.currentProjectId, layout);
-  emitActivation(chat, changedDirectory);
-}
-
 export function focusWorkspacePane(chat, paneId) {
   const layout = ensureProjectLayout(chat, chat.currentProjectId);
-  for (const tab of layout.tabs) {
-    const pane = findPane(tab.layout, paneId);
-    if (!pane) continue;
-    const changedDirectory = activateLayoutPane(chat, tab, pane, layout);
-    persistLayout(chat, chat.currentProjectId, layout);
-    emitActivation(chat, changedDirectory);
-    return;
-  }
-  throw new Error('Pane is unavailable.');
+  const located = locatePane(layout, paneId);
+  if (!located) throw new Error('Pane is unavailable.');
+  const changedDirectory = activateLayoutPane(chat, located.pane, layout);
+  persistLayout(chat, chat.currentProjectId, layout);
+  emitActivation(chat, changedDirectory);
 }
 
 export function openWorkspaceThread(chat, threadId) {
@@ -138,30 +104,20 @@ export function openWorkspaceThread(chat, threadId) {
     chat.selectedAgentId = null;
   }
   const layout = ensureProjectLayout(chat, project.id);
-  let targetTab = null;
-  let existingPane = null;
-  for (const tab of layout.tabs) {
-    const pane = findPaneByThread(tab.layout, record.id);
-    if (!pane) continue;
-    targetTab = tab;
-    existingPane = pane;
-    break;
-  }
+  const existingPane = findPaneByThread(layout.layout, record.id);
   if (existingPane) {
-    const changedDirectory = activateLayoutPane(chat, targetTab, existingPane, layout);
+    const changedDirectory = activateLayoutPane(chat, existingPane, layout);
     persistLayout(chat, project.id, layout);
     emitActivation(chat, changedDirectory);
     return;
   }
-  const activeTab = layout.tabs.find((tab) => tab.id === layout.activeTabId) ?? layout.tabs[0];
-  const focusedPane =
-    findPane(activeTab.layout, activeTab.focusedPaneId) ?? findPane(activeTab.layout, firstPaneId(activeTab.layout));
+  const focusedPane = fallbackFocusedPane(layout);
   const newPane = createPane(record.id);
-  activeTab.layout = focusedPane
-    ? (insertPane(activeTab.layout, focusedPane.id, newPane, 'horizontal') ?? newPane)
+  layout.layout = focusedPane
+    ? (insertPane(layout.layout, focusedPane.id, newPane, 'horizontal') ?? newPane)
     : newPane;
-  activeTab.focusedPaneId = newPane.id;
-  const changedDirectory = activateLayoutPane(chat, activeTab, newPane, layout);
+  layout.focusedPaneId = newPane.id;
+  const changedDirectory = activateLayoutPane(chat, newPane, layout);
   persistLayout(chat, project.id, layout);
   emitActivation(chat, changedDirectory);
 }
@@ -175,35 +131,23 @@ export function splitWorkspacePane(chat, paneId, direction) {
   const located = locatePane(layout, paneId);
   if (!located) throw new Error('Pane is unavailable.');
   const newPane = createPane(null);
-  const updated = insertPane(located.tab.layout, paneId, newPane, direction);
+  const updated = insertPane(layout.layout, paneId, newPane, direction);
   if (!updated) throw new Error('Pane is unavailable.');
-  located.tab.layout = updated;
-  located.tab.focusedPaneId = newPane.id;
+  layout.layout = updated;
+  layout.focusedPaneId = newPane.id;
   persistLayoutAndEmit(chat, projectId);
 }
 
 export function newThreadPane(chat) {
   const projectId = chat.currentProjectId;
   const layout = ensureProjectLayout(chat, projectId);
-  const activeTab = layout.tabs.find((tab) => tab.id === layout.activeTabId) ?? layout.tabs[0];
-  const focusedPane = activeTab ? fallbackFocusedPane(activeTab) : null;
-  if (!activeTab || !focusedPane) throw new Error('Pane is unavailable.');
+  const focusedPane = fallbackFocusedPane(layout);
+  if (!focusedPane) throw new Error('Pane is unavailable.');
   const newPane = createPane(null);
-  const updated = insertPane(activeTab.layout, focusedPane.id, newPane, 'horizontal');
+  const updated = insertPane(layout.layout, focusedPane.id, newPane, 'horizontal');
   if (!updated) throw new Error('Pane is unavailable.');
-  activeTab.layout = updated;
-  activeTab.focusedPaneId = newPane.id;
-  layout.activeTabId = activeTab.id;
-  persistLayoutAndEmit(chat, projectId);
-}
-
-export function newWorkspaceTab(chat) {
-  const projectId = chat.currentProjectId;
-  const layout = ensureProjectLayout(chat, projectId);
-  const pane = createPane(null);
-  const tab = { id: globalThis.crypto.randomUUID(), title: '', focusedPaneId: pane.id, layout: pane };
-  layout.tabs.push(tab);
-  layout.activeTabId = tab.id;
+  layout.layout = updated;
+  layout.focusedPaneId = newPane.id;
   persistLayoutAndEmit(chat, projectId);
 }
 
@@ -213,10 +157,10 @@ export function resetWorkspacePane(chat, paneId) {
   const located = locatePane(layout, paneId);
   if (!located) throw new Error('Pane is unavailable.');
   const replacement = createPane(null);
-  const updated = replacePane(located.tab.layout, paneId, replacement);
+  const updated = replacePane(layout.layout, paneId, replacement);
   if (!updated) throw new Error('Pane is unavailable.');
-  located.tab.layout = updated;
-  located.tab.focusedPaneId = replacement.id;
+  layout.layout = updated;
+  layout.focusedPaneId = replacement.id;
   persistLayoutAndEmit(chat, projectId);
 }
 
@@ -225,80 +169,34 @@ export function closeWorkspacePane(chat, paneId) {
   const layout = ensureProjectLayout(chat, projectId);
   const located = locatePane(layout, paneId);
   if (!located) throw new Error('Pane is unavailable.');
-  const { index, tab, pane } = located;
-  const active = layout.activeTabId === tab.id;
-  const remaining = removePane(tab.layout, pane.id);
+  const remaining = removePane(layout.layout, located.pane.id);
   let changedDirectory = false;
   if (remaining) {
-    tab.layout = remaining;
-    let focusedPane = findPane(remaining, tab.focusedPaneId);
+    layout.layout = remaining;
+    let focusedPane = findPane(remaining, layout.focusedPaneId);
     if (!focusedPane) {
-      tab.focusedPaneId = firstPaneId(remaining);
-      focusedPane = findPane(remaining, tab.focusedPaneId);
+      layout.focusedPaneId = firstPaneId(remaining);
+      focusedPane = findPane(remaining, layout.focusedPaneId);
     }
-    if (active && focusedPane) {
-      changedDirectory = activateLayoutPane(chat, tab, focusedPane, layout);
+    if (focusedPane) {
+      changedDirectory = activateLayoutPane(chat, focusedPane, layout);
     }
-  } else if (layout.tabs.length > 1) {
-    layout.tabs.splice(index, 1);
-    const neighbor = layout.tabs[Math.min(index, layout.tabs.length - 1)];
-    const focusedPane = fallbackFocusedPane(neighbor);
-    if (!focusedPane) throw new Error('Pane is unavailable.');
-    changedDirectory = activateLayoutPane(chat, neighbor, focusedPane, layout);
   } else {
-    resetTabToPlaceholder(tab, layout);
+    const replacement = createPane(null);
+    layout.layout = replacement;
+    layout.focusedPaneId = replacement.id;
   }
   persistLayout(chat, projectId, layout);
   emitActivation(chat, changedDirectory);
-}
-
-export function closeWorkspaceTab(chat, tabId) {
-  const projectId = chat.currentProjectId;
-  const layout = ensureProjectLayout(chat, projectId);
-  const located = locateTab(layout, tabId);
-  if (!located) throw new Error('Tab is unavailable.');
-  const { index, tab } = located;
-  let changedDirectory = false;
-  if (layout.tabs.length === 1) {
-    resetTabToPlaceholder(tab, layout);
-  } else {
-    const wasActive = layout.activeTabId === tab.id;
-    layout.tabs.splice(index, 1);
-    if (wasActive) {
-      const neighbor = layout.tabs[Math.min(index, layout.tabs.length - 1)];
-      const focusedPane = fallbackFocusedPane(neighbor);
-      if (!focusedPane) throw new Error('Pane is unavailable.');
-      changedDirectory = activateLayoutPane(chat, neighbor, focusedPane, layout);
-    }
-  }
-  persistLayout(chat, projectId, layout);
-  emitActivation(chat, changedDirectory);
-}
-
-export function renameWorkspaceTab(chat, tabId, title) {
-  const projectId = chat.currentProjectId;
-  const layout = ensureProjectLayout(chat, projectId);
-  const located = locateTab(layout, tabId);
-  if (!located) throw new Error('Tab is unavailable.');
-  const clean = String(title ?? '')
-    .trim()
-    .replace(/\s+/g, ' ');
-  if (clean.length > MAX_TAB_TITLE) throw new Error('Name the tab in under 60 characters.');
-  located.tab.title = clean;
-  persistLayoutAndEmit(chat, projectId);
 }
 
 export function resizeWorkspaceSplit(chat, splitId, ratio) {
   const projectId = chat.currentProjectId;
   const layout = ensureProjectLayout(chat, projectId);
-  for (const tab of layout.tabs) {
-    const updated = updateSplitRatio(tab.layout, splitId, ratio);
-    if (!updated) continue;
-    tab.layout = updated;
-    persistLayoutAndEmit(chat, projectId);
-    return;
-  }
-  throw new Error('Split is unavailable.');
+  const updated = updateSplitRatio(layout.layout, splitId, ratio);
+  if (!updated) throw new Error('Split is unavailable.');
+  layout.layout = updated;
+  persistLayoutAndEmit(chat, projectId);
 }
 
 export async function sendNewThread(chat, input) {
@@ -346,10 +244,9 @@ export async function sendNewThread(chat, input) {
   const activeLayout = ensureProjectLayout(chat, project.id);
   const target = locatePane(activeLayout, input.paneId);
   if (target && target.pane.threadId === null) {
-    const mapped = mapPaneThread(target.tab.layout, input.paneId, record.id);
-    if (mapped) target.tab.layout = mapped;
-    target.tab.focusedPaneId = input.paneId;
-    activeLayout.activeTabId = target.tab.id;
+    const mapped = mapPaneThread(activeLayout.layout, input.paneId, record.id);
+    if (mapped) activeLayout.layout = mapped;
+    activeLayout.focusedPaneId = input.paneId;
   }
   chat.selectedAgentId = null;
   chat.current = record;
@@ -372,25 +269,17 @@ export function pruneThreadFromLayouts(chat, threadId) {
   for (const [projectId, layout] of chat.workspaceLayouts) {
     let changed = false;
     for (;;) {
-      const index = layout.tabs.findIndex((tab) => findPaneByThread(tab.layout, threadId));
-      if (index === -1) break;
-      const tab = layout.tabs[index];
-      const pane = findPaneByThread(tab.layout, threadId);
-      const remaining = removePane(tab.layout, pane.id);
+      const pane = findPaneByThread(layout.layout, threadId);
+      if (!pane) break;
+      const remaining = removePane(layout.layout, pane.id);
       changed = true;
       if (remaining) {
-        tab.layout = remaining;
-        if (!findPane(remaining, tab.focusedPaneId)) tab.focusedPaneId = firstPaneId(remaining);
-      } else if (layout.tabs.length > 1) {
-        layout.tabs.splice(index, 1);
-        if (layout.activeTabId === tab.id) {
-          const neighbor = layout.tabs[Math.min(index, layout.tabs.length - 1)];
-          const focusedPane = fallbackFocusedPane(neighbor);
-          if (focusedPane) neighbor.focusedPaneId = focusedPane.id;
-          layout.activeTabId = neighbor.id;
-        }
+        layout.layout = remaining;
+        if (!findPane(remaining, layout.focusedPaneId)) layout.focusedPaneId = firstPaneId(remaining);
       } else {
-        resetTabToPlaceholder(tab, layout);
+        const replacement = createPane(null);
+        layout.layout = replacement;
+        layout.focusedPaneId = replacement.id;
       }
     }
     if (changed) persistLayout(chat, projectId, layout);
