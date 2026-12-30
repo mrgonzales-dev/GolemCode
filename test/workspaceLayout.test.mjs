@@ -55,7 +55,10 @@ test('normalizeProjectLayout accepts v2 tree, prunes/collapses, rejects old tab 
     createSplit(createPane('gone', 'p2'), createPane(null, 'p3'), { id: 's2' }),
     { id: 's1', ratio: 0.99 },
   );
-  const normalized = normalizeProjectLayout({ version: 2, focusedPaneId: 'missing', layout: tree }, { validThreadIds: ['a'] });
+  const normalized = normalizeProjectLayout(
+    { version: 2, focusedPaneId: 'missing', layout: tree },
+    { validThreadIds: ['a'] },
+  );
   assert.equal(normalized.version, 2);
   assert.equal(normalized.layout.type, 'split');
   assert.equal(normalized.layout.ratio, MAX_SPLIT_RATIO);
@@ -70,13 +73,20 @@ test('normalizeProjectLayout accepts v2 tree, prunes/collapses, rejects old tab 
   assert.equal(normalizeProjectLayout({ version: 1, activeTabId: 't', tabs: [] }, { validThreadIds: ['a'] }), null);
   assert.equal(
     normalizeProjectLayout(
-      { version: 1, activeTabId: 't', tabs: [{ id: 't', title: 'X', focusedPaneId: 'p', layout: createPane('a', 'p') }] },
+      {
+        version: 1,
+        activeTabId: 't',
+        tabs: [{ id: 't', title: 'X', focusedPaneId: 'p', layout: createPane('a', 'p') }],
+      },
       { validThreadIds: ['a'] },
     ),
     null,
   );
   assert.equal(
-    normalizeProjectLayout({ version: 2, focusedPaneId: 'x', layout: createPane('unknown', 'x') }, { validThreadIds: [] }),
+    normalizeProjectLayout(
+      { version: 2, focusedPaneId: 'x', layout: createPane('unknown', 'x') },
+      { validThreadIds: [] },
+    ),
     null,
   );
   assert.equal(normalizeProjectLayout(null), null);

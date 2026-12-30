@@ -113,9 +113,7 @@ export function openWorkspaceThread(chat, threadId) {
   }
   const focusedPane = fallbackFocusedPane(layout);
   const newPane = createPane(record.id);
-  layout.layout = focusedPane
-    ? (insertPane(layout.layout, focusedPane.id, newPane, 'horizontal') ?? newPane)
-    : newPane;
+  layout.layout = focusedPane ? (insertPane(layout.layout, focusedPane.id, newPane, 'horizontal') ?? newPane) : newPane;
   layout.focusedPaneId = newPane.id;
   const changedDirectory = activateLayoutPane(chat, newPane, layout);
   persistLayout(chat, project.id, layout);

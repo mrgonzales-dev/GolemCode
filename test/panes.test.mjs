@@ -196,10 +196,7 @@ test('openWorkspaceThread focuses existing pane or inserts new pane without dupl
   assert.equal(layout.focusedPaneId, bPaneId);
   assert.equal(chat.snapshot().current.id, 'b');
   assert.equal(findPaneByThread(layout.layout, 'b').id, bPaneId);
-  assert.equal(
-    listPaneIds(layout.layout).filter((id) => findPane(layout.layout, id).threadId === 'b').length,
-    1,
-  );
+  assert.equal(listPaneIds(layout.layout).filter((id) => findPane(layout.layout, id).threadId === 'b').length, 1);
 
   chat.newChat(projectA.id);
   await chat.send({ text: 'new thread d', model });
