@@ -271,9 +271,9 @@ export function ThreadPane({
     dictationSendMode === 'pending' ||
     (!selected && !inlineCommand) ||
     (!hasContent && dictationSendMode !== 'queue');
+  const canAttach = placeholder || Boolean(thread);
   const workspaceName =
     project?.title?.trim() || (project?.workspaceRoot ? formatDirectory(project.workspaceRoot) : '');
-  const canAttach = placeholder || Boolean(thread);
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -1055,8 +1055,10 @@ export function ThreadPane({
         <div className="composer-region">
           {!hasTurns && (
             <div className="composer-welcome">
-              <GolemLogo size={64} />
-              <h1 className="composer-heading">{workspaceName ? `New ${workspaceName} session` : 'New session'}</h1>
+              <GolemLogo size={96} />
+              <h1 className="composer-heading">
+                {workspaceName ? `New Session on ${workspaceName}` : 'New Session'}
+              </h1>
             </div>
           )}
           {error && (

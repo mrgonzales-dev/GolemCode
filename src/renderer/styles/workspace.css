@@ -230,7 +230,8 @@
   height: 100%;
 }
 .workspace-pane .footer {
-  padding: 8px 10px 10px;
+  padding-block: 8px 10px;
+  padding-inline: 10px;
 }
 .workspace-pane .composer-region {
   max-width: 100%;
@@ -239,13 +240,13 @@
   width: calc(100% - 24px);
   padding: 16px 0 18px;
 }
-.workspace-pane .composer-welcome {
-  margin-bottom: 14px;
+.workspace-split .workspace-pane .composer-welcome {
+  margin-bottom: 24px;
 }
 .workspace-pane .composer-welcome > img {
-  width: 40px;
-  height: 40px;
-  margin-bottom: 10px;
+  width: 72px;
+  height: 72px;
+  margin-bottom: 14px;
 }
 .workspace-pane .composer-heading {
   font-size: clamp(18px, 2.6vw, 26px);

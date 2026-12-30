@@ -2,6 +2,7 @@ import DOMPurify from 'dompurify';
 import { prepareMarkdown } from './markdownImages.js';
 
 const ALLOWED_TAGS = [
+  'div',
   'p',
   'br',
   'em',
@@ -30,7 +31,7 @@ const ALLOWED_TAGS = [
   'img',
 ];
 
-const ALLOWED_ATTR = ['href', 'src', 'alt', 'data-local-image'];
+const ALLOWED_ATTR = ['href', 'src', 'alt', 'class', 'data-local-image', 'data-mermaid'];
 export const ALLOWED_URI_REGEXP = /^(?:(?:https?|mailto):|data:image\/(?:png|jpe?g|gif|webp);base64,)/i;
 
 export function markdownHtml(text) {

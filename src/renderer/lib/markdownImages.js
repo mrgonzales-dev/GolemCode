@@ -32,9 +32,16 @@ function escapeHtml(value) {
 
 export function prepareMarkdown(text) {
   const images = [];
+  const mermaids = [];
   const parser = new Marked({ gfm: true });
   parser.use({
     renderer: {
+      code({ text: source, lang }) {
+        if (typeof lang !== 'string' || lang.trim().toLowerCase() !== 'mermaid') return false;
+        const index = mermaids.length;
+        mermaids.push({ index, source });
+        return `<div class="mermaid-block" data-mermaid="${index}"><pre><code>${escapeHtml(source)}</code></pre></div>`;
+      },
       image({ href, text: alt }) {
         const path = localMarkdownImagePath(href);
         if (!path) return false;
@@ -46,5 +53,5 @@ export function prepareMarkdown(text) {
     },
   });
   const html = parser.parse(String(text ?? ''));
-  return { html: typeof html === 'string' ? html : '', images };
+  return { html: typeof html === 'string' ? html : '', images, mermaids };
 }

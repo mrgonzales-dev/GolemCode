@@ -160,6 +160,30 @@
   max-height: 300px;
   white-space: pre-wrap;
 }
+.markdown .mermaid-block {
+  position: relative;
+  margin: 0 0 0.8em;
+}
+.markdown .mermaid-block pre {
+  margin: 0;
+}
+.markdown .mermaid-block.mermaid-rendered {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 11px;
+  overflow: auto;
+}
+.markdown .mermaid-block:hover .copy-code,
+.markdown .mermaid-block .copy-code:focus-visible {
+  opacity: 1;
+}
+.markdown .mermaid-diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
 .markdown blockquote {
   padding-left: 12px;
   border-left: 2px solid var(--accent);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { bytesDataUrl } from '../lib/attachments.js';
 import { bindLocalImageLoad } from '../lib/localImageLoad.js';
 import { markdownHtml } from '../lib/markdown.js';
+import { mermaidElement, renderMermaidDiagram } from '../lib/mermaidDiagram.js';
 import { ImagePreviewDialog } from './Attachments.jsx';
 
 const api = window.golem;
@@ -24,7 +25,7 @@ export function Markdown({ text, onError }) {
   const loadedRef = useRef(new Map());
   const pendingRef = useRef(new Map());
   const [preview, setPreview] = useState(null);
-  const { html, images } = useMemo(() => markdownHtml(text), [text]);
+  const { html, images, mermaids } = useMemo(() => markdownHtml(text), [text]);
 
   useEffect(() => {
     const root = container.current;
@@ -112,11 +113,39 @@ export function Markdown({ text, onError }) {
       }
     }
 
+    for (const block of root.querySelectorAll('[data-mermaid]')) {
+      const diagram = mermaids[Number(block.getAttribute('data-mermaid'))];
+      if (!diagram) continue;
+      void renderMermaidDiagram(diagram.source)
+        .then((svg) => {
+          if (!active || !block.isConnected) return;
+          block.classList.add('mermaid-rendered');
+          block.replaceChildren();
+          block.appendChild(mermaidElement(svg));
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'copy-code';
+          button.textContent = 'Copy';
+          button.addEventListener('click', () => {
+            void navigator.clipboard.writeText(diagram.source).then(() => {
+              button.textContent = 'Copied';
+              setTimeout(() => {
+                button.textContent = 'Copy';
+              }, 1500);
+            });
+          });
+          block.appendChild(button);
+        })
+        .catch(() => {
+          if (active && block.isConnected) block.classList.add('mermaid-failed');
+        });
+    }
+
     return () => {
       active = false;
       buttons.forEach((button) => button.remove());
     };
-  }, [html, images]);
+  }, [html, images, mermaids]);
 
   function openPreview(img) {
     if (img.dataset.loaded !== 'true') return false;
