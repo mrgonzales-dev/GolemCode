@@ -68,6 +68,7 @@ export function ThreadPane({
   onError,
   error: externalError,
   hidden = false,
+  spawnResetKey = 0,
 }) {
   const focused = mode === 'focused';
   const paned = mode === 'pane';
@@ -83,6 +84,7 @@ export function ThreadPane({
   // Maximizing is handled by the pane header; accepted here for contract parity.
   void onMaximize;
   const [spawnMode, setSpawnMode] = useState(false);
+  const [seenSpawnResetKey, setSeenSpawnResetKey] = useState(spawnResetKey);
   const [localError, setLocalError] = useState('');
   const [dragging, setDragging] = useState(false);
   const [currentTurn, setCurrentTurn] = useState(-1);
@@ -274,6 +276,10 @@ export function ThreadPane({
   });
 
   if (hidden && pickerOpen) setPickerOpen(false);
+  if (spawnResetKey !== seenSpawnResetKey) {
+    setSeenSpawnResetKey(spawnResetKey);
+    if (spawnMode) setSpawnMode(false);
+  }
 
   useEffect(() => {
     if (!thread || thread.id === lastChat.current) return;
@@ -353,7 +359,12 @@ export function ThreadPane({
     const onKeyDown = (event) => {
       if (event.target instanceof Element && event.target.closest('.settings-dialog, .usage-dialog, .changes-dialog'))
         return;
-      if (!(event.target instanceof Element) || !event.target.closest('.shell')) return;
+      if (
+        !(event.target instanceof Element) ||
+        event.target === document.body ||
+        event.target === document.documentElement
+      )
+        return;
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === '/') {
         if (questionActive) return;

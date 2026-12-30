@@ -60,6 +60,7 @@ export function App() {
   const [editorRequest, setEditorRequest] = useState(null);
   const [handoffAgentId, setHandoffAgentId] = useState(null);
   const [focusedDraft, setFocusedDraft] = useState({ text: '', attachments: [] });
+  const [spawnResetKey, setSpawnResetKey] = useState(0);
   const [questionDrafts] = useState(() => ({}));
   const [drafts] = useState(() => new Map());
   const settingsButton = useRef(null);
@@ -208,6 +209,7 @@ export function App() {
     const next = await api.snapshot();
     grid.setGridMode(false);
     setEditorOpen(false);
+    setSpawnResetKey((value) => value + 1);
     return next.current?.id ?? null;
   }
 
@@ -299,6 +301,7 @@ export function App() {
     const projectId = state.currentProjectId ?? state.current?.projectId;
     if (!projectId) throw new Error('Open a project first.');
     await api.projects.newChat(projectId);
+    setSpawnResetKey((value) => value + 1);
     await api.send({
       text: clean,
       attachments,
@@ -606,6 +609,7 @@ export function App() {
             onError={setLocalError}
             error={localError}
             hidden={grid.gridMode}
+            spawnResetKey={spawnResetKey}
           />
           <EditorPane
             open={editorOpen}
