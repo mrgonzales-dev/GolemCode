@@ -345,7 +345,18 @@ export function BrowserPanel({
         >
           {activeStatus.loading ? <X size={14} aria-hidden="true" /> : <RotateCw size={13} aria-hidden="true" />}
         </button>
-        <form className="browser-address" onSubmit={submitAddress}>
+        <form
+          className="browser-address"
+          onSubmit={submitAddress}
+          onFocus={() => setEditing(true)}
+          onBlur={(event) => {
+            if (event.currentTarget.contains(event.relatedTarget)) return;
+            setEditing(false);
+            if (!(notice.tabId === activeTab.id && notice.message)) {
+              setAddress({ tabId: activeTab.id, value: activeTab.url });
+            }
+          }}
+        >
           <input
             key={activeTab.id}
             type="text"
@@ -359,14 +370,6 @@ export function BrowserPanel({
               const value = event.target.value;
               setAddress({ tabId: activeTab.id, value });
               if (notice.tabId === activeTab.id && notice.message) setNotice({ tabId: null, message: '' });
-            }}
-            onFocus={() => setEditing(true)}
-            onBlur={(event) => {
-              if (event.currentTarget.form?.contains(event.relatedTarget)) return;
-              setEditing(false);
-              if (!(notice.tabId === activeTab.id && notice.message)) {
-                setAddress({ tabId: activeTab.id, value: activeTab.url });
-              }
             }}
           />
           <button
