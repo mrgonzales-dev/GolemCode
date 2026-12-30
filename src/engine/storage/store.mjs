@@ -83,6 +83,7 @@ export class Store {
     const result = this.db
       .prepare('UPDATE projects SET deleted_at = ?, updated = ? WHERE id = ? AND deleted_at IS NULL')
       .run(now, now, id);
+    if (result.changes > 0) this.deleteProjectBrowser(id);
     return result.changes > 0;
   }
 
@@ -97,12 +98,40 @@ export class Store {
       this.db
         .prepare('UPDATE projects SET deleted_at = ?, updated = ? WHERE id = ? AND deleted_at IS NULL')
         .run(now, now, id);
+      this.deleteProjectBrowser(id);
       this.db.exec('COMMIT');
       return chatIds;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  getProjectBrowser(projectId) {
+    const row = this.db.prepare('SELECT data FROM project_browser WHERE project_id = ?').get(projectId);
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.data);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  saveProjectBrowser(projectId, state, now = Date.now()) {
+    this.db
+      .prepare(
+        `INSERT INTO project_browser (project_id, data, updated)
+         VALUES (?, ?, ?)
+         ON CONFLICT(project_id) DO UPDATE SET
+           data = excluded.data,
+           updated = excluded.updated`,
+      )
+      .run(projectId, JSON.stringify(state), now);
+  }
+
+  deleteProjectBrowser(projectId) {
+    this.db.prepare('DELETE FROM project_browser WHERE project_id = ?').run(projectId);
   }
 
   load() {
