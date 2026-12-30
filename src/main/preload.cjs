@@ -72,6 +72,9 @@ contextBridge.exposeInMainWorld('golem', {
     remove: (input) => call('projects:delete', input),
     open: (id) => call('projects:open', id),
   },
+  workspace: {
+    updateBrowser: (patch) => call('workspace:browser-update', patch),
+  },
   window: (action) => call('window:control', action),
   openExternal: (url) => call('shell:open', url),
   subscribe: (callback) => {

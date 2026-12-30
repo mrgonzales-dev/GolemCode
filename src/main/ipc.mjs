@@ -80,6 +80,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('projects:new-chat', (projectId) => getChat().newChat(projectId));
   handle('projects:delete', (input) => getChat().deleteProject(input?.id, { force: input?.force === true }));
   handle('projects:open', (id) => getChat().openProject(id));
+  handle('workspace:browser-update', (input) => getChat().updateBrowser(input));
   handle('app:info', () => {
     const providers = getChat().providers;
     return {

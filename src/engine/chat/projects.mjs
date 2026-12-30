@@ -6,6 +6,7 @@ import {
   sameWorkspaceRoot,
 } from '../projects/index.mjs';
 import { hydrateAgents } from './agents.mjs';
+import { forgetBrowserState } from './browser.mjs';
 import { blankChat } from './state.mjs';
 
 export function fallbackRoot(chat) {
@@ -237,6 +238,7 @@ export function deleteProject(chat, id, { force = false } = {}) {
   }
   chat.projects = chat.projects.filter((entry) => entry.id !== id);
   chat.projectDrafts?.delete(id);
+  forgetBrowserState(chat, id);
   const deletedCurrent = id === chat.currentProjectId || id === chat.current.projectId;
   if (deletedCurrent) {
     let nextProject = chat.projects.reduce((latest, entry) => {

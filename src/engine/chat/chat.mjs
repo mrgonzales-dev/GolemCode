@@ -68,6 +68,7 @@ import { collectSessionChangeStats, combineSessionChangeStats, summarizeNodeChan
 import { SUMMARY_IDLE_DELAY_MS, hasCompletedSummaryContext, hasSessionSummaryContext } from './summary.mjs';
 import { searchChats as searchRecords } from './search.mjs';
 import { buildThreadUpdatePrompt, parseThreadUpdate } from './threadUpdate.mjs';
+import { browserSnapshot, updateBrowserState } from './browser.mjs';
 import { workspaceSnapshot } from './workspace.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
 import { withRuntimeInstructions } from './runtimeInstructions.mjs';
@@ -111,6 +112,7 @@ export class Chat {
     this.summaryAutoAttempts = new Set();
     this.summaryIdleTimers = new Map();
     this.changeStatsCache = new WeakMap();
+    this.browserStates = new Map();
   }
 
   get run() {
@@ -308,6 +310,7 @@ export class Chat {
       this.summaryAutoAttempts = new Set();
       this.summaryIdleTimers = new Map();
       this.changeStatsCache = new WeakMap();
+      this.browserStates = new Map();
       this.agentPokeEnabled = true;
       this.agentPokeAutoStart = true;
       this.storageError = 'Chat records could not be opened. The original file was preserved.';
@@ -361,6 +364,10 @@ export class Chat {
     return searchRecords({ records: this.records, projects: this.projects }, input);
   }
 
+  updateBrowser(patch) {
+    return updateBrowserState(this, patch);
+  }
+
   snapshot() {
     // Electron serializes the snapshot on IPC delivery; main never mutates the returned view.
     const active = this.activeRecord();
@@ -376,7 +383,7 @@ export class Chat {
       projects: this.projects,
       drafts: projectDraftsForSnapshot(this),
       currentProjectId: this.currentProjectId,
-      workspace: workspaceSnapshot(this),
+      workspace: { ...workspaceSnapshot(this), browser: browserSnapshot(this) },
       models: this.models,
       providers: this.providers,
       version: this.version,
@@ -597,6 +604,7 @@ export class Chat {
     this.threadUpdates.clear();
     this.summaryAutoAttempts.clear();
     this.changeStatsCache = new WeakMap();
+    this.browserStates.clear();
     hydrateLoaded(this, data);
     for (const chat of [...this.records, ...this.agents]) {
       chat.queue ??= [];
@@ -630,6 +638,7 @@ export class Chat {
     this.clearIdleSummaries();
     this.summaryAutoAttempts.clear();
     this.changeStatsCache = new WeakMap();
+    this.browserStates.clear();
     this.store?.close();
     this.store = undefined;
   }
