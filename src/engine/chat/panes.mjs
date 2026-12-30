@@ -60,11 +60,9 @@ function activateLayoutPane(chat, tab, pane, layout) {
 }
 
 function emitActivation(chat, changedDirectory) {
+  if (changedDirectory) chat.models = [];
   chat.emit();
-  if (changedDirectory) {
-    chat.models = [];
-    void chat.refresh();
-  }
+  if (changedDirectory) void chat.refresh();
 }
 
 export function setActiveWorkspaceTab(chat, tabId) {

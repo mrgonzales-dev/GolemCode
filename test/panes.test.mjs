@@ -77,7 +77,7 @@ async function makeWorkspace(t, seed = {}) {
   store.setCurrentProject(projectA.id);
   store.close();
   const harness = makeHarness();
-  const chat = new Chat(harness.adapter, path, dir);
+  const chat = new Chat(harness.adapter, path, dir, seed.publish);
   t.after(() => chat.close());
   return { dir, path, rootA, rootB, projectA, projectB, harness, chat };
 }
@@ -243,6 +243,37 @@ test('openWorkspaceThread focuses existing pane or inserts new pane without dupl
 
   assert.throws(() => chat.openWorkspaceThread('agent-a'), /Chat is unavailable\./);
   assert.throws(() => chat.openWorkspaceThread('missing'), /Chat is unavailable\./);
+});
+
+test('cross-project open clears models before the first emitted snapshot', async (t) => {
+  const emitted = [];
+  const { chat, harness, projectB } = await makeWorkspace(t, {
+    publish: (snapshot) => emitted.push(snapshot),
+  });
+  await chat.init();
+  await chat.refresh();
+  assert.equal(chat.models.length, 1);
+  const originalCatalog = harness.provider.catalog;
+  let releaseCatalog;
+  harness.provider.catalog = (input) =>
+    new Promise((resolve) => {
+      releaseCatalog = () => resolve(originalCatalog.call(harness.provider, input));
+    });
+  emitted.length = 0;
+  chat.openWorkspaceThread('c');
+  assert.equal(emitted.length >= 1, true);
+  const first = emitted[0];
+  assert.equal(first.current.id, 'c');
+  assert.equal(first.currentProjectId, projectB.id);
+  assert.equal(first.workspace.projectId, projectB.id);
+  assert.deepEqual(first.models, []);
+  assert.equal(chat.connection, 'connecting');
+  releaseCatalog();
+  for (let index = 0; index < 100 && chat.snapshot().connection !== 'ready'; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.equal(chat.connection, 'ready');
+  assert.equal(emitted.at(-1).connection, 'ready');
 });
 
 test('stale stored layout is normalized and repaired on load', async (t) => {
