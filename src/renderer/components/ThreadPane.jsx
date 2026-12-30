@@ -45,14 +45,10 @@ const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const snapshotActiveId = (value) => value?.activeAgent?.id ?? value?.current?.id ?? null;
 const paneStillBound = (value, paneId, threadId) => {
   if (!paneId) return false;
-  const tabs = value?.workspace?.layout?.tabs;
-  if (!Array.isArray(tabs)) return false;
-  const expected = threadId ?? null;
-  for (const tab of tabs) {
-    const pane = findPane(tab?.layout, paneId);
-    if (pane) return pane.threadId === expected;
-  }
-  return false;
+  const root = value?.workspace?.layout?.layout;
+  if (!root) return false;
+  const pane = findPane(root, paneId);
+  return pane ? pane.threadId === (threadId ?? null) : false;
 };
 
 export function ThreadPane({

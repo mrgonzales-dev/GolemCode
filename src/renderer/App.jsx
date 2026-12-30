@@ -29,10 +29,9 @@ const modLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const noop = () => {};
 
 function focusedPaneVoiceKey(layout, focusedPaneId) {
-  if (!layout || !Array.isArray(layout.tabs) || layout.tabs.length === 0) return null;
-  const tab = layout.tabs.find((entry) => entry.id === layout.activeTabId) ?? layout.tabs[0];
-  const paneId = focusedPaneId || (tab?.layout ? firstPaneId(tab.layout) : null);
-  const pane = paneId ? findPane(tab?.layout, paneId) : null;
+  if (!layout || !layout.layout) return null;
+  const paneId = focusedPaneId || firstPaneId(layout.layout);
+  const pane = paneId ? findPane(layout.layout, paneId) : null;
   return pane ? (pane.threadId ?? pane.id) : null;
 }
 
@@ -552,11 +551,7 @@ export function App() {
               onDismissError={localError ? () => setLocalError('') : undefined}
               onRetryConnection={() => void run(() => api.refresh())}
               onRecoverStorage={() => void run(() => api.recoverStorage())}
-              onActivateTab={(tabId) => void run(() => api.workspace.activateTab(tabId))}
               onFocusPane={focusWorkspacePane}
-              onNewTab={() => void run(() => api.workspace.newTab())}
-              onCloseTab={(tabId) => void run(() => api.workspace.closeTab(tabId))}
-              onRenameTab={(tabId, title) => void run(() => api.workspace.renameTab(tabId, title))}
               onSplitPane={(paneId, direction) => void run(() => api.workspace.splitPane(paneId, direction))}
               onClosePane={(paneId) => void run(() => api.workspace.closePane(paneId))}
               onResetPane={(paneId) => void run(() => api.workspace.resetPane(paneId))}
