@@ -833,26 +833,26 @@ export class Chat {
     };
   }
 
-  pick(selection) {
-    const active = this.activeRecord();
-    if (this.runOf(active) || this.resumePendingFor(active)) {
+  pick(selection, chatId) {
+    const target = chatId ? this.targetRecord(chatId) : this.activeRecord();
+    if (this.runOf(target) || this.resumePendingFor(target)) {
       throw new Error('Stop the running turn before changing models.');
     }
-    active.selection = this.resolveModel(selection).selection;
-    this.persistChat(active);
+    target.selection = this.resolveModel(selection).selection;
+    this.persistChat(target);
     this.emit();
   }
 
-  async setPermission(level) {
-    const active = this.activeRecord();
-    if (this.resumePendingFor(active)) throw new Error('Stop the running turn before changing permissions.');
+  async setPermission(level, chatId) {
+    const target = chatId ? this.targetRecord(chatId) : this.activeRecord();
+    if (this.resumePendingFor(target)) throw new Error('Stop the running turn before changing permissions.');
     const normalized = normalizePermissionLevel(level);
-    active.permission = normalized;
-    hydrateProviderThreads(active);
-    const thread = activeProviderThread(active);
+    target.permission = normalized;
+    hydrateProviderThreads(target);
+    const thread = activeProviderThread(target);
     if (thread) thread.permission = normalized;
     this.error = undefined;
-    this.persistChat(active);
+    this.persistChat(target);
     this.emit();
   }
 
@@ -918,24 +918,24 @@ export class Chat {
     persistQueue(this, chatRecord);
   }
 
-  beginQueuedEdit(id) {
-    return beginQueuedEdit(this, id);
+  beginQueuedEdit(id, chatId) {
+    return beginQueuedEdit(this, id, chatId);
   }
 
-  cancelQueuedEdit() {
-    cancelQueuedEdit(this);
+  cancelQueuedEdit(chatId) {
+    cancelQueuedEdit(this, chatId);
   }
 
-  removeQueued(id) {
-    removeQueued(this, id);
+  removeQueued(id, chatId) {
+    removeQueued(this, id, chatId);
   }
 
-  editQueued(id, input) {
-    return editQueued(this, id, input);
+  editQueued(id, input, chatId) {
+    return editQueued(this, id, input, chatId);
   }
 
-  reorderQueued(id, beforeId) {
-    reorderQueued(this, id, beforeId);
+  reorderQueued(id, beforeId, chatId) {
+    reorderQueued(this, id, beforeId, chatId);
   }
 
   scheduleDrain(chatRecord = this.activeRecord()) {
@@ -946,8 +946,8 @@ export class Chat {
     return drainQueue(this, chatRecord);
   }
 
-  async sendQueuedNow(id) {
-    return sendQueuedNow(this, id);
+  async sendQueuedNow(id, chatId) {
+    return sendQueuedNow(this, id, chatId);
   }
 
   async steerMessage(run, prepared, options) {
@@ -1133,8 +1133,8 @@ export class Chat {
     this.finish(run, 'failed', 'The provider event stream disconnected. Review the partial reply and try again.');
   }
 
-  async compact(model) {
-    return compact(this, model);
+  async compact(model, chatId) {
+    return compact(this, model, chatId);
   }
 
   summaryRootRecord(chatId) {
@@ -1463,8 +1463,8 @@ export class Chat {
     applyRunEvent(this, run, event);
   }
 
-  async stop() {
-    return this.stopRecord(this.activeRecord());
+  async stop(chatId) {
+    return this.stopRecord(chatId ? this.targetRecord(chatId) : this.activeRecord());
   }
 
   async stopAgent(id) {
@@ -1565,8 +1565,9 @@ export class Chat {
     return removeAgentForRoot(this, parentId, agentId);
   }
 
-  async reply({ id, decision, answer }) {
-    const run = this.runOf();
+  async reply({ id, decision, answer, chatId }) {
+    const record = chatId ? this.targetRecord(chatId) : this.activeRecord();
+    const run = this.runOf(record);
     const item = run?.turn?.items.find((item) => item.id === id && item.status === 'pending');
     if (!item || !['form', 'permission'].includes(item.kind) || item.replying) return;
     if (item.kind === 'permission' && !['once', 'always', 'reject'].includes(decision))

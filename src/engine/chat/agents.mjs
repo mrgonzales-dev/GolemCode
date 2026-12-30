@@ -637,9 +637,9 @@ async function spawnAgentRecord(
 }
 
 export async function spawnAgent(chat, input = {}) {
-  if (chat.selectedAgentId) throw new Error('Spawn agents from the main thread.');
-  const parent = chat.current;
-  if (!parent) throw new Error('Thread is unavailable.');
+  const parent = input.chatId ? chat.targetRecord(input.chatId) : chat.current;
+  if (!parent || parent.parentId) throw new Error('Thread is unavailable.');
+  if (!input.chatId && chat.selectedAgentId) throw new Error('Spawn agents from the main thread.');
   const agent = await spawnAgentRecord(chat, parent, input, {});
   return { id: agent.id, title: agent.title };
 }

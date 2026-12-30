@@ -26,8 +26,8 @@ export function prepareQueuedMessage(chat, item) {
   return chat.resolveMessage({ text: item.text, attachments: item.attachments, model: item.selection });
 }
 
-export function beginQueuedEdit(chat, id) {
-  const chatRecord = chat.activeRecord();
+export function beginQueuedEdit(chat, id, chatId) {
+  const chatRecord = chatId ? chat.targetRecord(chatId) : chat.activeRecord();
   const item = chatRecord.queue.find((entry) => entry.id === id);
   if (!item) throw new Error('Queued message is unavailable.');
   if (chat.queueEdit && (chat.queueEdit.chatId !== chatRecord.id || chat.queueEdit.id !== id))
@@ -37,16 +37,23 @@ export function beginQueuedEdit(chat, id) {
   return item;
 }
 
-export function cancelQueuedEdit(chat) {
+export function cancelQueuedEdit(chat, chatId) {
   if (!chat.queueEdit) return;
-  const chatRecord = chat.activeRecord();
+  if (chatId && chat.queueEdit.chatId !== chatId) return;
+  const editChatId = chat.queueEdit.chatId;
   chat.queueEdit = null;
   chat.emit();
-  scheduleDrain(chat, chatRecord);
+  let chatRecord = null;
+  try {
+    chatRecord = chat.targetRecord(editChatId);
+  } catch {
+    chatRecord = (chat.agents ?? []).find((agent) => agent.id === editChatId) ?? null;
+  }
+  if (chatRecord) scheduleDrain(chat, chatRecord);
 }
 
-export function removeQueued(chat, id) {
-  const chatRecord = chat.activeRecord();
+export function removeQueued(chat, id, chatId) {
+  const chatRecord = chatId ? chat.targetRecord(chatId) : chat.activeRecord();
   const index = chatRecord.queue.findIndex((item) => item.id === id);
   if (index === -1) throw new Error('Queued message is unavailable.');
   chatRecord.queue.splice(index, 1);
@@ -55,8 +62,8 @@ export function removeQueued(chat, id) {
   chat.emit();
 }
 
-export function editQueued(chat, id, { text, attachments = [] } = {}) {
-  const chatRecord = chat.activeRecord();
+export function editQueued(chat, id, { text, attachments = [] } = {}, chatId) {
+  const chatRecord = chatId ? chat.targetRecord(chatId) : chat.activeRecord();
   const item = chatRecord.queue.find((entry) => entry.id === id);
   if (!item) throw new Error('Queued message is unavailable.');
   const prepared = chat.resolveMessage({ text, attachments, model: item.selection });
@@ -70,8 +77,8 @@ export function editQueued(chat, id, { text, attachments = [] } = {}) {
   return item;
 }
 
-export function reorderQueued(chat, id, beforeId) {
-  const chatRecord = chat.activeRecord();
+export function reorderQueued(chat, id, beforeId, chatId) {
+  const chatRecord = chatId ? chat.targetRecord(chatId) : chat.activeRecord();
   const from = chatRecord.queue.findIndex((item) => item.id === id);
   if (from === -1) throw new Error('Queued message is unavailable.');
   if (beforeId === id) return;
@@ -135,8 +142,8 @@ export async function drainQueue(chat, chatRecord = chat.activeRecord()) {
   }
 }
 
-export async function sendQueuedNow(chat, id) {
-  const chatRecord = chat.activeRecord();
+export async function sendQueuedNow(chat, id, chatId) {
+  const chatRecord = chatId ? chat.targetRecord(chatId) : chat.activeRecord();
   const index = chatRecord.queue.findIndex((item) => item.id === id);
   if (index === -1) throw new Error('Queued message is unavailable.');
   if (chat.queueEdit?.chatId === chatRecord.id) throw new Error('Finish editing the queued message first.');
@@ -147,7 +154,8 @@ export async function sendQueuedNow(chat, id) {
   const prepared = prepareQueuedMessage(chat, item);
   const run = chat.runs?.get(chatRecord.id);
   if (run) {
-    if (!chat.steerable()) throw new Error('Wait for the current operation to finish before sending this message.');
+    if (!chat.steerable(chatRecord))
+      throw new Error('Wait for the current operation to finish before sending this message.');
     chatRecord.queue.splice(index, 1);
     persistQueue(chat, chatRecord);
     chat.emit();

@@ -9,8 +9,8 @@ const UNSUPPORTED = 'This provider does not support compaction.';
 const CROSS_PROVIDER =
   'Send a message with this model first, or switch back to the current provider before compacting.';
 
-export async function compact(chat, model) {
-  const chatRecord = chat.activeRecord();
+export async function compact(chat, model, chatId) {
+  const chatRecord = chatId ? chat.targetRecord(chatId) : chat.activeRecord();
   if (chat.runs.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) {
     throw new Error('Stop the current operation first.');
   }
