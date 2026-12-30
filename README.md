@@ -4,7 +4,7 @@
 
 <h1 align="center">GolemCode</h1>
 
-GolemCode is a desktop coding harness for programmers who want to run their own agent sessions. Inspired by T3 Code, it gives you one workspace to assign work, follow agents as they run, and read the code they change. Each project can be opened as a workspace of tabs and split panes so several live threads run side by side, with the full focused thread view kept as a pane maximize mode.
+GolemCode is a desktop coding harness for programmers who want to run their own agent sessions. Inspired by T3 Code, it gives you one workspace to assign work, follow agents as they run, and read the code they change. Each project can be opened as a workspace of split panes so several live threads run side by side, with the full focused thread view kept as a pane maximize mode.
 
 <p align="center">
   <img src="assets/readme/home-rounded.png" alt="GolemCode welcome screen with the What should Golem do? composer and a populated project sidebar" />
