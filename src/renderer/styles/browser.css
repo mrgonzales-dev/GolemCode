@@ -19,6 +19,9 @@
   color: var(--secondary);
   font-size: 13.5px;
 }
+.browser-panel-hidden {
+  display: none;
+}
 .browser-resize {
   position: absolute;
   z-index: 2;
@@ -51,6 +54,99 @@
 }
 .browser-open-external {
   margin-left: auto;
+}
+.browser-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.browser-tabs::-webkit-scrollbar {
+  display: none;
+}
+.browser-tab {
+  flex: 0 1 168px;
+  min-width: 84px;
+  display: flex;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--secondary);
+}
+.browser-tab:hover {
+  background: var(--hover);
+}
+.browser-tab[data-active='true'] {
+  border-color: color-mix(in srgb, var(--primary) 10%, transparent);
+  background: color-mix(in srgb, var(--primary) 4%, transparent);
+}
+.browser-tab-main {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.browser-tab-main.active {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
+}
+.browser-tab-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+.browser-tab-favicon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  object-fit: contain;
+  border-radius: 3px;
+}
+.browser-tab-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--soft);
+}
+.browser-tab-close:hover {
+  background: var(--hover);
+  color: var(--primary);
+}
+.browser-tab-add {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--secondary);
+}
+.browser-tab-add:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--primary);
+}
+.browser-tab-add:disabled {
+  color: var(--soft);
+  opacity: 0.5;
 }
 .browser-toolbar {
   flex: none;
@@ -146,6 +242,14 @@
   background: var(--canvas);
   overflow: hidden;
 }
+.browser-tab-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+.browser-tab-view[hidden] {
+  display: none;
+}
 .browser-webview {
   display: flex;
   width: 100%;
@@ -154,7 +258,10 @@
   overflow: hidden;
 }
 .browser-empty {
-  flex: 1;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--canvas);
   display: flex;
   align-items: center;
   justify-content: center;

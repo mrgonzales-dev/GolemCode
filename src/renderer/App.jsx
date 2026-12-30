@@ -1810,10 +1810,13 @@ export function App() {
           key={state.currentProjectId ?? 'none'}
           open={browserVisible}
           projectId={state.currentProjectId}
-          url={browserState.url}
-          width={browserState.width}
-          onNavigate={(url) => void run(() => api.workspace.updateBrowser({ url }))}
-          onWidthChange={(width) => void run(() => api.workspace.updateBrowser({ width }))}
+          browser={browserState}
+          onUpdate={(patch) => void run(() => api.workspace.updateBrowser(patch))}
+          onNewTab={() => void run(() => api.workspace.newBrowserTab())}
+          onActivateTab={(tabId) => void run(() => api.workspace.activateBrowserTab(tabId))}
+          onCloseTab={(tabId) => void run(() => api.workspace.closeBrowserTab(tabId))}
+          onNavigateTab={(tabId, url) => void run(() => api.workspace.navigateBrowserTab({ tabId, url }))}
+          onSetTabTitle={(tabId, title) => void run(() => api.workspace.setBrowserTabTitle({ tabId, title }))}
           onOpenExternal={(url) => void run(() => api.openExternal(url))}
         />
       </div>
