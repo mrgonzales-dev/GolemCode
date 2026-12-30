@@ -168,6 +168,16 @@ function migrateV10(db) {
   `);
 }
 
+function migrateV11(db) {
+  db.exec(`
+    CREATE TABLE project_layouts (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      data TEXT NOT NULL,
+      updated INTEGER NOT NULL
+    );
+  `);
+}
+
 export const MIGRATIONS = [
   `
   CREATE TABLE meta (
@@ -229,4 +239,5 @@ export const MIGRATIONS = [
   migrateV8,
   migrateV9,
   migrateV10,
+  migrateV11,
 ];
