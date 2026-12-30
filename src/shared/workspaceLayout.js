@@ -1,7 +1,6 @@
-export const LAYOUT_VERSION = 1;
+export const LAYOUT_VERSION = 2;
 export const MIN_SPLIT_RATIO = 0.15;
 export const MAX_SPLIT_RATIO = 0.85;
-export const MAX_TAB_TITLE = 60;
 
 function newId() {
   return globalThis.crypto.randomUUID();
@@ -52,12 +51,7 @@ export function firstPaneId(root) {
 
 export function createDefaultLayout(threadIds = []) {
   const layout = buildBalancedTree(threadIds);
-  const id = newId();
-  return {
-    version: LAYOUT_VERSION,
-    activeTabId: id,
-    tabs: [{ id, title: '', focusedPaneId: firstPaneId(layout), layout }],
-  };
+  return { version: LAYOUT_VERSION, focusedPaneId: firstPaneId(layout), layout };
 }
 
 export function listPaneIds(root) {
@@ -155,11 +149,6 @@ function isPlainObject(value) {
   return proto === Object.prototype || proto === null;
 }
 
-function normalizeTabTitle(title) {
-  if (typeof title !== 'string') return '';
-  return title.replace(/\s+/g, ' ').trim().slice(0, MAX_TAB_TITLE).trim();
-}
-
 function normalizeNode(raw, ctx) {
   if (!isPlainObject(raw)) return null;
   if (raw.type === 'pane') return normalizePane(raw, ctx);
@@ -194,37 +183,18 @@ function normalizeSplit(raw, ctx) {
   return { type: 'split', id, direction, ratio: clampRatio(ratio), first, second };
 }
 
-function normalizeTab(raw, ctx) {
-  if (!isPlainObject(raw)) return null;
-  const { id } = raw;
-  if (typeof id !== 'string' || id.length === 0 || ctx.seenIds.has(id)) return null;
-  ctx.seenIds.add(id);
-  const layout = normalizeNode(raw.layout, ctx);
-  if (!layout) {
-    ctx.seenIds.delete(id);
-    return null;
-  }
-  const focusedPaneId =
-    typeof raw.focusedPaneId === 'string' && findPane(layout, raw.focusedPaneId)
-      ? raw.focusedPaneId
-      : firstPaneId(layout);
-  return { id, title: normalizeTabTitle(raw.title), focusedPaneId, layout };
-}
-
 export function normalizeProjectLayout(raw, { validThreadIds = [] } = {}) {
   if (!isPlainObject(raw) || raw.version !== LAYOUT_VERSION) return null;
-  if (!Array.isArray(raw.tabs) || raw.tabs.length === 0) return null;
   const ctx = {
     seenIds: new Set(),
     seenThreadIds: new Set(),
     validThreadIds: new Set(Array.isArray(validThreadIds) ? validThreadIds : []),
   };
-  const tabs = [];
-  for (const rawTab of raw.tabs) {
-    const tab = normalizeTab(rawTab, ctx);
-    if (tab) tabs.push(tab);
-  }
-  if (tabs.length === 0) return null;
-  const activeTabId = tabs.some((tab) => tab.id === raw.activeTabId) ? raw.activeTabId : tabs[0].id;
-  return { version: LAYOUT_VERSION, activeTabId, tabs };
+  const layout = normalizeNode(raw.layout, ctx);
+  if (!layout) return null;
+  const focusedPaneId =
+    typeof raw.focusedPaneId === 'string' && findPane(layout, raw.focusedPaneId)
+      ? raw.focusedPaneId
+      : firstPaneId(layout);
+  return { version: LAYOUT_VERSION, focusedPaneId, layout };
 }

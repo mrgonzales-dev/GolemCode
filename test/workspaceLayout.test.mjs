@@ -27,74 +27,59 @@ test('clampRatio keeps finite ratios in range and defaults invalid input', () =>
   assert.equal(clampRatio('x'), 0.5);
 });
 
-test('createDefaultLayout builds one tab with a balanced tree of every thread', () => {
+test('createDefaultLayout builds one focused split tree of every thread', () => {
   const single = createDefaultLayout(['a']);
-  assert.equal(single.version, 1);
-  assert.equal(single.tabs.length, 1);
-  assert.equal(single.tabs[0].title, '');
-  assert.deepEqual(findPane(single.tabs[0].layout, single.tabs[0].focusedPaneId).threadId, 'a');
+  assert.deepEqual(single, { version: 2, focusedPaneId: single.layout.id, layout: createPane('a', single.layout.id) });
   const four = createDefaultLayout(['a', 'b', 'c', 'd']);
-  const root = four.tabs[0].layout;
-  assert.equal(root.type, 'split');
-  assert.equal(root.direction, 'horizontal');
-  assert.equal(root.first.type, 'split');
-  assert.equal(root.first.direction, 'vertical');
+  assert.equal(four.version, 2);
+  assert.equal(four.layout.type, 'split');
+  assert.equal(four.layout.direction, 'horizontal');
+  assert.equal(four.layout.first.direction, 'vertical');
   assert.deepEqual(
-    listPaneIds(root)
-      .map((id) => findPane(root, id).threadId)
+    listPaneIds(four.layout)
+      .map((id) => findPane(four.layout, id).threadId)
       .sort(),
     ['a', 'b', 'c', 'd'],
   );
+  assert.equal(four.focusedPaneId, firstPaneId(four.layout));
   const empty = createDefaultLayout([]);
-  assert.equal(empty.tabs[0].layout.type, 'pane');
-  assert.equal(empty.tabs[0].layout.threadId, null);
+  assert.equal(empty.version, 2);
+  assert.equal(empty.layout.type, 'pane');
+  assert.equal(empty.layout.threadId, null);
+  assert.equal(empty.focusedPaneId, empty.layout.id);
 });
 
-test('normalizeProjectLayout prunes unknown/duplicate threads, collapses splits, clamps ratios', () => {
-  const tabId = 'tab-1';
-  const p1 = createPane('a', 'p1');
-  const p2 = createPane('deleted', 'p2');
-  const p3 = createPane('a', 'p3'); // duplicate thread
-  const p4 = createPane(null, 'p4');
-  const inner = createSplit(p1, p2, { direction: 'vertical', ratio: 9, id: 's-inner' });
-  const tree = createSplit(inner, p3, { direction: 'horizontal', ratio: -2, id: 's-root' });
-  const raw = {
-    version: 1,
-    activeTabId: 'missing',
-    tabs: [
-      {
-        id: tabId,
-        title: 'x'.repeat(80),
-        focusedPaneId: 'gone',
-        layout: createSplit(tree, p4, { id: 's-outer', ratio: 0.5 }),
-      },
-    ],
-  };
-  const normalized = normalizeProjectLayout(raw, { validThreadIds: ['a'] });
-  assert.equal(normalized.activeTabId, tabId);
-  assert.equal(normalized.tabs[0].title.length, 60);
-  assert.deepEqual(listPaneIds(normalized.tabs[0].layout).sort(), ['p1', 'p4']);
-  assert.equal(findPane(normalized.tabs[0].layout, 'p1').threadId, 'a');
-  assert.equal(findPane(normalized.tabs[0].layout, 'p4').threadId, null);
-  assert.equal(normalized.tabs[0].focusedPaneId, 'p1');
-  assert.equal(normalizeProjectLayout({ version: 1, tabs: [] }), null);
-  assert.equal(normalizeProjectLayout({ version: 2, tabs: raw.tabs }), null);
-  const clamped = normalizeProjectLayout(
-    {
-      version: 1,
-      activeTabId: 't',
-      tabs: [
-        {
-          id: 't',
-          title: 'T',
-          focusedPaneId: 'x',
-          layout: createSplit(createPane('a', 'x'), createPane('b', 'y'), { id: 's', ratio: 0.99 }),
-        },
-      ],
-    },
-    { validThreadIds: ['a', 'b'] },
+test('normalizeProjectLayout accepts v2 tree, prunes/collapses, rejects old tab layouts', () => {
+  const tree = createSplit(
+    createPane('a', 'p1'),
+    createSplit(createPane('gone', 'p2'), createPane(null, 'p3'), { id: 's2' }),
+    { id: 's1', ratio: 0.99 },
   );
-  assert.equal(clamped.tabs[0].layout.ratio, MAX_SPLIT_RATIO);
+  const normalized = normalizeProjectLayout({ version: 2, focusedPaneId: 'missing', layout: tree }, { validThreadIds: ['a'] });
+  assert.equal(normalized.version, 2);
+  assert.equal(normalized.layout.type, 'split');
+  assert.equal(normalized.layout.ratio, MAX_SPLIT_RATIO);
+  assert.deepEqual(listPaneIds(normalized.layout), ['p1', 'p3']);
+  assert.equal(normalized.focusedPaneId, 'p1');
+  const duplicate = normalizeProjectLayout(
+    { version: 2, focusedPaneId: 'p2', layout: createSplit(createPane('a', 'p1'), createPane('a', 'p2'), { id: 's' }) },
+    { validThreadIds: ['a'] },
+  );
+  assert.deepEqual(listPaneIds(duplicate.layout), ['p1']);
+  assert.equal(duplicate.focusedPaneId, 'p1');
+  assert.equal(normalizeProjectLayout({ version: 1, activeTabId: 't', tabs: [] }, { validThreadIds: ['a'] }), null);
+  assert.equal(
+    normalizeProjectLayout(
+      { version: 1, activeTabId: 't', tabs: [{ id: 't', title: 'X', focusedPaneId: 'p', layout: createPane('a', 'p') }] },
+      { validThreadIds: ['a'] },
+    ),
+    null,
+  );
+  assert.equal(
+    normalizeProjectLayout({ version: 2, focusedPaneId: 'x', layout: createPane('unknown', 'x') }, { validThreadIds: [] }),
+    null,
+  );
+  assert.equal(normalizeProjectLayout(null), null);
 });
 
 test('insert, remove, replace, map and ratio helpers do not mutate input', () => {
