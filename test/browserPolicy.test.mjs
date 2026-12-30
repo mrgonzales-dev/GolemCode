@@ -45,10 +45,7 @@ test('browserGuestAllowed requires own project partition and safe src', () => {
     }),
     true,
   );
-  assert.equal(
-    browserGuestAllowed({ partition: 'persist:golemcode-browser-project-a', src: '', projectIds }),
-    true,
-  );
+  assert.equal(browserGuestAllowed({ partition: 'persist:golemcode-browser-project-a', src: '', projectIds }), true);
   assert.equal(
     browserGuestAllowed({ partition: 'persist:golemcode-browser-project-a', src: undefined, projectIds }),
     true,

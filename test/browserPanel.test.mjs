@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  browserPanelVisible,
-  browserToggleState,
-  resizeBrowserWidth,
-} from '../src/renderer/lib/browserPanel.js';
+import { browserPanelVisible, browserToggleState, resizeBrowserWidth } from '../src/renderer/lib/browserPanel.js';
 
 test('browserToggleState reflects open state and disables with editor', () => {
   assert.deepEqual(browserToggleState(), { pressed: false, disabled: false });

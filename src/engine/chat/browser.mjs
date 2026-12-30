@@ -46,11 +46,7 @@ export function updateBrowserState(chat, patch) {
   }
   if ('width' in patch) next.width = clampBrowserWidth(patch.width);
   const normalized = normalizeBrowserState(next);
-  if (
-    normalized.open === current.open &&
-    normalized.url === current.url &&
-    normalized.width === current.width
-  ) {
+  if (normalized.open === current.open && normalized.url === current.url && normalized.width === current.width) {
     return current;
   }
   chat.browserStates?.set(projectId, normalized);

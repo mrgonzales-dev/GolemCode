@@ -18,12 +18,8 @@ export function configureBrowserSession(partition) {
 
 export function attachBrowserGuards(window, { getChat }) {
   window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-    const projectIds = (getChat()?.projects ?? [])
-      .map((project) => project?.id)
-      .filter((id) => typeof id === 'string');
-    if (
-      !browserGuestAllowed({ partition: params.partition, src: params.src, projectIds })
-    ) {
+    const projectIds = (getChat()?.projects ?? []).map((project) => project?.id).filter((id) => typeof id === 'string');
+    if (!browserGuestAllowed({ partition: params.partition, src: params.src, projectIds })) {
       event.preventDefault();
       return;
     }
