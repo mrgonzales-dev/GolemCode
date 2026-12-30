@@ -74,6 +74,11 @@ contextBridge.exposeInMainWorld('golem', {
   },
   workspace: {
     updateBrowser: (patch) => call('workspace:browser-update', patch),
+    newBrowserTab: (input) => call('workspace:browser-tab-new', input),
+    activateBrowserTab: (tabId) => call('workspace:browser-tab-activate', tabId),
+    closeBrowserTab: (tabId) => call('workspace:browser-tab-close', tabId),
+    navigateBrowserTab: (input) => call('workspace:browser-tab-navigate', input),
+    setBrowserTabTitle: (input) => call('workspace:browser-tab-title', input),
     activateTab: (tabId) => call('workspace:tab-activate', tabId),
     focusPane: (paneId) => call('workspace:pane-focus', paneId),
     openThread: (threadId) => call('workspace:thread-open', threadId),

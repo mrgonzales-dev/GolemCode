@@ -68,7 +68,15 @@ import { collectSessionChangeStats, combineSessionChangeStats, summarizeNodeChan
 import { SUMMARY_IDLE_DELAY_MS, hasCompletedSummaryContext, hasSessionSummaryContext } from './summary.mjs';
 import { searchChats as searchRecords } from './search.mjs';
 import { buildThreadUpdatePrompt, parseThreadUpdate } from './threadUpdate.mjs';
-import { browserSnapshot, updateBrowserState } from './browser.mjs';
+import {
+  activateBrowserTab as activateBrowserTabForChat,
+  addBrowserTab,
+  browserSnapshot,
+  closeBrowserTab as closeBrowserTabForChat,
+  navigateBrowserTab as navigateBrowserTabForChat,
+  setBrowserTabTitle as setBrowserTabTitleForChat,
+  updateBrowserState,
+} from './browser.mjs';
 import {
   closeWorkspacePane as closeWorkspacePaneController,
   closeWorkspaceTab as closeWorkspaceTabController,
@@ -384,6 +392,26 @@ export class Chat {
 
   updateBrowser(patch) {
     return updateBrowserState(this, patch);
+  }
+
+  newBrowserTab(input) {
+    return addBrowserTab(this, input);
+  }
+
+  activateBrowserTab(tabId) {
+    return activateBrowserTabForChat(this, tabId);
+  }
+
+  closeBrowserTab(tabId) {
+    return closeBrowserTabForChat(this, tabId);
+  }
+
+  navigateBrowserTab(input) {
+    return navigateBrowserTabForChat(this, input?.tabId, input?.url);
+  }
+
+  setBrowserTabTitle(input) {
+    return setBrowserTabTitleForChat(this, input?.tabId, input?.title);
   }
 
   snapshot() {

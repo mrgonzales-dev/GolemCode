@@ -86,6 +86,11 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   });
   handle('projects:open', (id) => getChat().openProject(id));
   handle('workspace:browser-update', (input) => getChat().updateBrowser(input));
+  handle('workspace:browser-tab-new', (input) => getChat().newBrowserTab(input));
+  handle('workspace:browser-tab-activate', (tabId) => getChat().activateBrowserTab(tabId));
+  handle('workspace:browser-tab-close', (tabId) => getChat().closeBrowserTab(tabId));
+  handle('workspace:browser-tab-navigate', (input) => getChat().navigateBrowserTab(input));
+  handle('workspace:browser-tab-title', (input) => getChat().setBrowserTabTitle(input));
   handle('workspace:tab-activate', (tabId) => getChat().setWorkspaceTab(tabId));
   handle('workspace:pane-focus', (paneId) => getChat().focusWorkspacePane(paneId));
   handle('workspace:thread-open', (threadId) => getChat().openWorkspaceThread(threadId));
