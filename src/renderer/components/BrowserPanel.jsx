@@ -231,20 +231,6 @@ export function BrowserPanel({
         onPointerCancel={finishResize}
         onKeyDown={resizeWithKeyboard}
       />
-      <div className="browser-header">
-        <Globe size={14} aria-hidden="true" />
-        <span>Browser</span>
-        <button
-          type="button"
-          className="browser-icon-button browser-open-external"
-          aria-label="Open in system browser"
-          title="Open in system browser"
-          disabled={!activeTab.url}
-          onClick={() => activeTab.url && onOpenExternal?.(activeTab.url)}
-        >
-          <ExternalLink size={13} aria-hidden="true" />
-        </button>
-      </div>
       <div className="browser-tabs" role="tablist" aria-label="Browser tabs" ref={tabsRef}>
         {tabs.map((tab) => {
           const active = tab.id === activeTab.id;
@@ -292,6 +278,16 @@ export function BrowserPanel({
           onClick={handleNewTab}
         >
           <Plus size={14} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="browser-icon-button browser-open-external"
+          aria-label="Open in system browser"
+          title="Open in system browser"
+          disabled={!activeTab.url}
+          onClick={() => activeTab.url && onOpenExternal?.(activeTab.url)}
+        >
+          <ExternalLink size={13} aria-hidden="true" />
         </button>
       </div>
       <div className="browser-toolbar">

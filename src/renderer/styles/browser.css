@@ -38,20 +38,6 @@
   background: color-mix(in srgb, var(--primary) 10%, transparent);
   outline: none;
 }
-.browser-header {
-  flex: none;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 10px 0 14px;
-  color: var(--secondary);
-  font-size: 13px;
-  font-weight: 600;
-}
-.browser-header > svg {
-  color: var(--soft);
-}
 .browser-open-external {
   margin-left: auto;
 }
@@ -60,7 +46,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 8px 6px;
+  padding: 8px 8px 6px;
   overflow-x: auto;
   scrollbar-width: none;
 }
