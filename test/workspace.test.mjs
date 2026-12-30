@@ -147,6 +147,61 @@ test('workspace snapshot previews current project roots with live activity', asy
   chat.close();
 });
 
+test('workspace snapshot includes full live threads for every project root', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'chats.db');
+  seedWorkspace(path, dir, {
+    rootTurns: [
+      {
+        id: 'hello-turn',
+        text: 'hello',
+        attachments: [],
+        status: 'completed',
+        model: 'Demo',
+        created: 1,
+        finished: 2,
+        items: [{ id: 'hello-text', kind: 'text', text: 'hello', status: 'completed' }],
+      },
+    ],
+  });
+  const harness = makeHarness();
+  const chat = new Chat(harness.adapter, path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+
+  const snapshot = chat.snapshot();
+  assert.deepEqual(snapshot.workspace.threads.map((thread) => thread.id).sort(), ['root-a', 'root-b']);
+  const rootA = snapshot.workspace.threads.find((thread) => thread.id === 'root-a');
+  assert.equal(Array.isArray(rootA.turns), true);
+  assert.equal(rootA.turns.length, 1);
+  assert.equal(rootA.turns[0].text, 'hello');
+  assert.equal(
+    rootA.turns[0].items.some((item) => item.kind === 'text' && item.text === 'hello'),
+    true,
+  );
+  assert.equal(typeof rootA.canSteer, 'boolean');
+  assert.equal(rootA.resuming, false);
+  assert.equal(rootA.compactionState, null);
+  assert.equal(rootA.session, 'root-a-session');
+  assert.deepEqual(rootA.selection, model);
+  assert.equal(rootA.queueHeld, false);
+  assert.deepEqual(rootA.queue, []);
+
+  const rootB = snapshot.workspace.threads.find((thread) => thread.id === 'root-b');
+  assert.equal(Array.isArray(rootB.turns), true);
+  assert.equal(rootB.turns.length, 0);
+  assert.equal(rootB.canSteer, false);
+  assert.equal(rootB.resuming, false);
+  assert.equal(rootB.compactionState, null);
+  assert.equal(rootB.session, 'root-b-session');
+  assert.equal(
+    snapshot.workspace.threads.some((thread) => thread.id === 'agent-a'),
+    false,
+  );
+});
+
 test('workspace snapshot shows a draft only for projects without sessions', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'golem-workspace-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -380,8 +435,11 @@ test('send with chatId targets a non-current root without changing current', asy
   );
 
   const snapshot = chat.snapshot();
+  assert.equal(chat.current.id, 'root-a');
   const rootB = snapshot.workspace.threads.find((thread) => thread.id === 'root-b');
   const rootA = snapshot.workspace.threads.find((thread) => thread.id === 'root-a');
+  assert.equal(rootB.turns.length, 1);
+  assert.equal(rootB.turns[0].text, 'Follow up on docs');
   assert.equal(rootB.busy, true);
   assert.equal(rootB.status, 'running');
   assert.equal(rootB.task, 'Follow up on docs');

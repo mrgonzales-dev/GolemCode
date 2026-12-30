@@ -56,6 +56,7 @@ export function workspaceThread(chat, record, isDraft = false) {
   else if (isDraft && !latest) status = 'draft';
   const agentSummaries = agentsForRoot(chat, record.id).map((agent) => agentSummary(chat, agent));
   return {
+    ...record,
     id: record.id,
     projectId: record.projectId,
     title: record.title,
@@ -76,6 +77,9 @@ export function workspaceThread(chat, record, isDraft = false) {
     changes: chat.workspaceChanges?.(record) ?? { files: 0, additions: 0, deletions: 0 },
     activity: activityFor(latest),
     agents: agentSummaries,
+    resuming: Boolean(resuming),
+    canSteer: chat.steerable(record),
+    compactionState: chat.compactionOf(record) ?? null,
   };
 }
 
