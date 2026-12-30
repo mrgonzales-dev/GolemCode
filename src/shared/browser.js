@@ -3,8 +3,12 @@ export const BROWSER_DEFAULT_WIDTH = 420;
 export const BROWSER_MIN_WIDTH = 300;
 export const BROWSER_MAX_WIDTH = 640;
 export const BROWSER_URL_MAX_LENGTH = 2048;
+export const BROWSER_STATE_VERSION = 2;
+export const BROWSER_MAX_TABS = 20;
+export const BROWSER_TAB_TITLE_MAX_LENGTH = 200;
 
 const PROJECT_ID_PATTERN = /^[a-zA-Z0-9-]+$/;
+const TAB_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const LOCAL_HOST_PATTERN = /^(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i;
 
@@ -67,18 +71,63 @@ export function clampBrowserWidth(value) {
   return rounded;
 }
 
-export function defaultBrowserState() {
-  return { version: 1, open: false, url: '', width: BROWSER_DEFAULT_WIDTH };
+function isValidTabId(value) {
+  return typeof value === 'string' && TAB_ID_PATTERN.test(value);
 }
 
-export function normalizeBrowserState(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultBrowserState();
+export function normalizeBrowserTabTitle(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/\s+/g, ' ').slice(0, BROWSER_TAB_TITLE_MAX_LENGTH);
+}
+
+export function createBrowserTab(id, url = '') {
+  if (!isValidTabId(id)) throw new Error('Browser tab is unavailable.');
+  return { id, url: normalizeBrowserUrl(url) ?? '', title: '' };
+}
+
+export function defaultBrowserState() {
   return {
-    version: 1,
-    open: raw.open === true,
-    url: typeof raw.url === 'string' ? (normalizeBrowserUrl(raw.url) ?? '') : '',
-    width: clampBrowserWidth(raw.width),
+    version: BROWSER_STATE_VERSION,
+    open: false,
+    width: BROWSER_DEFAULT_WIDTH,
+    activeTabId: 'tab-1',
+    tabs: [createBrowserTab('tab-1')],
   };
+}
+
+function uniqueTabId(used, createId) {
+  let id = createId();
+  while (!isValidTabId(id) || used.has(id)) id = createId();
+  return id;
+}
+
+export function normalizeBrowserState(raw, { createId = () => globalThis.crypto.randomUUID() } = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultBrowserState();
+
+  const open = raw.open === true;
+  const width = clampBrowserWidth(raw.width);
+  let tabs;
+  if (raw.version !== BROWSER_STATE_VERSION || !Array.isArray(raw.tabs)) {
+    const tab = createBrowserTab(createId(), raw.url);
+    tabs = [tab];
+  } else {
+    tabs = [];
+    const used = new Set();
+    for (const entry of raw.tabs) {
+      if (tabs.length >= BROWSER_MAX_TABS) break;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const id = isValidTabId(entry.id) && !used.has(entry.id) ? entry.id : uniqueTabId(used, createId);
+      used.add(id);
+      tabs.push({
+        id,
+        url: normalizeBrowserUrl(entry.url) ?? '',
+        title: normalizeBrowserTabTitle(entry.title),
+      });
+    }
+    if (tabs.length === 0) tabs.push(createBrowserTab(uniqueTabId(used, createId)));
+  }
+  const activeTabId = tabs.some((tab) => tab.id === raw.activeTabId) ? raw.activeTabId : tabs[0].id;
+  return { version: BROWSER_STATE_VERSION, open, width, activeTabId, tabs };
 }
 
 export function browserUserAgent(raw) {
