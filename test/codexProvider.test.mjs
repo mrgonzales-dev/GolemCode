@@ -1462,3 +1462,20 @@ test('Codex registers only the calling thread’s GolemCode MCP server on start 
   assert.deepEqual(log.find(({ method }) => method === 'thread/start').params.config, expectedConfig(firstServer));
   assert.deepEqual(log.find(({ method }) => method === 'thread/resume').params.config, expectedConfig(secondServer));
 });
+
+test('native answer start rejects an active Codex thread before sending another turn', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'codex-thread-1' } },
+      'turn/start': { turn: { id: 'turn-1' } },
+    },
+  });
+  const threadId = 'chat-1';
+  const selection = { instanceId: 'codex', providerID: 'codex', id: 'gpt-6-luna' };
+  const { nativeThreadId } = await provider.openThread({ threadId, selection, directory: '/work' });
+  const input = { threadId, nativeThreadId, selection, message: { text: 'Test prompt' } };
+  await provider.startTurn(input);
+  await assert.rejects(provider.startTurn({ ...input, requireIdleThread: true }), { code: 'provider.thread_busy' });
+  const log = await readLog();
+  assert.equal(log.filter(({ method }) => method === 'turn/start').length, 1);
+});

@@ -684,3 +684,33 @@ test('translates approval decisions and user input answers to Codex native shape
   assert.deepEqual(codexUserInputResponse(null), { answers: {} });
   assert.deepEqual(codexUserInputResponse({}), { answers: {} });
 });
+
+test('maps Codex async questions beside the original assistant text', () => {
+  const item = {
+    id: 'msg-async',
+    type: 'agentMessage',
+    text: 'Which color?',
+    questions: [
+      { title: 'Which color?', options: ['Blue', 'Green', 'Blue'] },
+      {},
+      { title: 'Any notes?', options: null },
+    ],
+  };
+  const events = mapCodexNotification('item/completed', { item }, context);
+  assert.deepEqual(events[0], { type: 'text.completed', threadId: 'chat-1', textId: item.id, text: item.text });
+  assert.equal(events[1].type, 'question.requested');
+  assert.equal(events[1].threadId, 'chat-1');
+  assert.equal(events[1].request.id, 'codex-async:msg-async');
+  assert.equal(events[1].request.answerChannel, 'codex-async');
+  const [choice, notes] = events[1].request.questions;
+  assert.deepEqual(
+    choice.options.map(({ value }) => value),
+    ['Blue', 'Green'],
+  );
+  assert.equal(notes.id, 'codex-async:msg-async:2');
+  assert.deepEqual(notes.options, []);
+  assert.equal(notes.allowCustomAnswer, true);
+  assert.deepEqual(mapCodexNotification('item/completed', { item: { ...item, questions: [null, {}] } }, context), [
+    events[0],
+  ]);
+});

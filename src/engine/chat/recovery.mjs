@@ -61,6 +61,14 @@ function normalizeRecord(chat, chatRecord) {
       changed = true;
     } else {
       for (const item of turn.items) {
+        if (
+          turn.status === 'completed' &&
+          item.kind === 'form' &&
+          item.answerChannel === 'codex-async' &&
+          item.status === 'pending'
+        ) {
+          continue;
+        }
         if (item.kind === 'steer' && item.status === 'pending') {
           item.status = 'cancelled';
           changed = true;
@@ -218,6 +226,7 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
     accepted: true,
     resume: true,
     promptMessageId: null,
+    pendingProviderEvents: [],
     providerThread,
     providerCapabilities: chat.providerCapabilities(selection),
   };
@@ -265,6 +274,7 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
     });
     run.promptMessageId = admitted?.messageId ?? null;
     if (chat.runs.get(chatRecord.id) !== run) return { resumed: true };
+    chat.flushProviderEvents(run);
     if (run.result) chat.finish(run, ...run.result);
     else if (run.lost) void chat.recover(run);
     else if (run.cancelled) void chat.stopRecord(chatRecord).catch(() => {});

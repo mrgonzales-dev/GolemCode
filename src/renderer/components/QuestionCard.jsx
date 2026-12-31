@@ -26,7 +26,7 @@ export function QuestionCard({ item }) {
     return (
       <div className="question-row">
         <Square size={10} aria-hidden="true" />
-        <span>Question closed</span>
+        <span>{item.status === 'unconfirmed' ? 'Answer delivery unconfirmed' : 'Question closed'}</span>
       </div>
     );
   }

@@ -2040,3 +2040,203 @@ test('snapshot exposes provider snapshots and background compaction capability',
   stored.close();
   supported.chat.close();
 });
+
+test('registers Codex async forms only on the matching thread and provider turn', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { chat, emit, state } = createChatHarness({
+    path: join(dir, 'chats.db'),
+    directory: dir,
+    models: [stubModel],
+  });
+  t.after(() => chat.close());
+  state.messageId = 'native-turn';
+  const ask = (id, providerTurnId, threadId) =>
+    emit('question.requested', {
+      providerTurnId,
+      ...(threadId ? { threadId } : {}),
+      request: {
+        id,
+        answerChannel: 'codex-async',
+        questions: [{ id: 'q', question: 'Which color?', options: [] }],
+      },
+    });
+  state.startTurnHook = () => ask('early', 'native-turn');
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'ask', model: stubModel });
+  ask('early', 'native-turn');
+  ask('stale', 'previous-turn');
+  ask('other-thread', 'native-turn', 'other-thread');
+  const forms = chat.snapshot().current.turns[0].items.filter(({ kind }) => kind === 'form');
+  assert.deepEqual(
+    forms.map(({ id, answerChannel }) => ({ id, answerChannel })),
+    [{ id: 'early', answerChannel: 'codex-async' }],
+  );
+});
+
+test('completed Codex async forms survive reopen and dismiss locally on their owning thread', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-async-form-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const create = () => createChatHarness({ path: join(dir, 'chats.db'), directory: dir, models: [stubModel] });
+  let harness = create();
+  const sendQuestion = async (id) => {
+    await harness.chat.send({ text: 'ask ' + id, model: stubModel });
+    harness.emit('question.requested', {
+      request: {
+        id,
+        answerChannel: 'codex-async',
+        questions: [{ id: 'q', question: 'Which color?', options: [] }],
+      },
+    });
+  };
+  await harness.chat.init();
+  await harness.chat.refresh();
+  await sendQuestion('keep');
+  const owner = harness.chat.snapshot().current.id;
+  harness.emit('question.requested', {
+    request: { id: 'blocking', questions: [{ id: 'q', question: 'Blocking?', options: [] }] },
+  });
+  harness.emit('turn.completed', { status: 'completed' });
+  harness.emit('turn.completed', { status: 'completed' });
+  await sendQuestion('failed');
+  harness.emit('turn.completed', { status: 'failed' });
+  await sendQuestion('stopped');
+  harness.emit('turn.completed', { status: 'stopped' });
+  harness.chat.close();
+
+  harness = create();
+  t.after(() => harness.chat.close());
+  await harness.chat.init();
+  await harness.chat.refresh();
+  harness.chat.open(owner);
+  const forms = () =>
+    harness.chat.snapshot().current.turns.flatMap(({ items }) => items.filter((item) => item.kind === 'form'));
+  assert.deepEqual(
+    forms().map(({ id, status }) => [id, status]),
+    [
+      ['keep', 'pending'],
+      ['blocking', 'stopped'],
+      ['failed', 'stopped'],
+      ['stopped', 'stopped'],
+    ],
+  );
+
+  harness.chat.open(null);
+  await sendQuestion('other');
+  const other = harness.chat.snapshot().current.id;
+  harness.emit('turn.completed', { status: 'completed' });
+  await harness.chat.reply({ chatId: other, id: 'keep', answer: null });
+  assert.equal(forms().find(({ id }) => id === 'other').status, 'pending');
+  await harness.chat.reply({ chatId: owner, id: 'keep', answer: null });
+  await harness.chat.reply({ chatId: owner, id: 'keep', answer: null });
+  assert.equal(harness.calls.respond.length, 0);
+  assert.equal(forms().find(({ id }) => id === 'other').status, 'pending');
+  harness.chat.open(owner);
+  assert.equal(forms().find(({ id }) => id === 'keep').status, 'declined');
+  const stored = new Store(join(dir, 'chats.db'));
+  try {
+    const records = stored.load().records;
+    assert.equal(records.find(({ id }) => id === owner).turns[0].items[0].status, 'declined');
+    assert.equal(records.find(({ id }) => id === other).turns[0].items[0].status, 'pending');
+  } finally {
+    stored.close();
+  }
+  harness.chat.remove(owner);
+  harness.chat.open(other);
+  assert.equal(forms().find(({ id }) => id === 'other').status, 'pending');
+});
+
+test('sends a Codex async answer once as a new turn on the original native thread', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-async-answer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { chat, emit, calls, state } = createChatHarness({
+    path: join(dir, 'chats.db'),
+    directory: dir,
+    models: [stubModel],
+  });
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'ask', model: stubModel });
+  const id = chat.snapshot().current.id;
+  const answer = { q: 'Green unique' };
+  const reply = () => chat.reply({ chatId: id, id: 'form', answer });
+  const form = () => chat.snapshot().current.turns[0].items[0];
+  emit('question.requested', {
+    request: {
+      id: 'form',
+      answerChannel: 'codex-async',
+      questions: [{ id: 'q', question: 'Which color?', options: [], required: true }],
+    },
+  });
+  await assert.rejects(reply(), /wait/i);
+  assert.equal(form().status, 'pending');
+  assert.equal(calls.startTurn.length, 1);
+  await chat.send({ text: 'queued separately', model: stubModel });
+  chat.current.queueHeld = true;
+  emit('turn.completed', { status: 'completed' });
+  const providerThread = chat.current.providerThreads[0];
+  const originalNativeId = providerThread.nativeThreadId;
+  providerThread.nativeThreadId = 'replacement';
+  await assert.rejects(reply(), /original Codex thread/i);
+  assert.equal(calls.startTurn.length, 1);
+  providerThread.nativeThreadId = originalNativeId;
+  await assert.rejects(chat.reply({ chatId: id, id: 'form', answer: { other: 'Green' } }), /answer/i);
+  let release;
+  state.startTurnGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const delivery = reply();
+  await reply();
+  release();
+  await delivery;
+  assert.equal(calls.startTurn.length, 2);
+  assert.equal(calls.startTurn[1].nativeThreadId, calls.startTurn[0].nativeThreadId);
+  assert.equal(calls.startTurn[1].threadId, id);
+  assert.match(calls.startTurn[1].message.text, /Which color\?.*Green unique/);
+  assert.equal(calls.respond.length, 0);
+  assert.equal(form().status, 'completed');
+  assert.deepEqual(form().answer, answer);
+  assert.equal(chat.current.queueHeld, true);
+  assert.deepEqual(
+    chat.current.queue.map(({ text }) => text),
+    ['queued separately'],
+  );
+});
+
+test('uncertain Codex answer dispatch is persisted and cannot be sent again', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'golemcode-async-uncertain-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { chat, emit, calls, state } = createChatHarness({
+    path: join(dir, 'chats.db'),
+    directory: dir,
+    models: [stubModel],
+  });
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  await chat.send({ text: 'ask', model: stubModel });
+  emit('question.requested', {
+    request: {
+      id: 'form',
+      answerChannel: 'codex-async',
+      questions: [{ id: 'q', question: 'Which color?', options: [], required: true }],
+    },
+  });
+  emit('turn.completed', { status: 'completed' });
+  const reply = () => chat.reply({ id: 'form', answer: { q: 'Blue' } });
+  state.startTurnError = providerError(PROVIDER_ERROR_CODES.THREAD_BUSY, 'Still busy');
+  await assert.rejects(reply(), /busy/i);
+  assert.equal(chat.snapshot().current.turns[0].items[0].status, 'pending');
+  state.startTurnError = new Error('Codex did not answer turn/start in time.');
+  await assert.rejects(reply(), /unconfirmed/i);
+  await reply();
+  assert.equal(calls.startTurn.length, 3);
+  const store = new Store(join(dir, 'chats.db'));
+  try {
+    assert.equal(store.load().records[0].turns[0].items[0].status, 'unconfirmed');
+  } finally {
+    store.close();
+  }
+});

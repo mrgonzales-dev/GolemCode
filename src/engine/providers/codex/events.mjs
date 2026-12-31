@@ -354,17 +354,12 @@ export function mapCodexNotification(method, params, context = {}) {
       }
       if ((item.type === 'agentMessage' || item.type === 'plan') && typeof item.text === 'string') {
         if (typeof item.id !== 'string' || !item.id) return [];
-        return [
-          withCreated(
-            {
-              type: 'text.completed',
-              threadId,
-              textId: item.id,
-              text: item.text,
-            },
-            created,
-          ),
-        ];
+        const events = [withCreated({ type: 'text.completed', threadId, textId: item.id, text: item.text }, created)];
+        if (item.type === 'agentMessage') {
+          const request = asyncQuestionRequest(item);
+          if (request) events.push(withCreated({ type: 'question.requested', threadId, request }, created));
+        }
+        return events;
       }
       if (item.type === 'reasoning') {
         if (typeof item.id !== 'string' || !item.id) return [];
@@ -477,6 +472,30 @@ function normalizeQuestion(question) {
     allowCustomAnswer: question.isOther === true,
     required: true,
   };
+}
+
+function asyncQuestionRequest(item) {
+  if (!Array.isArray(item.questions)) return null;
+  const id = 'codex-async:' + item.id;
+  const questions = item.questions.flatMap((entry, index) => {
+    const title = typeof entry?.title === 'string' ? entry.title.trim() : '';
+    if (!title) return [];
+    const labels = Array.isArray(entry.options)
+      ? entry.options.map((option) => (typeof option === 'string' ? option.trim() : '')).filter(Boolean)
+      : [];
+    return [
+      {
+        id: id + ':' + index,
+        header: title,
+        question: title,
+        options: Array.from(new Set(labels), (label) => ({ label, value: label })),
+        multiSelect: false,
+        allowCustomAnswer: true,
+        required: true,
+      },
+    ];
+  });
+  return questions.length ? { id, title: 'Input requested', answerChannel: 'codex-async', questions } : null;
 }
 
 function normalizedQuestions(questions) {

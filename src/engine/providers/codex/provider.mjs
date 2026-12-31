@@ -478,8 +478,13 @@ export class CodexProvider {
     return { nativeThreadId: nativeId };
   }
 
-  async startTurn({ threadId, nativeThreadId, selection, permission, message, mcpServer } = {}) {
-    await this.start();
+  async startTurn({ threadId, nativeThreadId, selection, permission, message, mcpServer, requireIdleThread } = {}) {
+    try {
+      await this.start();
+    } catch (error) {
+      if (requireIdleThread) throw Object.assign(boundedError(error), { notDispatched: true });
+      throw error;
+    }
     if (typeof nativeThreadId !== 'string' || !nativeThreadId) {
       throw providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'Codex could not find this thread.');
     }
@@ -488,7 +493,7 @@ export class CodexProvider {
     this.registerThread(threadId, nativeThreadId);
     if (!this.loaded.has(nativeThreadId)) {
       try {
-        await this.rpc.request(
+        const resumed = await this.rpc.request(
           'thread/resume',
           {
             threadId: nativeThreadId,
@@ -501,10 +506,22 @@ export class CodexProvider {
           },
           { timeout: 30_000 },
         );
+        if (requireIdleThread && resumed?.thread?.status?.type === 'active') {
+          throw providerError(
+            PROVIDER_ERROR_CODES.THREAD_BUSY,
+            'Wait for the Codex thread to finish before answering.',
+          );
+        }
       } catch (error) {
-        throw threadError(error);
+        if (error?.code === PROVIDER_ERROR_CODES.THREAD_BUSY) throw error;
+        const failure = threadError(error);
+        if (requireIdleThread) failure.notDispatched = true;
+        throw failure;
       }
       this.loaded.add(nativeThreadId);
+    }
+    if (requireIdleThread && this.activeTurns.has(nativeThreadId)) {
+      throw providerError(PROVIDER_ERROR_CODES.THREAD_BUSY, 'Wait for the Codex thread to finish before answering.');
     }
     let response;
     try {
@@ -523,7 +540,14 @@ export class CodexProvider {
         { timeout: 30_000 },
       );
     } catch (error) {
-      throw threadError(error);
+      if (
+        requireIdleThread &&
+        Number.isInteger(error?.code) &&
+        /already (?:running|active)|thread is busy|active turn/i.test(error.message)
+      ) {
+        throw providerError(PROVIDER_ERROR_CODES.THREAD_BUSY, 'Wait for the Codex thread to finish before answering.');
+      }
+      throw requireIdleThread && !Number.isInteger(error?.code) ? boundedError(error) : threadError(error);
     }
     const turnId = response?.turn?.id;
     if (typeof turnId !== 'string' || !turnId) throw new Error('Codex did not return a turn.');

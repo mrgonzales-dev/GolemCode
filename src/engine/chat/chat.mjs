@@ -1080,6 +1080,7 @@ export class Chat {
       workflowPrompt,
       workflowTurnId,
       requireWorkflowMcp,
+      asyncAnswer,
     },
     chat = this.activeRecord(),
   ) {
@@ -1089,15 +1090,19 @@ export class Chat {
     }
     this.assertProviderEnabled(selection);
     const wasHeld = chat.queueHeld;
-    if (chat.queueHeld && !workflowTurnId) {
+    if (chat.queueHeld && !workflowTurnId && !asyncAnswer) {
       chat.queueHeld = false;
       this.persistChat(chat);
     }
-    const { providerThread, switched } = selectProviderThreadForTurn(chat, selection, chat.directory);
+    const { providerThread, switched } = asyncAnswer
+      ? { providerThread: asyncAnswer.providerThread, switched: false }
+      : selectProviderThreadForTurn(chat, selection, chat.directory);
     const permission = permissionLevel(chat.permission ?? 'full-access');
-    providerThread.selection = selection;
-    providerThread.permission = permission;
-    providerThread.updated = Date.now();
+    if (!asyncAnswer) {
+      providerThread.selection = selection;
+      providerThread.permission = permission;
+      providerThread.updated = Date.now();
+    }
     const providerHandoff = switched ? buildProviderHandoff(chat) : null;
     this.persistChat(chat);
     const turn = {
@@ -1130,7 +1135,7 @@ export class Chat {
       turn,
       workflowTurnId,
       workflowFinalTextId: null,
-      ...(workflowTurnId ? { pendingWorkflowEvents: [] } : {}),
+      pendingProviderEvents: [],
       seen: new Set(),
       steers: new Map(),
       dispatched: false,
@@ -1177,6 +1182,9 @@ export class Chat {
         setProviderThreadNative(chat, providerThread, nativeThreadId);
         this.persistChat(chat);
       };
+      if (asyncAnswer && nativeThreadId !== asyncAnswer.nativeThreadId) {
+        throw new Error('The original Codex thread is unavailable.');
+      }
       if (!nativeThreadId) await openNative();
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
@@ -1187,6 +1195,10 @@ export class Chat {
       const runStart = async () => {
         if (run.lost) throw run.lost;
         if (run.cancelled) throw new Error('Send stopped.');
+        if (asyncAnswer) {
+          asyncAnswer.markDispatched();
+          this.emit();
+        }
         run.dispatched = true;
         return await this.registry.startTurn({
           instanceId,
@@ -1196,6 +1208,7 @@ export class Chat {
           selection,
           permission,
           message: { id: turn.id, text: userText, files },
+          ...(asyncAnswer ? { requireIdleThread: true } : {}),
           ...(mcpServer ? { mcpServer } : {}),
         });
       };
@@ -1204,7 +1217,11 @@ export class Chat {
       try {
         admitted = await runStart();
       } catch (error) {
-        if ((isProviderError(error, PROVIDER_ERROR_CODES.NOT_FOUND) || error?.status === 404) && !retried) {
+        if (
+          !asyncAnswer &&
+          (isProviderError(error, PROVIDER_ERROR_CODES.NOT_FOUND) || error?.status === 404) &&
+          !retried
+        ) {
           retried = true;
           await openNative();
           admitted = await runStart();
@@ -1215,7 +1232,7 @@ export class Chat {
       run.promptMessageId = admitted?.messageId ?? null;
       run.accepted = true;
       chat.turns.push(turn);
-      chat.selection = selection;
+      if (!asyncAnswer) chat.selection = selection;
       if (chat.turns.length === 1 && !injection) {
         chat.title = (prompt || names[0]).replace(/\s+/g, ' ').slice(0, 58);
       }
@@ -1233,7 +1250,7 @@ export class Chat {
       }
       this.persistChat(chat);
       this.persistTurn(chat, turn, media);
-      for (const event of run.pendingWorkflowEvents ?? []) this.event(run, event);
+      this.flushProviderEvents(run);
       if (run.result) this.finish(run, ...run.result);
       else if (run.lost) void this.recover(run);
       else if (run.cancelled) void this.stopRecord(chat).catch(() => {});
@@ -1550,6 +1567,14 @@ export class Chat {
         }
         continue;
       }
+      if (
+        status === 'completed' &&
+        item.kind === 'form' &&
+        item.answerChannel === 'codex-async' &&
+        item.status === 'pending'
+      ) {
+        continue;
+      }
       if (item.status === 'pending' || item.status === 'running') {
         item.status =
           status === 'completed' && (item.kind === 'tool' || item.kind === 'reasoning') ? 'completed' : 'stopped';
@@ -1597,15 +1622,22 @@ export class Chat {
     }
   }
 
+  flushProviderEvents(run) {
+    const events = run.pendingProviderEvents;
+    delete run.pendingProviderEvents;
+    for (const event of events ?? []) this.event(run, event);
+  }
+
   event(run, event) {
-    if (run.workflowTurnId && event?.threadId === run.chat.id && run.dispatched && this.runs.get(run.chat.id) === run) {
-      if (!run.accepted && event.providerTurnId) {
-        run.pendingWorkflowEvents.push(event);
+    if (!event || event.threadId !== run.chat.id || !run.dispatched || this.runs.get(run.chat.id) !== run) return;
+    if (event.providerTurnId) {
+      if (run.pendingProviderEvents) {
+        run.pendingProviderEvents.push(event);
         return;
       }
-      if (event.providerTurnId && run.promptMessageId !== event.providerTurnId) return;
-      if (!this.workflow.acceptEvent(event)) return;
+      if (run.promptMessageId !== event.providerTurnId) return;
     }
+    if (run.workflowTurnId && !this.workflow.acceptEvent(event)) return;
     applyRunEvent(this, run, event);
   }
 
@@ -1713,11 +1745,92 @@ export class Chat {
     return removeAgentForRoot(this, parentId, agentId);
   }
 
+  async submitCodexAsyncAnswer(record, turn, form, answer) {
+    if (this.runOf(record) || this.resumePendingFor(record) || this.draining.has(record.id)) {
+      throw new Error('Wait for the current turn to finish before answering.');
+    }
+    if (!answer || typeof answer !== 'object' || Array.isArray(answer)) throw new Error('Enter an answer.');
+    const questions = new Map(form.questions.map((question) => [question.id, question]));
+    const values = Object.entries(answer);
+    if (
+      !values.length ||
+      values.some(([id, value]) => !questions.has(id) || typeof value !== 'string' || !value.trim()) ||
+      form.questions.some((question) => question.required !== false && !Object.hasOwn(answer, question.id))
+    ) {
+      throw new Error('Enter an answer for each required question.');
+    }
+    const providerThread = record.providerThreads?.find((thread) => thread.id === turn.providerThreadId);
+    const nativeThreadId = form.nativeThreadId;
+    if (!nativeThreadId || providerThread?.nativeThreadId !== nativeThreadId || !providerThread.selection) {
+      throw new Error('The original Codex thread is unavailable.');
+    }
+    if (!this.store || this.readOnlyRecords) throw new Error('Chat history is unavailable.');
+    const text = form.questions
+      .filter((question) => Object.hasOwn(answer, question.id))
+      .map((question) => 'Answer to your question “' + question.question + '”: ' + answer[question.id].trim())
+      .join('\n\n');
+    const prepared = this.resolveMessage({ text, model: providerThread.selection });
+    if (selectionInstanceId(prepared.selection) !== providerThread.instanceId) {
+      throw new Error('The original Codex provider is unavailable.');
+    }
+    const savedAnswer = Object.fromEntries(values.map(([id, value]) => [id, value.trim()]));
+    const updateStatus = (status, fields = {}) => {
+      const next = { ...form, status, ...fields };
+      this.store.saveItem(turn.id, next, turn.items.indexOf(form));
+      Object.assign(form, next);
+    };
+    form.replying = true;
+    try {
+      await this.startTurn(
+        {
+          ...prepared,
+          asyncAnswer: {
+            providerThread,
+            nativeThreadId,
+            markDispatched: () => updateStatus('unconfirmed'),
+          },
+        },
+        record,
+      );
+      updateStatus('completed', { answer: savedAnswer });
+    } catch (error) {
+      if (form.status === 'unconfirmed') {
+        if (
+          error?.notDispatched === true ||
+          isProviderError(error, PROVIDER_ERROR_CODES.THREAD_BUSY) ||
+          isProviderError(error, PROVIDER_ERROR_CODES.NOT_FOUND)
+        ) {
+          updateStatus('pending');
+        } else {
+          throw new Error('Answer delivery is unconfirmed. Check the original Codex thread before sending it again.');
+        }
+      }
+      throw error;
+    } finally {
+      delete form.replying;
+      this.emit();
+    }
+  }
+
   async reply({ id, decision, answer, chatId }) {
     const record = chatId ? this.targetRecord(chatId) : this.activeRecord();
     const run = this.runOf(record);
+    for (const turn of record?.turns ?? []) {
+      const asyncForm = turn.items.find(
+        (item) =>
+          item.kind === 'form' && item.answerChannel === 'codex-async' && item.id === id && item.status === 'pending',
+      );
+      if (!asyncForm) continue;
+      if (asyncForm.replying) return;
+      if (answer !== null) return this.submitCodexAsyncAnswer(record, turn, asyncForm, answer);
+      asyncForm.status = 'declined';
+      this.persistItem(turn, asyncForm);
+      this.emit();
+      return;
+    }
     const item = run?.turn?.items.find((item) => item.id === id && item.status === 'pending');
     if (!item || !['form', 'permission'].includes(item.kind) || item.replying) return;
+    if (item.answerChannel === 'codex-async') return;
     if (item.kind === 'permission' && !['once', 'always', 'reject'].includes(decision))
       throw new Error('Select an approval decision.');
     if (item.kind === 'form' && answer !== null && (typeof answer !== 'object' || Array.isArray(answer))) {

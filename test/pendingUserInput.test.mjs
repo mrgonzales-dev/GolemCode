@@ -12,6 +12,7 @@ import {
   setQuestionCustomAnswer,
   toggleQuestionOption,
 } from '../src/renderer/lib/pendingUserInput.js';
+import { mapCodexNotification } from '../src/engine/providers/codex/events.mjs';
 
 const single = {
   id: 'q0',
@@ -151,4 +152,29 @@ test('formats answer history text and lists pending forms in created order', () 
     ['earlier', 'later'],
   );
   assert.notEqual(questionDraftKey('chat-1', 'f1'), questionDraftKey('chat-2', 'f1'));
+});
+
+test('native async choice and free text use the existing composer answer helpers', () => {
+  const [, event] = mapCodexNotification(
+    'item/completed',
+    {
+      item: {
+        id: 'm',
+        type: 'agentMessage',
+        text: 'Questions',
+        questions: [{ title: 'Color?', options: ['Blue'] }, { title: 'Notes?' }],
+      },
+    },
+    { threadId: 'local' },
+  );
+  const { id, questions } = event.request;
+  const [color, notes] = questions;
+  const [form] = pendingFormItems([{ items: [{ id, kind: 'form', status: 'pending', questions }] }]);
+  assert.deepEqual(
+    buildQuestionAnswers(form.questions, {
+      [color.id]: toggleQuestionOption(color, undefined, 'Blue'),
+      [notes.id]: setQuestionCustomAnswer(notes, undefined, 'Hello'),
+    }),
+    { [color.id]: 'Blue', [notes.id]: 'Hello' },
+  );
 });

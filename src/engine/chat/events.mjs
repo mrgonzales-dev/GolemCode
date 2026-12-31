@@ -170,6 +170,9 @@ export function applyRunEvent(chat, run, event) {
       kind: 'form',
       questions: supported ? questions : [],
       name: request.title || 'Question',
+      ...(request.answerChannel === 'codex-async'
+        ? { answerChannel: request.answerChannel, nativeThreadId: run.providerThread?.nativeThreadId }
+        : {}),
       status: supported ? 'pending' : 'declined',
       dismissible: supported,
       created: created ?? Date.now(),
