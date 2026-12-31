@@ -3,6 +3,7 @@ import { bytesDataUrl } from '../lib/attachments.js';
 import { bindLocalImageLoad } from '../lib/localImageLoad.js';
 import { markdownHtml } from '../lib/markdown.js';
 import { mermaidElement, renderMermaidDiagram } from '../lib/mermaidDiagram.js';
+import { HtmlVisual } from './HtmlVisual.jsx';
 import { ImagePreviewDialog } from './Attachments.jsx';
 
 const api = window.golem;
@@ -20,12 +21,12 @@ function replaceUnavailable(img, alt) {
   img.replaceWith(fallback);
 }
 
-export function Markdown({ text, onError }) {
+export function Markdown({ text, onError, htmlVisuals = false }) {
   const container = useRef(null);
   const loadedRef = useRef(new Map());
   const pendingRef = useRef(new Map());
   const [preview, setPreview] = useState(null);
-  const { html, images, mermaids } = useMemo(() => markdownHtml(text), [text]);
+  const { html, images, mermaids, visuals } = useMemo(() => markdownHtml(text, { htmlVisuals }), [text, htmlVisuals]);
 
   useEffect(() => {
     const root = container.current;
@@ -168,6 +169,7 @@ export function Markdown({ text, onError }) {
 
   return (
     <>
+      {visuals.map((source, index) => <HtmlVisual key={index} source={source} />)}
       <div
         ref={container}
         className="markdown"

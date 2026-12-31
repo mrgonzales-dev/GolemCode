@@ -34,8 +34,8 @@ const ALLOWED_TAGS = [
 const ALLOWED_ATTR = ['href', 'src', 'alt', 'class', 'data-local-image', 'data-mermaid'];
 export const ALLOWED_URI_REGEXP = /^(?:(?:https?|mailto):|data:image\/(?:png|jpe?g|gif|webp);base64,)/i;
 
-export function markdownHtml(text) {
-  const { html, images } = prepareMarkdown(text);
+export function markdownHtml(text, options) {
+  const { html, images, mermaids, visuals } = prepareMarkdown(text, options);
   return {
     html: DOMPurify.sanitize(html, {
       ALLOWED_TAGS,
@@ -43,5 +43,7 @@ export function markdownHtml(text) {
       ALLOWED_URI_REGEXP,
     }),
     images,
+    mermaids,
+    visuals,
   };
 }

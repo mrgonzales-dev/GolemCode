@@ -347,3 +347,12 @@
     transition: none;
   }
 }
+.thread-html-visual {
+  display: block;
+  width: 100%;
+  height: clamp(16rem, 45vh, 36rem);
+  box-sizing: border-box;
+  border: 1px solid #535353;
+  border-radius: 12px;
+  margin-block: 0.5rem;
+}
