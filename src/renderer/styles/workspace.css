@@ -97,10 +97,12 @@
   font-size: 12px;
   line-height: 1;
 }
-.workspace-pane-sphere {
+.pane-activity-sphere {
   display: block;
-  width: 26px;
-  height: 26px;
+}
+.workspace-pane-sphere {
+  width: 18px;
+  height: 18px;
 }
 .workspace-status-dot {
   width: 6px;

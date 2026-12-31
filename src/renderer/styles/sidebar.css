@@ -124,6 +124,9 @@
 .sidebar-search-result .chat-badge {
   margin-top: 1px;
 }
+.sidebar-search-result .search-result-sphere {
+  margin-top: -1px;
+}
 .sidebar-search-result-body {
   flex: 1;
   min-width: 0;
@@ -542,21 +545,13 @@
 .chat-status-slot > * {
   grid-area: 1 / 1;
 }
-.chat-badge-working::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 1px dashed color-mix(in srgb, var(--status-green) 65%, transparent);
-  border-radius: 50%;
-  animation: chat-working-ring 2.6s linear infinite;
+.chat-badge-sphere {
+  flex: none;
+  width: 24px;
+  height: 24px;
 }
 .chat-badge-draft {
   border: 1px solid color-mix(in srgb, var(--soft) 42%, transparent);
-}
-@keyframes chat-working-ring {
-  to {
-    transform: rotate(360deg);
-  }
 }
 .chat-row-body {
   flex: 1;
@@ -656,9 +651,7 @@
 .sidebar-chat-row.confirming .chat-badge::before {
   background: var(--danger);
 }
-.sidebar-chat-row.confirming .chat-badge::after {
-  border-color: var(--danger);
-}
+
 .sidebar-chat-row.confirming .sidebar-row-actions {
   background: color-mix(in srgb, var(--danger) 14%, var(--hover));
 }
@@ -869,12 +862,6 @@
   border-color: var(--accent);
   background: var(--hover);
   color: var(--primary);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-badge-working::after {
-    animation: none;
-  }
 }
 
 @media (hover: none) {

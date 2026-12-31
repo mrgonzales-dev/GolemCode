@@ -3,6 +3,7 @@ import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { formatCreatedAge, formatDate, formatTime, formatWorkingDuration } from '../../lib/format.js';
 import { chatRowStatus, threadSummaryAction } from '../../lib/sidebarTitle.js';
 import { BrailleSpinner } from '../BrailleSpinner.jsx';
+import { PaneActivitySphere } from '../PaneActivitySphere.jsx';
 
 function CreatedAge({ created }) {
   const [now, setNow] = useState(() => Date.now());
@@ -127,7 +128,11 @@ export function SidebarChatRow({
       onDrop={onDrop}
     >
       <span className="chat-status-slot" aria-hidden="true">
-        <span className={'chat-badge ' + (status === 'working' ? 'chat-badge-working' : 'chat-badge-idle')} />
+        {status === 'working' ? (
+          <PaneActivitySphere className="chat-badge-sphere" />
+        ) : (
+          <span className="chat-badge chat-badge-idle" />
+        )}
       </span>
       <button
         type="button"

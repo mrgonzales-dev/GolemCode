@@ -8,7 +8,7 @@ const ACTIVE_STATUSES = new Set(['running', 'waiting', 'resuming', 'compacting']
 const noop = () => {};
 
 function StatusGlyph({ status }) {
-  if (ACTIVE_STATUSES.has(status)) return <PaneActivitySphere />;
+  if (ACTIVE_STATUSES.has(status)) return <PaneActivitySphere className="workspace-pane-sphere" />;
   return <span className={'workspace-status-dot status-' + (status || 'idle')} aria-hidden="true" />;
 }
 

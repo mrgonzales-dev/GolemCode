@@ -1,3 +1,5 @@
+import { PaneActivitySphere } from '../PaneActivitySphere.jsx';
+
 export function SidebarSearchResultRow({ row, active, keyboardActive, busy, resultId, onActivate, onOpen }) {
   return (
     <li role="presentation">
@@ -15,10 +17,11 @@ export function SidebarSearchResultRow({ row, active, keyboardActive, busy, resu
         onPointerDown={(event) => event.preventDefault()}
         onClick={onOpen}
       >
-        <span
-          className={'chat-badge ' + (row.chat.busy ? 'chat-badge-working' : 'chat-badge-idle')}
-          aria-hidden="true"
-        />
+        {row.chat.busy ? (
+          <PaneActivitySphere className="chat-badge-sphere search-result-sphere" />
+        ) : (
+          <span className="chat-badge chat-badge-idle" aria-hidden="true" />
+        )}
         <span className="sidebar-search-result-body">
           <span className="sidebar-search-result-title">{row.chat.title}</span>
           <span className="sidebar-search-result-meta">{row.project.title}</span>

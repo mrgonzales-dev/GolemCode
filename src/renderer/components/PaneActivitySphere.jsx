@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 const SIZE = 32;
 const DOT_COUNT = 100;
 
-export function PaneActivitySphere() {
+export function PaneActivitySphere({ className = '' }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -60,5 +60,11 @@ export function PaneActivitySphere() {
     };
   }, []);
 
-  return <canvas ref={canvasRef} className="workspace-pane-sphere" aria-hidden="true" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      className={'pane-activity-sphere' + (className ? ' ' + className : '')}
+      aria-hidden="true"
+    />
+  );
 }
