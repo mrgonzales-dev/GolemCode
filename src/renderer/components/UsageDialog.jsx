@@ -10,10 +10,12 @@ import {
   formatUsd,
   limitPaceRemainingPercent,
   limitRemainingPercent,
+  limitSections,
   sortUsageModels,
   usageShareSegments,
 } from '../lib/usageFormat.js';
 import { formatTime } from '../lib/format.js';
+import { CodexLogo } from './CodexLogo.jsx';
 import { IconButton } from './IconButton.jsx';
 import { OpenCodeLogo } from './OpenCodeLogo.jsx';
 import { UsageChart } from './UsageChart.jsx';
@@ -67,6 +69,120 @@ function BreadcrumbTitle() {
       </span>
       <h2 id="usage-title">Usage</h2>
     </div>
+  );
+}
+
+function LimitWindows({ section, now }) {
+  const windows = section.windows;
+  if (windows.length === 0) {
+    return (
+      <div className="usage-state">
+        <p>No {section.displayName} limits reported.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="usage-limits-list">
+      {windows.map((window) => {
+        const remaining = limitRemainingPercent(window);
+        const used = 100 - remaining;
+        const pace = limitPaceRemainingPercent(window, now);
+        const reset = formatLimitReset(window, now);
+        const at = `clamp(3px, ${pace ?? 0}%, calc(100% - 3px))`;
+        const paceGap =
+          pace === null
+            ? undefined
+            : {
+                clipPath: `polygon(-1px -1px, calc(${at} - 3px) -1px, calc(${at} - 3px) calc(100% + 1px), calc(${at} + 3px) calc(100% + 1px), calc(${at} + 3px) -1px, calc(100% + 1px) -1px, calc(100% + 1px) calc(100% + 1px), -1px calc(100% + 1px))`,
+              };
+        return (
+          <div key={window.id} className="usage-limit">
+            <div className="usage-limit-summary">
+              <span className="usage-limit-label">{window.label}</span>
+              <span className="usage-limit-value">
+                <strong>{remaining}%</strong> left
+              </span>
+            </div>
+            <div className="usage-limit-meter">
+              <div
+                className="usage-limit-track"
+                role="img"
+                aria-label={`${window.label}: ${remaining}% left, ${used}% used${reset ? `, ${reset}` : ''}`}
+              >
+                <div className="usage-limit-track-clip" style={paceGap}>
+                  <span className="usage-limit-rail" />
+                  <span className="usage-limit-fill" style={{ width: `${remaining}%` }} />
+                </div>
+                {pace !== null ? (
+                  <span
+                    className="usage-limit-pace"
+                    style={{ left: `${pace}%` }}
+                    title={`Even pace: ${pace}% left`}
+                  />
+                ) : null}
+              </div>
+              <div className="usage-limit-meta">
+                <span>{used}% used</span>
+                <span>{reset}</span>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function LimitSection({ section, now, onRetry }) {
+  const unavailable = section.unavailable;
+  const checkedAt =
+    section.checkedAt !== null && Number.isFinite(Date.parse(section.checkedAt)) ? section.checkedAt : null;
+  let body;
+  if (unavailable) {
+    const unsupported = unavailable.reason === 'unsupported';
+    const message =
+      typeof unavailable.message === 'string' && unavailable.message.length > 0
+        ? unavailable.message
+        : unsupported
+          ? `${section.displayName} limits are unavailable.`
+          : `Could not read ${section.displayName} limits.`;
+    body = (
+      <div className="usage-state" role={unsupported ? undefined : 'alert'}>
+        <h3>{unsupported ? `${section.displayName} limits unavailable` : `Could not read ${section.displayName} limits`}</h3>
+        <p>{message}</p>
+        {!unsupported ? (
+          <button type="button" className="usage-retry" onClick={onRetry}>
+            Retry
+          </button>
+        ) : null}
+      </div>
+    );
+  } else {
+    const credits = section.resetCredits?.availableCount;
+    body = (
+      <>
+        <LimitWindows section={section} now={now} />
+        {typeof credits === 'number' && credits > 0 ? (
+          <p className="usage-note">
+            {credits} reset credit{credits === 1 ? '' : 's'} available
+          </p>
+        ) : null}
+      </>
+    );
+  }
+  return (
+    <section className="usage-section">
+      <div className="usage-limits-head">
+        <h3 className="usage-section-title usage-limits-title">
+          {section.id === 'codex' ? <CodexLogo size={16} /> : <OpenCodeLogo size={16} />}
+          {section.displayName}
+        </h3>
+        {checkedAt !== null ? (
+          <span className="usage-limits-checked">Checked {formatTime(new Date(checkedAt))}</span>
+        ) : null}
+      </div>
+      {body}
+    </section>
   );
 }
 
@@ -177,7 +293,7 @@ export function UsageDialog({
       })
       .catch(() => {
         if (cancelled || id !== limitsRequestId.current) return;
-        setLimitsError('Could not read OpenCode Go limits.');
+        setLimitsError('Could not read usage limits.');
       });
     return () => {
       cancelled = true;
@@ -211,7 +327,7 @@ export function UsageDialog({
         })
         .catch(() => {
           if (id !== limitsRequestId.current) return;
-          setLimitsError('Could not read OpenCode Go limits.');
+          setLimitsError('Could not read usage limits.');
         })
         .finally(() => {
           if (id !== limitsRequestId.current) return;
@@ -264,7 +380,7 @@ export function UsageDialog({
     if (limitsError && !limits) {
       body = (
         <div className="usage-state" role="alert">
-          <h3>Could not read OpenCode Go limits</h3>
+          <h3>Could not read usage limits</h3>
           <p>{limitsError}</p>
           <button type="button" className="usage-retry" onClick={retry}>
             Retry
@@ -274,96 +390,23 @@ export function UsageDialog({
     } else if (!limits) {
       body = (
         <div className="usage-state" role="status">
-          <p>Reading OpenCode Go limits…</p>
-        </div>
-      );
-    } else if (limits.unavailable) {
-      const unsupported = limits.unavailable.reason === 'unsupported';
-      const message =
-        limits.unavailable.message ||
-        (unsupported
-          ? 'OpenCode Go limits require an OpenCode Go sign-in or API key in OpenCode.'
-          : 'Could not read OpenCode Go limits.');
-      body = (
-        <div className="usage-state" role={unsupported ? undefined : 'alert'}>
-          <h3>{unsupported ? 'OpenCode Go limits unavailable' : 'Could not read OpenCode Go limits'}</h3>
-          <p>{message}</p>
-          {!unsupported ? (
-            <button type="button" className="usage-retry" onClick={retry}>
-              Retry
-            </button>
-          ) : null}
+          <p>Reading usage limits…</p>
         </div>
       );
     } else {
-      const windows = Array.isArray(limits.windows) ? limits.windows : [];
-      body = (
-        <div className="usage-content usage-limits-content">
-          <section className="usage-section">
-            <div className="usage-limits-head">
-              <h3 className="usage-section-title usage-limits-title">
-                <OpenCodeLogo size={16} />
-                OpenCode Go
-              </h3>
-              <span className="usage-limits-checked">Checked {formatTime(new Date(limits.checkedAt))}</span>
-            </div>
-            {windows.length === 0 ? (
-              <div className="usage-state">
-                <p>No OpenCode Go limits reported.</p>
-              </div>
-            ) : (
-              <div className="usage-limits-list">
-                {windows.map((window) => {
-                  const remaining = limitRemainingPercent(window);
-                  const used = 100 - remaining;
-                  const pace = limitPaceRemainingPercent(window, limitsNow);
-                  const reset = formatLimitReset(window, limitsNow);
-                  const at = `clamp(3px, ${pace ?? 0}%, calc(100% - 3px))`;
-                  const paceGap =
-                    pace === null
-                      ? undefined
-                      : {
-                          clipPath: `polygon(-1px -1px, calc(${at} - 3px) -1px, calc(${at} - 3px) calc(100% + 1px), calc(${at} + 3px) calc(100% + 1px), calc(${at} + 3px) -1px, calc(100% + 1px) -1px, calc(100% + 1px) calc(100% + 1px), -1px calc(100% + 1px))`,
-                        };
-                  return (
-                    <div key={window.id} className="usage-limit">
-                      <div className="usage-limit-summary">
-                        <span className="usage-limit-label">{window.label}</span>
-                        <span className="usage-limit-value">
-                          <strong>{remaining}%</strong> left
-                        </span>
-                      </div>
-                      <div className="usage-limit-meter">
-                        <div
-                          className="usage-limit-track"
-                          role="img"
-                          aria-label={`${window.label}: ${remaining}% left, ${used}% used${reset ? `, ${reset}` : ''}`}
-                        >
-                          <div className="usage-limit-track-clip" style={paceGap}>
-                            <span className="usage-limit-rail" />
-                            <span className="usage-limit-fill" style={{ width: `${remaining}%` }} />
-                          </div>
-                          {pace !== null ? (
-                            <span
-                              className="usage-limit-pace"
-                              style={{ left: `${pace}%` }}
-                              title={`Even pace: ${pace}% left`}
-                            />
-                          ) : null}
-                        </div>
-                        <div className="usage-limit-meta">
-                          <span>{used}% used</span>
-                          <span>{reset}</span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
-      );
+      const sections = limitSections(limits);
+      body =
+        sections.length === 0 ? (
+          <div className="usage-state">
+            <p>No usage limits reported.</p>
+          </div>
+        ) : (
+          <div className="usage-content usage-limits-content">
+            {sections.map((section) => (
+              <LimitSection key={section.id} section={section} now={limitsNow} onRetry={retry} />
+            ))}
+          </div>
+        );
     }
   } else if (error && !summary) {
     body = (

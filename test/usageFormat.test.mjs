@@ -8,6 +8,7 @@ import {
   formatUsd,
   limitPaceRemainingPercent,
   limitRemainingPercent,
+  limitSections,
   sortUsageModels,
   usageChartPath,
   usageChartPoints,
@@ -134,4 +135,39 @@ test('sortUsageModels sorts by selected metric with unpriced models last for cos
     models.map((model) => model.model),
     ['b', 'u', 'a'],
   );
+});
+
+test('limitSections normalizes provider sections and drops junk', () => {
+  assert.deepEqual(limitSections(null), []);
+  assert.deepEqual(limitSections({ providers: 'x' }), []);
+  const sections = limitSections({
+    providers: [
+      {
+        id: 'codex',
+        displayName: 'Codex',
+        checkedAt: '2026-12-31T00:00:00.000Z',
+        windows: [{ id: 'primary' }],
+        unavailable: null,
+        resetCredits: { availableCount: 2, nextExpiresAt: '2027-01-01T00:00:00.000Z' },
+      },
+      { id: 'opencode', displayName: 'OpenCode Go' },
+      'junk',
+      { displayName: 'No id' },
+      { id: 'codex2', displayName: 'Zero credits', resetCredits: { availableCount: 0 } },
+    ],
+  });
+  assert.equal(sections.length, 3);
+  assert.deepEqual(sections[0].windows, [{ id: 'primary' }]);
+  assert.deepEqual(sections[0].resetCredits, {
+    availableCount: 2,
+    nextExpiresAt: '2027-01-01T00:00:00.000Z',
+  });
+  assert.deepEqual(sections[1], {
+    id: 'opencode',
+    displayName: 'OpenCode Go',
+    checkedAt: null,
+    windows: [],
+    unavailable: null,
+  });
+  assert.equal('resetCredits' in sections[2], false);
 });
