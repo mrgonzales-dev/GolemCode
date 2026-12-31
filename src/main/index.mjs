@@ -6,6 +6,7 @@ import { registerMcpTools } from '../engine/mcp/tools.mjs';
 import { ProviderRegistry } from '../engine/providers/registry.mjs';
 import { CodexProvider } from '../engine/providers/codex/index.mjs';
 import { OpenCodeProvider } from '../engine/providers/opencode/index.mjs';
+import { resolveCodexUsageDirs } from '../engine/providers/codex/usage.mjs';
 import { resolveOpenCodeDataDirs } from '../engine/providers/opencode/usage.mjs';
 import { attachBrowserGuards, createBrowserBridge } from './browser.mjs';
 import { registerIpc } from './ipc.mjs';
@@ -65,6 +66,7 @@ void app
     speech.init();
     usage = new UsageService({
       roots: resolveOpenCodeDataDirs(process.env),
+      codexRoots: resolveCodexUsageDirs(process.env),
       ratesPath: join(app.getPath('userData'), 'usage-rates.json'),
       readCodexLimits: () => adapter.route('usageLimits', { instanceId: 'codex' }),
     });

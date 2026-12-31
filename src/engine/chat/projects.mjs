@@ -219,7 +219,9 @@ export function deleteProject(chat, id, { force = false } = {}) {
   const chats = chat.records.filter((entry) => entry.projectId === id);
   const chatIds = new Set(chats.map((entry) => entry.id));
   const projectAgents = (chat.agents ?? []).filter((agent) => chatIds.has(agent.parentId));
-  const busy = [...chats, ...projectAgents].some((entry) => chat.runs.has(entry.id) || chat.resumePendingFor(entry));
+  const busy = [...chats, ...projectAgents].some(
+    (entry) => chat.workflow?.locked(entry.id) || chat.runs.has(entry.id) || chat.resumePendingFor(entry),
+  );
   if (busy) throw new Error('Stop the running turn before deleting a project.');
   if (chats.length > 0 && force !== true) {
     throw new Error('Project still has chats. Delete them first or confirm removing its chats.');
@@ -334,6 +336,7 @@ export function removeChat(chat, id) {
   if (index !== -1) {
     const agents = (chat.agents ?? []).filter((agent) => agent.parentId === id);
     const busy =
+      chat.workflow?.locked(id) ||
       Boolean(chat.runs.get(id)) ||
       Boolean(chat.resumePendingFor(chat.records[index])) ||
       agents.some((agent) => chat.runs.has(agent.id) || chat.resumePendingFor(agent));

@@ -39,6 +39,7 @@ function scoreModel(model, groupLabel, tokens) {
     [normalize(model.name), 0],
     [normalize(model.id), 20],
     [normalize(groupLabel), 40],
+    [normalize(model.providerName ?? model.providerID), 50],
     [normalize(model.providerID), 60],
   ];
   let score = 0;
@@ -238,7 +239,10 @@ export function ModelPicker({
       if (!el || !host) return;
       const rect = host.getBoundingClientRect();
       el.style.bottom = window.innerHeight - rect.bottom + 42 + 'px';
-      el.style.right = window.innerWidth - rect.right - 29 + 'px';
+      const inset = 8;
+      const maxLeft = window.innerWidth - el.offsetWidth - inset;
+      const anchorLeft = rect.right + 29 - el.offsetWidth;
+      el.style.left = Math.max(inset, Math.min(anchorLeft, maxLeft)) + 'px';
     };
     place();
     window.addEventListener('resize', place);
@@ -468,6 +472,7 @@ export function ModelPicker({
                           role="option"
                           aria-selected={isSelected}
                           id={'model-option-' + index}
+                          title={model.providerName}
                           data-highlight={highlight === index}
                           onMouseMove={() => setActive(index)}
                           onClick={() => pickModel(model)}

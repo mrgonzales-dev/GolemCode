@@ -198,7 +198,7 @@ export class CodexProvider {
           });
         }
       }
-      if (turnEvent) this.emitEvent(turnEvent);
+      if (turnEvent) this.emitEvent(turnId ? { ...turnEvent, providerTurnId: turnId } : turnEvent);
       return;
     }
 
@@ -223,7 +223,8 @@ export class CodexProvider {
       nativeThreadId,
       compaction,
     });
-    for (const event of events) this.emitEvent(event);
+    const turnId = typeof params.turnId === 'string' ? params.turnId : null;
+    for (const event of events) this.emitEvent(turnId ? { ...event, providerTurnId: turnId } : event);
   }
 
   resolveServerRequest(params) {

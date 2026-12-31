@@ -268,7 +268,7 @@ export function resolveHandoffModel(chat, root, agent) {
 export function canDeliverInjection(chat, root) {
   if (!root || root.parentId || chat.closing) return false;
   if (!(chat.current?.id === root.id || (chat.records ?? []).some((record) => record.id === root.id))) return false;
-  if (chat.runs.get(root.id) || chat.resumePendingFor?.(root)) return false;
+  if (chat.workflow?.locked(root.id) || chat.runs.get(root.id) || chat.resumePendingFor?.(root)) return false;
   if (chat.compactionOf?.(root)?.status === 'running') return false;
   if (root.queue?.length || chat.queueEdit?.chatId === root.id || chat.draining?.has(root.id)) return false;
   return true;
@@ -481,6 +481,7 @@ async function spawnAgentRecord(
   { query, model, attachments = [], title } = {},
   { origin, inheritModel } = {},
 ) {
+  if (chat.workflow?.locked(parent.id)) throw new Error('Wait for the workflow to finish.');
   const cleanQuery = String(query ?? '').trim();
   if (!cleanQuery && !(Array.isArray(attachments) && attachments.length)) {
     throw new Error('Write what the agent should do after /spawn.');

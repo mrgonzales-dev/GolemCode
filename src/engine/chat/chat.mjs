@@ -1,3 +1,4 @@
+import { Workflow } from './workflow.mjs';
 import { randomUUID } from 'node:crypto';
 import { existsSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -110,6 +111,7 @@ export class Chat {
   constructor(registry, path, directory, publish = () => {}, mcp = null) {
     this.registry = registry;
     this.mcp = mcp;
+    this.workflow = new Workflow(this);
     this.path = path;
     this.publish = publish;
     this.defaultDirectory = directory;
@@ -443,6 +445,7 @@ export class Chat {
     const resuming = this.resumePendingFor(active);
     return {
       current: this.current,
+      workflows: this.store?.workflowSummaries() ?? {},
       activeAgent,
       selectedAgentId: activeAgent?.id ?? null,
       agents: agentsForRoot(this, this.current.id).map((agent) => agentSummary(this, agent)),
@@ -539,6 +542,13 @@ export class Chat {
     } catch {
       this.storageError = 'Could not save chat history to disk.';
     }
+  }
+
+  saveWorkflowThread(record) {
+    this.store.saveChat(record);
+    if (!this.records.includes(record)) this.records = [record, ...this.records];
+    forgetProjectDraft(this, record.id);
+    if (this.current?.id === record.id) this.store.setCurrent(record.id);
   }
 
   persistChat(chat = this.current) {
@@ -915,7 +925,7 @@ export class Chat {
 
   pick(selection, chatId) {
     const target = chatId ? this.targetRecord(chatId) : this.activeRecord();
-    if (this.runOf(target) || this.resumePendingFor(target)) {
+    if (this.workflow.locked(target.id) || this.runOf(target) || this.resumePendingFor(target)) {
       throw new Error('Stop the running turn before changing models.');
     }
     target.selection = this.resolveModel(selection).selection;
@@ -926,6 +936,7 @@ export class Chat {
   async setPermission(level, chatId) {
     const target = chatId ? this.targetRecord(chatId) : this.activeRecord();
     if (this.resumePendingFor(target)) throw new Error('Stop the running turn before changing permissions.');
+    if (this.workflow.locked(target.id)) throw new Error('Stop the workflow before changing permissions.');
     const normalized = normalizePermissionLevel(level);
     target.permission = normalized;
     hydrateProviderThreads(target);
@@ -1055,13 +1066,16 @@ export class Chat {
   }
 
   async startTurn(
-    { entry, selection, prompt, files, names, context, media = [], handoff, injection },
+    { entry, selection, prompt, files, names, context, media = [], handoff, injection, workflowPrompt, workflowTurnId, requireWorkflowMcp },
     chat = this.activeRecord(),
   ) {
     if (this.closing) throw new Error('GolemCode is closing.');
+    if (this.workflow.locked(chat.parentId ?? chat.id) && !this.workflow.authorizedTurn(chat.id, workflowTurnId)) {
+      throw new Error('Wait for the workflow to finish.');
+    }
     this.assertProviderEnabled(selection);
     const wasHeld = chat.queueHeld;
-    if (chat.queueHeld) {
+    if (chat.queueHeld && !workflowTurnId) {
       chat.queueHeld = false;
       this.persistChat(chat);
     }
@@ -1073,7 +1087,7 @@ export class Chat {
     const providerHandoff = switched ? buildProviderHandoff(chat) : null;
     this.persistChat(chat);
     const turn = {
-      id: randomUUID(),
+      id: workflowTurnId ?? randomUUID(),
       text: prompt,
       attachments: names,
       ...(media.length ? { images: media.map(({ id, name, mime }) => ({ id, name, mime })) } : {}),
@@ -1100,6 +1114,9 @@ export class Chat {
       kind: 'prompt',
       chat,
       turn,
+      workflowTurnId,
+      workflowFinalTextId: null,
+      ...(workflowTurnId ? { pendingWorkflowEvents: [] } : {}),
       seen: new Set(),
       steers: new Map(),
       dispatched: false,
@@ -1126,6 +1143,7 @@ export class Chat {
       });
       let nativeThreadId = providerThread.nativeThreadId ?? null;
       const mcpServer = run.providerCapabilities?.mcp === true ? await this.ensureMcp(chat) : undefined;
+      if (requireWorkflowMcp && !mcpServer) throw new Error('Workflow authoring tools could not be registered.');
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
       const openNative = async () => {
@@ -1149,7 +1167,7 @@ export class Chat {
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
       const userText = withRuntimeInstructions(
-        [handoff, providerHandoff, prompt, context].filter(Boolean).join('\n\n') || 'See attached image.',
+        [handoff, providerHandoff, workflowPrompt ?? prompt, context].filter(Boolean).join('\n\n') || 'See attached image.',
       );
       const runStart = async () => {
         if (run.lost) throw run.lost;
@@ -1200,6 +1218,7 @@ export class Chat {
       }
       this.persistChat(chat);
       this.persistTurn(chat, turn, media);
+      for (const event of run.pendingWorkflowEvents ?? []) this.event(run, event);
       if (run.result) this.finish(run, ...run.result);
       else if (run.lost) void this.recover(run);
       else if (run.cancelled) void this.stopRecord(chat).catch(() => {});
@@ -1213,6 +1232,7 @@ export class Chat {
         this.persistChat(chat);
       }
       this.emit();
+      if (workflowTurnId && !this.workflow.locked(chat.id)) this.workflow.release(chat);
       throw error;
     }
   }
@@ -1525,6 +1545,11 @@ export class Chat {
     if (this.compactionOf(run.chat)?.status === 'running') this.setCompaction(run.chat, undefined);
     this.persistChat(run.chat);
     this.persistTurn(run.chat, run.turn);
+    try {
+      this.workflow.finish(run, status, error);
+    } catch (failure) {
+      this.error = failure.message;
+    }
     this.emit();
     this.scheduleDrain(run.chat);
     if (run.chat.parentId) {
@@ -1558,11 +1583,21 @@ export class Chat {
   }
 
   event(run, event) {
+    if (run.workflowTurnId && event?.threadId === run.chat.id && run.dispatched && this.runs.get(run.chat.id) === run) {
+      if (!run.accepted && event.providerTurnId) {
+        run.pendingWorkflowEvents.push(event);
+        return;
+      }
+      if (event.providerTurnId && run.promptMessageId !== event.providerTurnId) return;
+      if (!this.workflow.acceptEvent(event)) return;
+    }
     applyRunEvent(this, run, event);
   }
 
   async stop(chatId) {
-    return this.stopRecord(chatId ? this.targetRecord(chatId) : this.activeRecord());
+    const record = chatId ? this.targetRecord(chatId) : this.activeRecord();
+    if (record && await this.workflow.stop(record)) return;
+    return this.stopRecord(record);
   }
 
   async stopAgent(id) {

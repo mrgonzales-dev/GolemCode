@@ -20,6 +20,12 @@ import { IconButton } from './IconButton.jsx';
 import { OpenCodeLogo } from './OpenCodeLogo.jsx';
 import { UsageChart } from './UsageChart.jsx';
 
+function providerDisplayName(provider) {
+  if (provider === 'codex') return 'Codex';
+  if (provider === 'opencode') return 'OpenCode';
+  return provider;
+}
+
 const PERIOD_OPTIONS = [
   { days: 7, label: '7 days' },
   { days: 30, label: '30 days' },
@@ -259,7 +265,7 @@ export function UsageDialog({
       })
       .catch(() => {
         if (cancelled || id !== requestId.current) return;
-        setError('Could not read OpenCode usage.');
+        setError('Could not read usage.');
       })
       .finally(() => {
         if (cancelled || id !== requestId.current) return;
@@ -344,7 +350,7 @@ export function UsageDialog({
       })
       .catch(() => {
         if (id !== requestId.current) return;
-        setError('Could not read OpenCode usage.');
+        setError('Could not read usage.');
       })
       .finally(() => {
         if (id !== requestId.current) return;
@@ -409,7 +415,7 @@ export function UsageDialog({
   } else if (error && !summary) {
     body = (
       <div className="usage-state" role="alert">
-        <h3>Could not read OpenCode usage</h3>
+        <h3>Could not read usage</h3>
         <p>{error}</p>
         <button type="button" className="usage-retry" onClick={retry}>
           Retry
@@ -419,32 +425,33 @@ export function UsageDialog({
   } else if (loading && !summary) {
     body = (
       <div className="usage-state" role="status">
-        <p>Reading OpenCode usage…</p>
+        <p>Reading usage…</p>
       </div>
     );
   } else if (!summary) {
     body = (
       <div className="usage-state">
-        <p>No OpenCode usage found</p>
+        <p>No usage found</p>
       </div>
     );
   } else if (summary.missing && summary.records === 0) {
     body = (
       <div className="usage-state">
-        <h3>No OpenCode usage found</h3>
-        <p>Usage appears after OpenCode records an assistant reply in this profile.</p>
+        <h3>No usage found</h3>
+        <p>Usage appears after OpenCode or Codex records an assistant reply in this profile.</p>
       </div>
     );
   } else if (summary.records === 0) {
     body = (
       <div className="usage-state">
-        <h3>No OpenCode usage in this period</h3>
+        <h3>No usage in this period</h3>
         <p>Try a longer period or refresh.</p>
       </div>
     );
   } else {
     const totalTokens = summary.totals.totalTokens;
-    const formattedTotal = metric === 'cost' ? formatUsd(summary.costUsd) : formatTokens(totalTokens);
+    const costTotal = summary.records === summary.unpricedRecords ? 'Unpriced' : formatUsd(summary.costUsd);
+    const formattedTotal = metric === 'cost' ? costTotal : formatTokens(totalTokens);
     const sortedModels = sortUsageModels(summary.models, metric);
     const peak = sortedModels.reduce(
       (value, model) => Math.max(value, metric === 'tokens' ? model.totalTokens : model.costUsd),
@@ -476,18 +483,31 @@ export function UsageDialog({
             {metric === 'cost' && summary.unpricedTokens > 0 ? (
               <p className="usage-note">{formatTokens(summary.unpricedTokens)} tokens unpriced</p>
             ) : null}
-            <div className="usage-provider">
-              <span className="usage-provider-name">
-                <span className="usage-provider-dot" aria-hidden="true" />
-                OpenCode
-              </span>
-              <strong className="usage-provider-total">{formattedTotal}</strong>
-            </div>
-            <p className="usage-provider-share">
-              {metric === 'cost'
-                ? `100% of cost · ${formatTokens(totalTokens)} tokens`
-                : `100% of tokens · ${formatUsd(summary.costUsd)}`}
-            </p>
+            {summary.providers.map((provider) => {
+              const hasPrice = provider.records > provider.unpricedRecords;
+              const cost = hasPrice ? formatUsd(provider.costUsd) : 'Unpriced';
+              const tokens = formatTokens(provider.totalTokens);
+              const costShare =
+                summary.costUsd > 0 && hasPrice
+                  ? ` · ${formatPercent(provider.costUsd / summary.costUsd)} of priced cost`
+                  : '';
+              return (
+                <div key={provider.provider}>
+                  <div className="usage-provider">
+                    <span className="usage-provider-name">
+                      <span className="usage-provider-dot" aria-hidden="true" />
+                      {providerDisplayName(provider.provider)}
+                    </span>
+                    <strong className="usage-provider-total">{metric === 'cost' ? cost : tokens}</strong>
+                  </div>
+                  <p className="usage-provider-share">
+                    {metric === 'cost'
+                      ? `${tokens} tokens${costShare}`
+                      : `${formatPercent(totalTokens > 0 ? provider.totalTokens / totalTokens : 0)} of tokens · ${cost}`}
+                  </p>
+                </div>
+              );
+            })}
           </div>
           <div className="usage-chart-section">
             <h3 className="usage-section-title">{metric === 'cost' ? 'Daily cost' : 'Daily processed tokens'}</h3>
@@ -574,10 +594,11 @@ export function UsageDialog({
                             ? '—'
                             : formatPercent(model.costShare);
                       return (
-                        <tr key={model.model}>
+                        <tr key={JSON.stringify([model.provider, model.model])}>
                           <td className="usage-col-index">{index + 1}</td>
                           <td className="usage-col-model">
                             <span className="usage-model-name">{model.model}</span>
+                            <span className="usage-note">{providerDisplayName(model.provider)}</span>
                             {barWidth > 0 ? (
                               <span className="usage-row-bar" aria-hidden="true">
                                 <span style={{ width: `${barWidth}%` }} />
@@ -702,7 +723,7 @@ export function UsageDialog({
           ) : null}
           {!showingLimits && summary?.error ? (
             <p className="usage-warning" role="status">
-              Some OpenCode usage could not be read.
+              Some usage could not be read.
             </p>
           ) : null}
           {body}

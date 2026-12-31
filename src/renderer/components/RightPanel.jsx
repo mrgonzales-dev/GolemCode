@@ -1,3 +1,5 @@
+import { WorkflowButton } from './WorkflowDialog.jsx';
+import { WorkflowPreview } from './WorkflowPreview.jsx';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Bot, Compass, RefreshCw, Square, SquareMenu, X } from 'lucide-react';
 import { agentRowView } from '../lib/agentDisplay.js';
@@ -23,6 +25,7 @@ export function RightPanel({
   handoffAgentId = null,
   threadId = null,
   threadTitle = '',
+  workflowStatus,
   summary = '',
   summaryUpdated = null,
   summaryRegenerating = false,
@@ -99,6 +102,8 @@ export function RightPanel({
         <SquareMenu size={14} aria-hidden="true" />
         <span>Thread details</span>
       </div>
+      {threadId && <WorkflowButton key={threadId} chatId={threadId} status={workflowStatus} />}
+      {threadId && <WorkflowPreview key={threadId} chatId={threadId} version={workflowStatus?.version} phase={workflowStatus?.phase} />}
       <section className="thread-summary-section" aria-label="Thread summary">
         <div className="thread-summary-head">
           <Compass size={13} aria-hidden="true" />

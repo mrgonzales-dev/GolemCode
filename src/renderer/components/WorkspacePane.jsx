@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, Columns2, Maximize2, RefreshCw, Rows2, Trash2, X } from 'lucide-react';
 import { paneTitle } from '../lib/workspacePanes.js';
-import { BrailleSpinner } from './BrailleSpinner.jsx';
+import { PaneActivitySphere } from './PaneActivitySphere.jsx';
 import { ThreadPane } from './ThreadPane.jsx';
 
 const ACTIVE_STATUSES = new Set(['running', 'waiting', 'resuming', 'compacting']);
 const noop = () => {};
 
 function StatusGlyph({ status }) {
-  if (ACTIVE_STATUSES.has(status)) return <BrailleSpinner />;
+  if (ACTIVE_STATUSES.has(status)) return <PaneActivitySphere />;
   return <span className={'workspace-status-dot status-' + (status || 'idle')} aria-hidden="true" />;
 }
 

@@ -631,6 +631,7 @@ export function App() {
           handoffAgentId={handoffAgentId}
           threadId={thread?.id ?? null}
           threadTitle={thread?.title ?? ''}
+          workflowStatus={state.workflows?.[thread?.id]}
           summary={thread?.summary ?? ''}
           summaryUpdated={thread?.summaryUpdated ?? null}
           summaryRegenerating={Boolean(state.summaryRegenerating)}

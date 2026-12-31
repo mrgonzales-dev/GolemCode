@@ -1,3 +1,4 @@
+import { registerWorkflowTools } from './workflow.mjs';
 import { registerBrowserTools } from './browser.mjs';
 
 const rootScope = (scope) => scope.role === 'root' && scope.conversationId === scope.rootChatId;
@@ -51,6 +52,7 @@ function requireAgentId(args = {}) {
 export function registerMcpTools(mcp, { chat, browser } = {}) {
   if (!mcp || typeof mcp.registerTool !== 'function') throw new Error('MCP service is required.');
   if (!chat || typeof chat.requestThreadSummaryUpdate !== 'function') throw new Error('Chat is required.');
+  if (chat.workflow) registerWorkflowTools(mcp, chat.workflow);
   mcp.registerTool({
     name: 'update_thread_summary',
     description:

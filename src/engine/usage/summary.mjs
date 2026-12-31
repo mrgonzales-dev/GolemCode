@@ -115,6 +115,7 @@ export function summarizeUsage(
   let cacheSavingsUnknown = false;
   const sessions = new Set();
   const models = new Map();
+  const providers = new Map();
   const daily = new Map(dayRange(sinceDay, untilDay).map((day) => [day, { day, totalTokens: 0, costUsd: 0 }]));
 
   for (const record of deduped.values()) {
@@ -137,7 +138,18 @@ export function summarizeUsage(
     totalTokens += recordTotal;
     costUsd += cost;
     for (const channel of Object.keys(totals)) totals[channel] += recordTotals[channel];
-    if (typeof record.sessionId === 'string' && record.sessionId) sessions.add(record.sessionId);
+    const provider = record.provider || 'opencode';
+    let providerTotals = providers.get(provider);
+    if (providerTotals === undefined) {
+      providerTotals = { provider, totalTokens: 0, costUsd: 0, records: 0, unpricedRecords: 0 };
+      providers.set(provider, providerTotals);
+    }
+    providerTotals.totalTokens += recordTotal;
+    providerTotals.costUsd += cost;
+    providerTotals.records += 1;
+    if (priced.costSource === 'unpriced') providerTotals.unpricedRecords += 1;
+    if (typeof record.sessionId === 'string' && record.sessionId)
+      sessions.add(JSON.stringify([provider, record.sessionId]));
     if (priced.costSource === 'unpriced') {
       unpricedRecords += 1;
       unpricedTokens += recordTotal;
@@ -150,10 +162,12 @@ export function summarizeUsage(
     }
 
     const modelName = typeof record.model === 'string' ? record.model : String(record.model ?? '');
-    let model = models.get(modelName);
+    const modelKey = JSON.stringify([provider, modelName]);
+    let model = models.get(modelKey);
     if (model === undefined) {
       model = {
         model: modelName,
+        provider,
         totalTokens: 0,
         costUsd: 0,
         tokens: { ...recordTotals },
@@ -161,7 +175,7 @@ export function summarizeUsage(
         unpricedRecords: 0,
         unpricedTokens: 0,
       };
-      models.set(modelName, model);
+      models.set(modelKey, model);
     }
     model.totalTokens += recordTotal;
     model.costUsd += cost;
@@ -203,6 +217,9 @@ export function summarizeUsage(
     unpricedRecords,
     providerReportedRecords,
     cacheSavingsUsd: cacheSavingsUnknown ? null : cacheSavingsUsd,
+    providers: [...providers.values()].sort(
+      (a, b) => b.totalTokens - a.totalTokens || a.provider.localeCompare(b.provider),
+    ),
     models: modelRows,
     daily: [...daily.values()],
   };

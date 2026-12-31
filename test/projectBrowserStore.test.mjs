@@ -13,7 +13,7 @@ test('store persists, replaces, deletes, and resets project browser state', asyn
   const path = join(dir, 'chats.db');
   const store = new Store(path);
   assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, MIGRATIONS.length);
-  assert.equal(MIGRATIONS.length, 11);
+  assert.equal(MIGRATIONS.length, 12);
   const project = {
     id: crypto.randomUUID(),
     title: 'Alpha',
@@ -60,7 +60,7 @@ test('v9 database migrates to v11 and deleteProjectWithChats removes browser row
     .run(project.id, project.title, project.workspaceRoot, project.created, project.updated);
   raw.close();
   const store = new Store(path);
-  assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 11);
+  assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 12);
   assert.deepEqual(store.getProject(project.id).id, project.id);
   assert.equal(store.getProjectBrowser(project.id), null);
   store.saveProjectBrowser(project.id, { version: 1, open: true, url: 'https://example.com/', width: 420 });

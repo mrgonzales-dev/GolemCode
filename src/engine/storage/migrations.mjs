@@ -240,4 +240,11 @@ export const MIGRATIONS = [
   migrateV9,
   migrateV10,
   migrateV11,
+  `
+  CREATE TABLE thread_workflows (
+    chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    data TEXT NOT NULL
+  );
+  `,
 ];

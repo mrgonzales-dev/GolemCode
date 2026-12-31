@@ -9,6 +9,12 @@ const call = async (name, value) => {
 contextBridge.exposeInMainWorld('golem', {
   snapshot: () => call('chat:snapshot'),
   refresh: () => call('chat:refresh'),
+  workflow: {
+    get: (id) => call('workflow:get', id),
+    save: (input) => call('workflow:save', input),
+    start: (input) => call('workflow:start', input),
+    action: (input) => call('workflow:action', input),
+  },
   send: (input) => call('chat:send', input),
   removeQueued: (id, chatId) => call('chat:queue-remove', { id, chatId }),
   editQueued: (id, input, chatId) => call('chat:queue-edit', { id, ...input, chatId }),

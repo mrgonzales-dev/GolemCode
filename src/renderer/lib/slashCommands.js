@@ -3,6 +3,7 @@ const commands = [
   { id: 'clear', description: 'Start a new chat · keep history' },
   { id: 'stop', description: 'Interrupt the current operation' },
   { id: 'compact', description: 'Make room in the current context' },
+  { id: 'workflow', description: 'Run a workflow for this thread', argument: true },
   { id: 'spawn', description: 'Spawn an agent from this thread', argument: true },
 ];
 
@@ -22,4 +23,9 @@ export function matchSlashCommands(text) {
   if (!match) return [];
   const prefix = match[1].toLowerCase();
   return commands.filter(({ id }) => id.startsWith(prefix));
+}
+
+export function parseWorkflowCommand(text) {
+  const match = /^\/workflow(?:\s+([\s\S]*))?$/i.exec(String(text ?? '').trim());
+  return match ? { query: (match[1] ?? '').trim() } : null;
 }
