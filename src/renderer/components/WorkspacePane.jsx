@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, Columns2, Maximize2, RefreshCw, Rows2, Trash2, X } from 'lucide-react';
-import { paneTitle } from '../lib/workspacePanes.js';
+import { Bot, Columns2, Compass, Maximize2, RefreshCw, Rows2, Trash2, X } from 'lucide-react';
+import { paneSummaryView, paneTitle } from '../lib/workspacePanes.js';
 import { PaneActivitySphere } from './PaneActivitySphere.jsx';
 import { ThreadPane } from './ThreadPane.jsx';
 
@@ -57,6 +57,7 @@ export function WorkspacePane({
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [summaryOpenId, setSummaryOpenId] = useState(null);
   const confirmTimer = useRef(null);
   const blurSkipRef = useRef(false);
   const focusRequestedRef = useRef(false);
@@ -67,12 +68,35 @@ export function WorkspacePane({
   }, [active]);
 
   const title = paneTitle(thread);
+  const summaryOpen = Boolean(thread?.id) && summaryOpenId === thread.id;
+  useEffect(() => {
+    if (!summaryOpen) return undefined;
+    const closeOutside = (event) => {
+      if (event.target instanceof Element && event.target.closest('.workspace-pane-summary-toggle, .workspace-pane-summary-dropdown')) {
+        return;
+      }
+      setSummaryOpenId(null);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      setSummaryOpenId(null);
+      event.stopPropagation();
+    };
+    document.addEventListener('pointerdown', closeOutside, true);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [summaryOpen]);
+
   const editingTitle = thread?.title?.trim() || title;
   const agentCount = thread?.agents?.length ?? 0;
   const agentTitle = agentCount ? thread.agents.map((agent) => agent.title).join('\n') : undefined;
   const busy = Boolean(thread?.busy);
   const updating = Boolean(thread?.summaryRegenerating);
   const canUpdate = Boolean(thread?.summaryHasContext);
+  const summaryView = paneSummaryView(thread);
   const focusable = !active;
 
   function focusPaneIfNeeded() {
@@ -88,6 +112,7 @@ export function WorkspacePane({
   function startRename(event) {
     event.stopPropagation();
     blurSkipRef.current = false;
+    setSummaryOpenId(null);
     setDraftTitle(editingTitle);
     setEditing(true);
   }
@@ -184,13 +209,21 @@ export function WorkspacePane({
                 onBlur={commitRename}
               />
             ) : (
-              <span
-                className="workspace-pane-title"
-                title={`${title} — double-click to rename`}
+              <button
+                type="button"
+                className="workspace-pane-title workspace-pane-summary-toggle"
+                title={`${title} — click for summary, double-click to rename`}
+                aria-expanded={summaryOpen}
+                aria-controls={`pane-summary-${pane.id}`}
+                onClick={(event) => {
+                  if (event.detail > 1) return;
+                  event.stopPropagation();
+                  setSummaryOpenId((openId) => (openId === thread.id ? null : thread.id));
+                }}
                 onDoubleClick={startRename}
               >
                 {title}
-              </span>
+              </button>
             )}
             {agentCount > 0 && (
               <button
@@ -264,6 +297,37 @@ export function WorkspacePane({
           </>
         )}
       </header>
+      {thread && summaryOpen && (
+        <div
+          className="workspace-pane-summary-dropdown"
+          id={`pane-summary-${pane.id}`}
+          role="dialog"
+          aria-label={`Summary for ${title}`}
+        >
+          <div className="workspace-pane-summary-head">
+            <Compass size={13} aria-hidden="true" />
+            <span>Summary</span>
+            {summaryView.updated && (
+              <span className="workspace-pane-summary-updated">
+                Updated {new Date(summaryView.updated).toLocaleString()}
+              </span>
+            )}
+          </div>
+          <div className="workspace-pane-summary-body" role="status" aria-live="polite">
+            {summaryView.title && <h2 className="workspace-pane-summary-title">{summaryView.title}</h2>}
+            {summaryView.text && <p className="workspace-pane-summary-text">{summaryView.text}</p>}
+            {!summaryView.text && summaryView.status === 'loading' && (
+              <p className="workspace-pane-summary-placeholder shimmer-text">{summaryView.message}</p>
+            )}
+            {!summaryView.text && summaryView.status === 'error' && (
+              <p className="workspace-pane-summary-placeholder workspace-pane-summary-error">{summaryView.message}</p>
+            )}
+            {!summaryView.text && summaryView.status === 'empty' && (
+              <p className="workspace-pane-summary-placeholder">{summaryView.message}</p>
+            )}
+          </div>
+        </div>
+      )}
       <div className="thread-pane-host">
         <ThreadPane
           snapshot={snapshot}

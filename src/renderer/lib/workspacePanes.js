@@ -1,4 +1,5 @@
 import { findPane, firstPaneId } from '../../shared/workspaceLayout.js';
+import { summarySectionView } from './threadSummary.js';
 
 function normalizedTitle(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
@@ -6,6 +7,16 @@ function normalizedTitle(value) {
 
 export function paneTitle(thread) {
   return normalizedTitle(thread?.title) || 'New thread';
+}
+
+export function paneSummaryView(thread) {
+  return summarySectionView({
+    title: thread?.title ?? '',
+    summary: thread?.summary ?? '',
+    summaryUpdated: thread?.summaryUpdated ?? null,
+    summaryRegenerating: Boolean(thread?.summaryRegenerating),
+    hasContext: Boolean(thread?.summaryHasContext),
+  });
 }
 
 export function isDraftId(drafts, id) {

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { containsThread, focusedPaneIdOf, isDraftId, paneTitle } from '../src/renderer/lib/workspacePanes.js';
+import {
+  containsThread,
+  focusedPaneIdOf,
+  isDraftId,
+  paneSummaryView,
+  paneTitle,
+} from '../src/renderer/lib/workspacePanes.js';
 import { createDefaultLayout, firstPaneId } from '../src/shared/workspaceLayout.js';
 
 test('focusedPaneIdOf reads v2 layout focus and repairs missing focus', () => {
@@ -27,4 +33,35 @@ test('isDraftId matches only draft ids in the snapshot list', () => {
   assert.equal(isDraftId(drafts, 'thread-1'), false);
   assert.equal(isDraftId(drafts, ''), false);
   assert.equal(isDraftId(undefined, 'draft-1'), false);
+});
+
+test('paneSummaryView maps workspace thread summary fields for the dropdown', () => {
+  const ready = paneSummaryView({
+    title: '  Workflow tool status ',
+    summary: '  Shipping the summary dropdown.  ',
+    summaryUpdated: 42,
+    summaryHasContext: true,
+    summaryRegenerating: false,
+  });
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.title, 'Workflow tool status');
+  assert.equal(ready.text, 'Shipping the summary dropdown.');
+  assert.equal(ready.updated, 42);
+  assert.equal(ready.canUpdate, true);
+
+  const updating = paneSummaryView({
+    title: 'Workflow tool status',
+    summary: 'Shipping the summary dropdown.',
+    summaryHasContext: true,
+    summaryRegenerating: true,
+  });
+  assert.equal(updating.loading, true);
+  assert.equal(updating.canUpdate, false);
+  assert.equal(updating.text, 'Shipping the summary dropdown.');
+
+  const empty = paneSummaryView(null);
+  assert.equal(empty.status, 'empty');
+  assert.equal(empty.title, '');
+  assert.equal(empty.text, '');
+  assert.equal(empty.canUpdate, false);
 });
