@@ -534,6 +534,7 @@
   width: 18px;
   height: 18px;
   display: inline-grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 0;
   border: 0;

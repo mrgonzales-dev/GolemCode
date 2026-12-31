@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, Columns2, Compass, Maximize2, RefreshCw, Rows2, Trash2, X } from 'lucide-react';
 import { paneSummaryView, paneTitle } from '../lib/workspacePanes.js';
-import { PaneActivitySphere } from './PaneActivitySphere.jsx';
+import { PaneActivitySphere } from './icons/PaneActivitySphere.jsx';
 import { ThreadPane } from './ThreadPane.jsx';
 
 const ACTIVE_STATUSES = new Set(['running', 'waiting', 'resuming', 'compacting']);

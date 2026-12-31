@@ -1,7 +1,7 @@
 import { CodexLogo } from './CodexLogo.jsx';
 import { OpenCodeGoLogo } from './OpenCodeGoLogo.jsx';
 import { OpenCodeLogo } from './OpenCodeLogo.jsx';
-import { providerInitials } from '../lib/providers.js';
+import { providerInitials } from '../../lib/providers.js';
 
 export function ProviderIcon({ group, label, size = 20, plain = false }) {
   if (group === 'opencode') return <OpenCodeLogo size={size} />;

@@ -15,9 +15,9 @@ import {
   usageShareSegments,
 } from '../lib/usageFormat.js';
 import { formatTime } from '../lib/format.js';
-import { CodexLogo } from './CodexLogo.jsx';
+import { CodexLogo } from './icons/CodexLogo.jsx';
 import { IconButton } from './IconButton.jsx';
-import { OpenCodeLogo } from './OpenCodeLogo.jsx';
+import { OpenCodeLogo } from './icons/OpenCodeLogo.jsx';
 import { UsageChart } from './UsageChart.jsx';
 
 function providerDisplayName(provider) {

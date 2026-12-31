@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { aboutInfoLines } from '../../lib/aboutInfo.js';
-import { GolemLogo } from '../GolemLogo.jsx';
+import { GolemLogo } from '../icons/GolemLogo.jsx';
 import { SettingsGroup, SettingsPage, SettingsRow, SettingsSection } from './SettingsLayout.jsx';
 
 const defaultLoadInfo = () => window.golem.app.info();

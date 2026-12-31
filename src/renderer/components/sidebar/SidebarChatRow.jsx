@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { formatCreatedAge, formatDate, formatTime, formatWorkingDuration } from '../../lib/format.js';
 import { chatRowStatus, threadSummaryAction } from '../../lib/sidebarTitle.js';
-import { BrailleSpinner } from '../BrailleSpinner.jsx';
-import { PaneActivitySphere } from '../PaneActivitySphere.jsx';
+import { BrailleSpinner } from '../icons/BrailleSpinner.jsx';
+import { PaneActivitySphere } from '../icons/PaneActivitySphere.jsx';
 
 function CreatedAge({ created }) {
   const [now, setNow] = useState(() => Date.now());

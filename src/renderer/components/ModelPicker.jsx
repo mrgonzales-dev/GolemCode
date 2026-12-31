@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Search } from 'lucide-react';
 import { groupModelPickerProviders, modelPickerGroup } from '../lib/providers.js';
-import { ProviderIcon } from './ProviderIcon.jsx';
+import { ProviderIcon } from './icons/ProviderIcon.jsx';
 
 export function modelKey(model) {
   return JSON.stringify([model?.instanceId ?? 'opencode', model?.providerID, model?.id]);

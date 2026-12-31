@@ -16,9 +16,9 @@ import {
   X,
 } from 'lucide-react';
 import { ComposerAttachments } from './Attachments.jsx';
-import { BrailleSpinner } from './BrailleSpinner.jsx';
+import { BrailleSpinner } from './icons/BrailleSpinner.jsx';
 import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './ComposerVoice.jsx';
-import { ThreadSplashLogo } from './ThreadSplashLogo.jsx';
+import { ThreadSplashLogo } from './icons/ThreadSplashLogo.jsx';
 import { IconButton } from './IconButton.jsx';
 import { selectionInstanceId } from '../../engine/providers/contracts.mjs';
 import { resolveNewThreadModel } from '../lib/newThreadModel.js';

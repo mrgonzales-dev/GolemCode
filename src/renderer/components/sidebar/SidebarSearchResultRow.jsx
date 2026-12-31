@@ -1,4 +1,4 @@
-import { PaneActivitySphere } from '../PaneActivitySphere.jsx';
+import { PaneActivitySphere } from '../icons/PaneActivitySphere.jsx';
 
 export function SidebarSearchResultRow({ row, active, keyboardActive, busy, resultId, onActivate, onOpen }) {
   return (

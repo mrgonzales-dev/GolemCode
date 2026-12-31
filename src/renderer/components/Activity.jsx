@@ -1,6 +1,6 @@
 import { CodeXml } from 'lucide-react';
 import { AgentPokeDivider } from './AgentPokeDivider.jsx';
-import { BrailleSpinner } from './BrailleSpinner.jsx';
+import { BrailleSpinner } from './icons/BrailleSpinner.jsx';
 import { CompactionDivider } from './CompactionDivider.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PermissionCard } from './PermissionCard.jsx';

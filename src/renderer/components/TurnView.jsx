@@ -5,7 +5,7 @@ import { formatTime } from '../lib/format.js';
 import { buildTurnBlocks } from '../lib/turnFold.js';
 import { Activity } from './Activity.jsx';
 import { MessageAttachments, MessageFiles } from './Attachments.jsx';
-import { BrailleSpinner } from './BrailleSpinner.jsx';
+import { BrailleSpinner } from './icons/BrailleSpinner.jsx';
 import { CompactionDivider } from './CompactionDivider.jsx';
 import { TurnFold } from './TurnFold.jsx';
 
@@ -45,9 +45,9 @@ export function TurnView({ turn, onReply, onError, onOpenFile }) {
     <article className="turn" data-turn tabIndex={-1}>
       {!injected && (
         <div className="user-turn">
-          {images.length > 0 && <MessageAttachments images={images} />}
           {hasBubble && (
             <div className="user-message">
+              {images.length > 0 && <MessageAttachments images={images} />}
               {turn.text && <div>{turn.text}</div>}
               <MessageFiles files={files} />
             </div>

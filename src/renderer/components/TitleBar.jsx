@@ -1,7 +1,7 @@
 import { FileCode2, Globe, LayoutGrid, Minus, PanelLeft, Square, SquareMenu, X } from 'lucide-react';
 import { browserToggleState } from '../lib/browserPanel.js';
 import { threadDetailsToggleState } from '../lib/rightPanel.js';
-import { GolemLogo } from './GolemLogo.jsx';
+import { GolemLogo } from './icons/GolemLogo.jsx';
 import { IconButton } from './IconButton.jsx';
 
 export function TitleBar({

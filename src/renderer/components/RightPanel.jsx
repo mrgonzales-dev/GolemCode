@@ -6,8 +6,8 @@ import { agentRowView } from '../lib/agentDisplay.js';
 import { formatWorkingDuration } from '../lib/format.js';
 import { providerView } from '../lib/providers.js';
 import { summarySectionView } from '../lib/threadSummary.js';
-import { BrailleSpinner } from './BrailleSpinner.jsx';
-import { ProviderIcon } from './ProviderIcon.jsx';
+import { BrailleSpinner } from './icons/BrailleSpinner.jsx';
+import { ProviderIcon } from './icons/ProviderIcon.jsx';
 
 function AgentWorkingDuration({ startedAt }) {
   const [now, setNow] = useState(() => Date.now());
