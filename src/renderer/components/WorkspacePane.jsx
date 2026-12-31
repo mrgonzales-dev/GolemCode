@@ -72,7 +72,10 @@ export function WorkspacePane({
   useEffect(() => {
     if (!summaryOpen) return undefined;
     const closeOutside = (event) => {
-      if (event.target instanceof Element && event.target.closest('.workspace-pane-summary-toggle, .workspace-pane-summary-dropdown')) {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.workspace-pane-summary-toggle, .workspace-pane-summary-dropdown')
+      ) {
         return;
       }
       setSummaryOpenId(null);

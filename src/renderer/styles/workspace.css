@@ -168,8 +168,7 @@
   border: 1px solid color-mix(in srgb, var(--primary) 13%, transparent);
   border-radius: 12px;
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--primary) 7%, transparent), transparent 42%),
-    var(--glass);
+    linear-gradient(180deg, color-mix(in srgb, var(--primary) 7%, transparent), transparent 42%), var(--glass);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow:
