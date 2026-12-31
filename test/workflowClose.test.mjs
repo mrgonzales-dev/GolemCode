@@ -13,10 +13,7 @@ test('missing or clean workflow docs do not block close', () => {
 test('dirty local docs and explicitly edited docs block close', () => {
   assert.equal(hasUnsavedWorkflowEdits({ a: { dirty: true } }), true);
   assert.equal(hasUnsavedWorkflowEdits({ a: { edited: true } }), true);
-  assert.equal(
-    hasUnsavedWorkflowEdits({ a: { revision: 2 }, b: { dirty: true, name: 'Unsaved' } }),
-    true,
-  );
+  assert.equal(hasUnsavedWorkflowEdits({ a: { revision: 2 }, b: { dirty: true, name: 'Unsaved' } }), true);
 });
 
 test('a dirty agent draft with a run id is not a local edit unless edited', () => {
