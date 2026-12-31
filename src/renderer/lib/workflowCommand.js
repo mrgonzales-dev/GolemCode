@@ -10,9 +10,7 @@ export function workflowChoices(text, items) {
   const choices = items
     .filter((item) => workflowNameKey(item.name).includes(key))
     .sort((a, b) => Number(workflowNameKey(b.name).startsWith(key)) - Number(workflowNameKey(a.name).startsWith(key)));
-  return choices.length
-    ? choices.map((item) => ({ id: 'pick-' + item.id, label: item.name, description: 'Workflow', item }))
-    : [{ id: 'new-workflow', label: 'Create workflow', description: items.length ? 'No matches' : 'Empty library' }];
+  return choices.map((item) => ({ id: 'pick-' + item.id, label: item.name, description: 'Workflow', item }));
 }
 
 export function replaceWorkflowName(text, name) {

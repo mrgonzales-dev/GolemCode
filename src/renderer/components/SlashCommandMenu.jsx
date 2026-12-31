@@ -6,6 +6,7 @@ export function SlashCommandMenu({
   palette,
   value,
   commands,
+  emptyMessage = 'No matching commands',
   active,
   onChange,
   onKeyDown,
@@ -62,7 +63,7 @@ export function SlashCommandMenu({
         />
       )}
       <div className="slash-options" id="slash-command-options" role="listbox" aria-label="Slash commands">
-        {commands.length === 0 && <p>No matching commands</p>}
+        {commands.length === 0 && <p>{emptyMessage}</p>}
         {commands.map(({ id, label, description, unavailable }, index) => (
           <button
             type="button"

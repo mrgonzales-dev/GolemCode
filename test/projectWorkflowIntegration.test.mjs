@@ -143,3 +143,8 @@ test('two threads pin independent revisions, scoped to the project', async (t) =
   assert.throws(() => lib.get(other.id, def.id));
   assert.notEqual(lib.save({ ...input, projectId: other.id }).id, def.id);
 });
+
+test('workflow implementation offers only existing workflows in chat', () => {
+  assert.deepEqual(workflowChoices('/workflow-implement ', []), []);
+  assert.deepEqual(workflowChoices('/workflow-implement Missing', [{ id: 'x', name: 'Smoke test' }]), []);
+});

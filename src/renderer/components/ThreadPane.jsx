@@ -261,7 +261,7 @@ export function ThreadPane({
     !questionActive &&
     !pickerOpen &&
     editingQueuedId === null &&
-    (commandPalette || (!commandDismissed && commandMatches.length > 0));
+    (commandPalette || (!commandDismissed && (choices !== null || commandMatches.length > 0)));
   const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
   const spawnCommand = parseSpawnCommand(text);
   const workflowCreateCommand = parseWorkflowCreateCommand(text);
@@ -892,11 +892,6 @@ export function ThreadPane({
   }
 
   async function executeCommand(id, palette, submittedText = text, submittedAttachments = attachments) {
-    if (id === 'new-workflow') {
-      manager.create();
-      dismissCommands();
-      return;
-    }
     if (id.startsWith('pick-')) {
       const item = choices?.find((c) => c.id === id)?.item;
       if (!item) return;
@@ -1367,7 +1362,9 @@ export function ThreadPane({
               aria-label="Message"
               aria-controls={showCommands && !commandPalette ? 'slash-command-options' : undefined}
               aria-activedescendant={
-                showCommands && !commandPalette ? 'slash-command-' + commandMatches[commandIndex].id : undefined
+                showCommands && !commandPalette && commandMatches.length > 0
+                  ? 'slash-command-' + commandMatches[commandIndex].id
+                  : undefined
               }
               onSelect={(event) => {
                 const value = event.currentTarget.value;
@@ -1644,6 +1641,13 @@ export function ThreadPane({
                 ...command,
                 unavailable: commandUnavailable(command.id),
               }))}
+              emptyMessage={
+                choices
+                  ? manager.items.length
+                    ? 'No matching workflows'
+                    : 'No saved workflows in this project'
+                  : undefined
+              }
               active={commandIndex}
               onChange={(value) => {
                 setCommandQuery(value);
