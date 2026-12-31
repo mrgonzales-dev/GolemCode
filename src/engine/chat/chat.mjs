@@ -1125,6 +1125,9 @@ export class Chat {
         },
       });
       let nativeThreadId = providerThread.nativeThreadId ?? null;
+      const mcpServer = run.providerCapabilities?.mcp === true ? await this.ensureMcp(chat) : undefined;
+      if (run.lost) throw run.lost;
+      if (run.cancelled) throw new Error('Send stopped.');
       const openNative = async () => {
         const opened = await this.registry.openThread({
           instanceId,
@@ -1133,6 +1136,7 @@ export class Chat {
           directory: chat.directory,
           selection,
           permission,
+          ...(mcpServer ? { mcpServer } : {}),
         });
         if (typeof opened?.nativeThreadId !== 'string' || !opened.nativeThreadId) {
           throw new Error('The provider did not open a session.');
@@ -1151,9 +1155,6 @@ export class Chat {
         if (run.lost) throw run.lost;
         if (run.cancelled) throw new Error('Send stopped.');
         run.dispatched = true;
-        const mcpServer = run.providerCapabilities?.mcp === true ? await this.ensureMcp(chat) : undefined;
-        if (run.lost) throw run.lost;
-        if (run.cancelled) throw new Error('Send stopped.');
         return await this.registry.startTurn({
           instanceId,
           threadId: chat.id,

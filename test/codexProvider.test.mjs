@@ -162,7 +162,7 @@ test('codexCapabilities and codexTurnInput follow the neutral contract', () => {
   assert.equal(capabilities.cancelSteer, false);
   assert.equal(capabilities.backgroundCompaction, false);
   assert.equal(capabilities.forkBeforeTurn, false);
-  assert.equal(capabilities.mcp, false);
+  assert.equal(capabilities.mcp, true);
   assert.equal(capabilities.textGeneration, true);
   assert.deepEqual(codexTurnInput('hello', [{ uri: 'data:image/png;base64,abc' }, { uri: 'file:///tmp/a.png' }]), [
     { type: 'text', text: 'hello' },
@@ -192,7 +192,7 @@ test('catalog paginates model/list and exposes no account identity', async (t) =
   assert.equal(snapshot.capabilities.cancelSteer, false);
   assert.equal(snapshot.capabilities.backgroundCompaction, false);
   assert.equal(snapshot.capabilities.forkBeforeTurn, false);
-  assert.equal(snapshot.capabilities.mcp, false);
+  assert.equal(snapshot.capabilities.mcp, true);
   const serialized = JSON.stringify(snapshot);
   assert.equal(serialized.includes('secret@example.com'), false);
   assert.equal(serialized.includes('secret-id'), false);
@@ -1427,4 +1427,38 @@ test('usageLimits enforces one timeout budget across the account and rate-limit 
   } finally {
     provider.close();
   }
+});
+
+test('Codex registers only the calling thread’s GolemCode MCP server on start and resume', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    responses: {
+      'thread/start': { thread: { id: 'new-first' } },
+      'thread/resume': { thread: { id: 'persisted-second' } },
+      'turn/start': { turn: { id: 'turn-second' } },
+    },
+  });
+  const selection = { id: 'gpt-6-astra' };
+  const mcpServer = (name) => ({
+    name,
+    url: 'http://127.0.0.1:1234/mcp',
+    headers: { Authorization: 'Bearer test-' + name },
+  });
+  const expectedConfig = ({ name, url, headers }) => ({
+    mcp_servers: { [name]: { url, http_headers: headers } },
+  });
+  const firstServer = mcpServer('golemcode-first');
+  const secondServer = mcpServer('golemcode-second');
+
+  await provider.openThread({ threadId: 'first', selection, mcpServer: firstServer });
+  await provider.startTurn({
+    threadId: 'second',
+    nativeThreadId: 'persisted-second',
+    selection,
+    message: { text: 'Resume' },
+    mcpServer: secondServer,
+  });
+
+  const log = await readLog();
+  assert.deepEqual(log.find(({ method }) => method === 'thread/start').params.config, expectedConfig(firstServer));
+  assert.deepEqual(log.find(({ method }) => method === 'thread/resume').params.config, expectedConfig(secondServer));
 });
