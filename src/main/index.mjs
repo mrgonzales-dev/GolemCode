@@ -13,6 +13,7 @@ import { registerIpc } from './ipc.mjs';
 import { SpeechService } from './speech/service.mjs';
 import { UsageService } from './usage/service.mjs';
 import { appIcon, createWindow, rendererUrl } from './window.mjs';
+import { CloseGate } from './closeGate.mjs';
 
 const devUrl = process.env.GOLEMCODE_DEV_URL ? new URL(process.env.GOLEMCODE_DEV_URL).href : undefined;
 if (devUrl) app.setPath('userData', join(app.getPath('appData'), 'GolemCode-dev'));
@@ -28,6 +29,7 @@ let usage;
 let published;
 let updateTimer;
 let quitting = false;
+const closeGate = new CloseGate();
 
 function publish(state) {
   published = state;
@@ -41,6 +43,15 @@ function publish(state) {
 function openWindow() {
   window = createWindow();
   attachBrowserGuards(window, { getChat: () => chat });
+  window.on('close', (event) => {
+    const attempt = closeGate.attempt();
+    if (!attempt.block) return;
+    event.preventDefault();
+    if (attempt.notify && window && !window.isDestroyed()) {
+      window.webContents.send('app:close-request');
+    }
+  });
+  window.webContents.on('did-finish-load', () => closeGate.resetPending());
   window.on('closed', () => {
     window = undefined;
   });
@@ -78,6 +89,7 @@ void app
       getUsage: () => usage,
       browser,
       trustedUrl: rendererUrl(),
+      closeGate,
     });
     openWindow();
     void chat.refresh();
@@ -105,10 +117,15 @@ app.on('before-quit', (event) => {
     return;
   }
   quitting = true;
-  chat?.interruptForClose();
-  chat?.close();
-  speech?.dispose();
-  adapter.close();
-  void mcp?.close();
-  app.quit();
+  try {
+    chat?.interruptForClose();
+    chat?.close();
+    speech?.dispose();
+    adapter.close();
+    void mcp?.close();
+  } catch (error) {
+    console.error('Error during shutdown:', error);
+  } finally {
+    app.quit();
+  }
 });

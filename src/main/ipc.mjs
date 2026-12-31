@@ -13,7 +13,7 @@ function readyProviderVersion(providers, instanceId) {
   return typeof provider?.version === 'string' && provider.version ? provider.version : null;
 }
 
-export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsage, browser, trustedUrl }) {
+export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsage, browser, trustedUrl, closeGate }) {
   const handle = (name, action) => {
     ipcMain.handle(name, async (event, value) => {
       if (event.sender !== getWindow()?.webContents || event.senderFrame?.url !== trustedUrl) {
@@ -179,6 +179,13 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
     if (action === 'minimize') window.minimize();
     if (action === 'maximize') window.isMaximized() ? window.unmaximize() : window.maximize();
     if (action === 'close') window.close();
+  });
+  // Renderer's answer to an 'app:close-request' (unsaved-work dialog).
+  ipcMain.on('app:close-decision', (event, allow) => {
+    const window = getWindow();
+    if (event.sender !== window?.webContents || event.senderFrame?.url !== trustedUrl) return;
+    const result = closeGate.resolve(allow === true);
+    if (result.close && window && !window.isDestroyed()) window.close();
   });
   handle('shell:open', (url) => shell.openExternal(externalUrl(url)));
 }

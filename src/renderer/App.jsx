@@ -13,6 +13,7 @@ import { AboutSettings } from './components/settings/AboutSettings.jsx';
 import { GeneralSettings } from './components/settings/GeneralSettings.jsx';
 import { SettingsDialog } from './components/settings/SettingsDialog.jsx';
 import { UsageDialog } from './components/UsageDialog.jsx';
+import { ConfirmDialog } from './components/ConfirmDialog.jsx';
 import { VoiceSettings } from './components/settings/VoiceSettings.jsx';
 import { RightPanel } from './components/RightPanel.jsx';
 import { ThreadPane } from './components/ThreadPane.jsx';
@@ -24,6 +25,7 @@ import { useRightPanelState } from './hooks/useRightPanelState.js';
 import { useSidebarState } from './hooks/useSidebarState.js';
 import { useVoiceInput } from './hooks/useVoiceInput.js';
 import { browserPanelVisible } from './lib/browserPanel.js';
+import { hasUnsavedWorkflowEdits } from './lib/workflowClose.js';
 import { formatDirectory } from './lib/format.js';
 import { buildProjectSidebar } from './lib/projectSidebar.js';
 import { focusedPaneIdOf, isDraftId } from './lib/workspacePanes.js';
@@ -419,6 +421,15 @@ export function App() {
     if (browserOpen) void api.workspace.updateBrowser({ open: false });
     if (paneId) void maximizePane(paneId);
   });
+  const workflowDocs = manager.docs;
+  const [closeConfirm, setCloseConfirm] = useState(false);
+  useEffect(() => {
+    const unsubscribe = api.app.onCloseRequest(() => {
+      if (hasUnsavedWorkflowEdits(workflowDocs)) setCloseConfirm(true);
+      else api.app.closeDecision(true);
+    });
+    return unsubscribe;
+  }, [workflowDocs]);
   return (
     <WorkflowContext.Provider value={manager}>
       <div
@@ -540,6 +551,22 @@ export function App() {
         )}
 
         {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} returnFocusRef={usageButton} />}
+        {closeConfirm && (
+          <ConfirmDialog
+            title="Discard unsaved workflow edits?"
+            message="The Workflow editor has unsaved changes. Discard them and close GolemCode?"
+            confirmLabel="Discard and close"
+            cancelLabel="Keep editing"
+            onCancel={() => {
+              setCloseConfirm(false);
+              api.app.closeDecision(false);
+            }}
+            onConfirm={() => {
+              setCloseConfirm(false);
+              api.app.closeDecision(true);
+            }}
+          />
+        )}
         {projectFinderOpen && (
           <ProjectFinder projects={api.projects} onAdd={addProject} onClose={() => setProjectFinderOpen(false)} />
         )}

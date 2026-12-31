@@ -59,6 +59,12 @@ contextBridge.exposeInMainWorld('golem', {
   },
   app: {
     info: () => call('app:info'),
+    onCloseRequest: (handler) => {
+      const listener = () => handler();
+      ipcRenderer.on('app:close-request', listener);
+      return () => ipcRenderer.off('app:close-request', listener);
+    },
+    closeDecision: (allow) => ipcRenderer.send('app:close-decision', allow),
   },
   usage: {
     summary: (input) => call('usage:summary', input),

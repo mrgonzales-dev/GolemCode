@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 export const WorkflowContext = createContext(null);
 export const useWorkflowManager = () => useContext(WorkflowContext);
 const api = window.golem.workflow;
@@ -18,15 +18,6 @@ export function useProjectWorkflows(snapshot, showRun) {
     ([id, status]) =>
       status.draftId && snapshot.workspace?.threads?.some((t) => t.id === id) && !local.some((d) => d.chatId === id),
   );
-  const dirty = Object.values(docs).some((d) => (d.dirty && !d.runId) || d.edited);
-  useEffect(() => {
-    if (!dirty) return;
-    const guard = (e) => {
-      if (!window.confirm('Discard unsaved workflow edits and close?')) e.preventDefault();
-    };
-    window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
-  }, [dirty]);
   function choose(id) {
     select((old) => ({ ...old, [projectId]: id }));
     setError('');
