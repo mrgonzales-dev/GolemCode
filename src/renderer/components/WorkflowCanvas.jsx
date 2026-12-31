@@ -1,3 +1,4 @@
+import { WorkflowConfirmDialog } from './WorkflowConfirmDialog.jsx';
 import { WorkflowInspector } from './WorkflowInspector.jsx';
 import { useWorkflowManager } from '../hooks/useWorkflowManager.js';
 import { PanelLeft, Copy } from 'lucide-react';
@@ -21,43 +22,6 @@ const icons = { process: SquareTerminal, boolean: GitBranch, review: Hand };
 function StepIcon({ kind }) {
   const Icon = icons[kind];
   return <Icon size={16} strokeWidth={1.7} aria-hidden="true" />;
-}
-
-function WorkflowConfirmation({ removing, onCancel, onConfirm }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const modal = ref.current;
-    modal.showModal();
-    return () => modal.close();
-  }, []);
-  return (
-    <dialog
-      className="workflow-confirm"
-      ref={ref}
-      aria-label={removing ? 'Remove step' : 'Discard changes'}
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onCancel();
-      }}
-    >
-      <CircleAlert size={22} />
-      <h3>{removing ? 'Remove this step?' : 'Discard unsaved changes?'}</h3>
-      <p>
-        {removing
-          ? 'This will also remove all connections to and from this step.'
-          : 'This will restore the latest saved workflow.'}
-      </p>
-      <div>
-        <button type="button" autoFocus onClick={onCancel}>
-          Cancel
-        </button>
-        <button type="button" className="workflow-save" onClick={onConfirm}>
-          {removing ? 'Remove step' : 'Discard changes'}
-        </button>
-      </div>
-    </dialog>
-  );
 }
 
 function WorkflowEdges({ graph, selected, path }) {
@@ -236,13 +200,13 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
             title="Delete"
             aria-label="Delete workflow"
             disabled={saving}
-            onClick={() => persist('remove')}
+            onClick={() => setConfirmation('delete')}
           >
             <Trash2 size={15} />
           </button>
         )}
         {doc.dirty && (
-          <button disabled={saving} onClick={() => persist('discard')}>
+          <button disabled={saving} onClick={() => setConfirmation('discard')}>
             Discard
           </button>
         )}
@@ -487,12 +451,31 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
         <span className="workflow-save-state">{graph.nodes.length} steps</span>
       </footer>
       {confirmation && (
-        <WorkflowConfirmation
-          removing={confirmation === 'remove'}
+        <WorkflowConfirmDialog
+          {...(confirmation === 'remove'
+            ? {
+                title: 'Remove step?',
+                description: 'This also removes all connections to and from this step.',
+                confirmLabel: 'Remove step',
+              }
+            : confirmation === 'delete'
+              ? {
+                  title: 'Delete workflow?',
+                  description: `Delete “${doc.name}” from this project? Existing runs keep their copy.`,
+                  confirmLabel: 'Delete workflow',
+                }
+              : {
+                  title: 'Discard workflow draft?',
+                  description: doc.id
+                    ? 'Your unsaved changes will be lost. The last saved version will be restored.'
+                    : 'This draft and all its steps will be permanently removed.',
+                  confirmLabel: 'Discard draft',
+                })}
           onCancel={() => setConfirmation(null)}
-          onConfirm={() => {
+          onConfirm={async () => {
+            if (confirmation === 'remove') remove();
+            else await persist(confirmation === 'delete' ? 'remove' : 'discard');
             setConfirmation(null);
-            if (editable) remove();
           }}
         />
       )}

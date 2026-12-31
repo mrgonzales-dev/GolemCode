@@ -710,6 +710,9 @@ button.workflow-launch:active {
   padding: 12px;
 }
 .workflow-confirm {
+  margin: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
   color: #f3f3f3;
   background: #171717;
   border: 1px solid #535353;
@@ -721,6 +724,16 @@ button.workflow-launch:active {
 .workflow-confirm::backdrop {
   background: #0007;
   backdrop-filter: blur(2px);
+}
+.workflow-confirm button:focus-visible,
+.workflow-confirm button:focus {
+  outline: 2px solid #bebebe;
+  outline-offset: 2px;
+}
+.workflow-confirm [role='alert'] {
+  border-left: 2px solid #898989;
+  padding-left: 10px;
+  color: #f3f3f3;
 }
 .workflow-confirm h3 {
   font-size: 16px;

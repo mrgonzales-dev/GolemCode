@@ -67,13 +67,6 @@ export function useProjectWorkflows(snapshot, showRun) {
     const discard = action === 'discard',
       remove = action === 'remove',
       copy = action === 'copy';
-    if (
-      (discard || remove) &&
-      !window.confirm(
-        remove ? 'Delete this project workflow? Existing runs will keep their copy.' : 'Discard this workflow draft?',
-      )
-    )
-      return;
     setSaving(true);
     setError('');
     try {
@@ -96,6 +89,7 @@ export function useProjectWorkflows(snapshot, showRun) {
       select((old) => (old[projectId] === key ? { ...old, [projectId]: next?.id } : old));
       if (next && views.has(key)) views.set(next.id, views.get(key));
     } catch (e) {
+      if (discard || remove) throw e;
       setError(e.message);
     } finally {
       setSaving(false);
