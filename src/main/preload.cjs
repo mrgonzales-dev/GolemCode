@@ -102,6 +102,7 @@ contextBridge.exposeInMainWorld('golem', {
     focusPane: (paneId) => call('workspace:pane-focus', paneId),
     openThread: (threadId) => call('workspace:thread-open', threadId),
     splitPane: (paneId, direction) => call('workspace:pane-split', { paneId, direction }),
+    setPaneSelection: (paneId, selection) => call('workspace:pane-selection', { paneId, selection }),
     newThread: () => call('workspace:thread-new'),
     closePane: (paneId) => call('workspace:pane-close', paneId),
     resetPane: (paneId) => call('workspace:pane-reset', paneId),

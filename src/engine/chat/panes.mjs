@@ -6,6 +6,7 @@ import {
   firstPaneId,
   insertPane,
   mapPaneThread,
+  normalizePaneSelection,
   normalizeProjectLayout,
   removePane,
   replacePane,
@@ -36,6 +37,16 @@ function persistLayoutAndEmit(chat, projectId) {
 function locatePane(layout, paneId) {
   const pane = findPane(layout.layout, paneId);
   return pane ? { pane } : null;
+}
+
+function inheritedPaneSelection(chat, pane) {
+  if (pane.threadId) {
+    const record = (chat.records ?? []).find(
+      (entry) => entry.id === pane.threadId && !entry.parentId && entry.projectId === chat.currentProjectId,
+    );
+    return normalizePaneSelection(record?.selection);
+  }
+  return normalizePaneSelection(pane.selection);
 }
 
 function fallbackFocusedPane(layout) {
@@ -135,10 +146,24 @@ export function splitWorkspacePane(chat, paneId, direction) {
   const located = locatePane(layout, paneId);
   if (!located) throw new Error('Pane is unavailable.');
   const newPane = createPane(null);
+  const inherited = inheritedPaneSelection(chat, located.pane);
+  if (inherited) newPane.selection = inherited;
   const updated = insertPane(layout.layout, paneId, newPane, direction);
   if (!updated) throw new Error('Pane is unavailable.');
   layout.layout = updated;
   layout.focusedPaneId = newPane.id;
+  persistLayoutAndEmit(chat, projectId);
+}
+
+export function setWorkspacePaneSelection(chat, paneId, selectionInput) {
+  const projectId = chat.currentProjectId;
+  const layout = ensureProjectLayout(chat, projectId);
+  const located = locatePane(layout, paneId);
+  if (!located || located.pane.type !== 'pane' || located.pane.threadId !== null) {
+    throw new Error('Pane is unavailable.');
+  }
+  const { selection } = chat.resolveModel(selectionInput);
+  located.pane.selection = selection;
   persistLayoutAndEmit(chat, projectId);
 }
 

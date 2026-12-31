@@ -90,6 +90,7 @@ import {
   resizeWorkspaceSplit as resizeWorkspaceSplitController,
   sendNewThread as sendNewThreadController,
   splitWorkspacePane as splitWorkspacePaneController,
+  setWorkspacePaneSelection as setWorkspacePaneSelectionController,
 } from './panes.mjs';
 import { workspaceSnapshot } from './workspace.mjs';
 import { compact, finishCompaction, onCompactionEvent } from './compaction.mjs';
@@ -607,6 +608,10 @@ export class Chat {
 
   splitWorkspacePane(paneId, direction) {
     return splitWorkspacePaneController(this, paneId, direction);
+  }
+
+  setWorkspacePaneSelection(paneId, selection) {
+    return setWorkspacePaneSelectionController(this, paneId, selection);
   }
 
   newThreadPane() {

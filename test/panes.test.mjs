@@ -13,6 +13,7 @@ import {
   findPaneByThread,
   firstPaneId,
   listPaneIds,
+  normalizePaneSelection,
 } from '../src/shared/workspaceLayout.js';
 import { createProviderHarness } from './helpers/providerHarness.mjs';
 
@@ -737,5 +738,103 @@ test('layout persists across reopen after structural mutations', async (t) => {
   assert.equal(splitById(after.layout, nestedSplit.id).ratio, 0.3);
   const store = new Store(path);
   assert.deepEqual(store.getProjectLayout(projectA.id), beforeClose);
+  store.close();
+});
+
+test('splitWorkspacePane seeds the new placeholder with the origin thread selection', async (t) => {
+  const { chat, path, projectA } = await makeWorkspace(t);
+  await chat.init();
+  const before = chat.snapshot().workspace.layout;
+  const aPane = paneByThread(before, 'a');
+  chat.records.find((record) => record.id === 'a').selection = {
+    instanceId: 'opencode',
+    providerID: 'test',
+    id: 'demo',
+    variant: 'high',
+  };
+
+  chat.splitWorkspacePane(aPane.id, 'horizontal');
+  const layout = chat.snapshot().workspace.layout;
+  const child = findPane(layout.layout, layout.focusedPaneId);
+  assert.equal(child.threadId, null);
+  assert.deepEqual(child.selection, {
+    instanceId: 'opencode',
+    providerID: 'test',
+    id: 'demo',
+    variant: 'high',
+  });
+
+  const store = new Store(path);
+  const persisted = findPane(store.getProjectLayout(projectA.id).layout, child.id);
+  assert.deepEqual(persisted.selection, child.selection);
+  store.close();
+});
+
+test('splitWorkspacePane copies placeholder selection and leaves unseeded placeholders unset', async (t) => {
+  const { chat } = await makeWorkspace(t);
+  await chat.init();
+  const aPane = paneByThread(chat.snapshot().workspace.layout, 'a');
+  const expectedA = normalizePaneSelection(chat.records.find((record) => record.id === 'a').selection);
+
+  chat.splitWorkspacePane(aPane.id, 'vertical');
+  let layout = chat.snapshot().workspace.layout;
+  const seeded = findPane(layout.layout, layout.focusedPaneId);
+  assert.equal(seeded.threadId, null);
+  assert.deepEqual(seeded.selection, expectedA);
+
+  chat.splitWorkspacePane(seeded.id, 'horizontal');
+  layout = chat.snapshot().workspace.layout;
+  const grandchild = findPane(layout.layout, layout.focusedPaneId);
+  assert.deepEqual(grandchild.selection, seeded.selection);
+
+  chat.newThreadPane();
+  layout = chat.snapshot().workspace.layout;
+  const fresh = findPane(layout.layout, layout.focusedPaneId);
+  assert.equal(fresh.selection, undefined);
+  chat.splitWorkspacePane(fresh.id, 'horizontal');
+  layout = chat.snapshot().workspace.layout;
+  const freshChild = findPane(layout.layout, layout.focusedPaneId);
+  assert.equal(freshChild.selection, undefined);
+});
+
+test('setWorkspacePaneSelection validates, persists, and rejects non-placeholder panes', async (t) => {
+  const { chat, path, projectA } = await makeWorkspace(t);
+  await chat.init();
+  await chat.refresh();
+  chat.newThreadPane();
+  const paneId = chat.snapshot().workspace.layout.focusedPaneId;
+
+  chat.setWorkspacePaneSelection(paneId, { providerID: 'test', id: 'demo', variant: 'high' });
+  const selected = findPane(chat.snapshot().workspace.layout.layout, paneId).selection;
+  assert.deepEqual(selected, {
+    instanceId: 'opencode',
+    providerID: 'test',
+    id: 'demo',
+    variant: 'high',
+  });
+
+  assert.throws(
+    () => chat.setWorkspacePaneSelection(paneId, { providerID: 'test', id: 'demo', variant: 'nope' }),
+    /This effort is unavailable\./,
+  );
+  assert.equal(findPane(chat.snapshot().workspace.layout.layout, paneId).selection.variant, 'high');
+  assert.throws(
+    () => chat.setWorkspacePaneSelection(paneId, { providerID: 'test', id: 'missing' }),
+    /Choose an available model\./,
+  );
+
+  const aPane = paneByThread(chat.snapshot().workspace.layout, 'a');
+  assert.throws(
+    () => chat.setWorkspacePaneSelection(aPane.id, { providerID: 'test', id: 'demo' }),
+    /Pane is unavailable\./,
+  );
+  assert.throws(
+    () => chat.setWorkspacePaneSelection('missing-pane', { providerID: 'test', id: 'demo' }),
+    /Pane is unavailable\./,
+  );
+
+  const store = new Store(path);
+  const persisted = findPane(store.getProjectLayout(projectA.id).layout, paneId);
+  assert.equal(persisted.selection.variant, 'high');
   store.close();
 });
