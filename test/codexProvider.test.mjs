@@ -1329,7 +1329,10 @@ test('usageLimits reads account/rateLimits/read and maps windows plus reset cred
   assert.equal(result.unavailable, null);
   assert.equal(JSON.stringify(result).includes('secret@example.com'), false);
   assert.equal(JSON.stringify(result).includes('secret-id'), false);
-  assert.equal((await readLog()).some((f) => f.method === 'account/rateLimits/read'), true);
+  assert.equal(
+    (await readLog()).some((f) => f.method === 'account/rateLimits/read'),
+    true,
+  );
 });
 
 test('usageLimits reports signed-out and non-chatgpt accounts as unsupported', async (t) => {
