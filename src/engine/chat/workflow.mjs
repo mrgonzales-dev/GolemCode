@@ -71,7 +71,16 @@ export class Workflow {
     return this.view(id);
   }
 
-  async start({ chatId, prompt, model, attachments = [] }) {
+  clear(id) {
+    this.view(id);
+    const state = this.read(id);
+    if (owns(state.run)) throw new Error('The workflow is locked.');
+    this.saveRecord(this.chat.targetRecord(id));
+    this.write(id, state, { graph: null, revision: state.revision + 1, run: null });
+    return this.view(id);
+  }
+
+  async start({ chatId, prompt, model, attachments = [], mode = 'auto' }) {
     const record = this.chat.targetRecord(chatId);
     if (!chatId || record.parentId || !String(prompt ?? '').trim())
       throw new Error('Enter a workflow task in a root thread.');
@@ -80,33 +89,39 @@ export class Workflow {
     if (owns(state.run) || related.some((entry) => this.chat.runs.has(entry.id) || this.chat.resumePendingFor(entry))) {
       throw new Error('Wait for the thread and its agents to become idle.');
     }
-    if (!state.agentic && !state.graph) throw new Error('Save a workflow or turn on Agentic first.');
+    const plan = mode === 'plan';
+    const implement = mode === 'implement';
+    const authoring = plan || (!implement && state.agentic);
+    if (!authoring && !state.graph) throw new Error('Save a workflow or turn on Agentic first.');
     const prepared = this.chat.resolveMessage({ text: prompt, attachments, model });
     this.chat.assertProviderEnabled(prepared.selection);
-    if (state.agentic && (!this.chat.mcp || this.chat.providerCapabilities(prepared.selection).mcp !== true)) {
+    if (authoring && (!this.chat.mcp || this.chat.providerCapabilities(prepared.selection).mcp !== true)) {
       throw new Error('The selected provider cannot author workflows.');
     }
     this.saveRecord(record);
+    const nextState = authoring ? { ...state, agentic: true } : state;
     const run = {
       id: randomUUID(),
-      phase: state.agentic ? 'authoring' : 'ready',
-      nodeId: state.agentic ? null : state.graph.entryId,
-      graph: state.agentic ? null : state.graph,
-      candidate: state.agentic ? state.graph : null,
+      phase: authoring ? 'authoring' : 'ready',
+      nodeId: authoring ? null : nextState.graph.entryId,
+      graph: authoring ? null : nextState.graph,
+      candidate: authoring ? nextState.graph : null,
       candidateRevision: 0,
       selectedRevision: null,
-      revision: state.revision,
+      revision: nextState.revision,
       selection: prepared.selection,
       prompt: prepared.prompt,
       attachments: encodeAttachments(prepared.attachments),
       path: [],
       result: '',
       queueWasHeld: Boolean(record.queueHeld),
+      executeAfterAuthoring: !plan,
     };
+    const command = plan ? '/workflow-plan ' : implement ? '/workflow-implement ' : '/workflow ';
     const now = Date.now();
     const task = {
       id: randomUUID(),
-      text: '/workflow ' + prepared.prompt,
+      text: command + prepared.prompt,
       items: [],
       attachments: prepared.names,
       images: prepared.media.map(({ id, name, mime }) => ({ id, name, mime })),
@@ -114,7 +129,14 @@ export class Workflow {
       created: now,
       finished: now,
     };
-    this.chat.store.startWorkflow(chatId, state.version, { ...state, run }, task, record.turns.length, prepared.media);
+    this.chat.store.startWorkflow(
+      chatId,
+      nextState.version,
+      { ...nextState, run },
+      task,
+      record.turns.length,
+      prepared.media,
+    );
     record.turns.push(task);
     if (record.turns.length === 1) record.title = prepared.prompt.replace(/\s+/g, ' ').slice(0, 58);
     record.updated = now;
@@ -264,6 +286,11 @@ export class Workflow {
         return;
       }
       const graph = run.candidate;
+      if (run.executeAfterAuthoring === false) {
+        this.write(record.id, state, { graph, revision: state.revision + 1, run: null });
+        this.release(record);
+        return;
+      }
       this.write(record.id, state, {
         graph,
         revision: state.revision + 1,

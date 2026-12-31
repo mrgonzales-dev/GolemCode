@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('golem', {
     save: (input) => call('workflow:save', input),
     start: (input) => call('workflow:start', input),
     action: (input) => call('workflow:action', input),
+    clear: (id) => call('workflow:clear', id),
   },
   send: (input) => call('chat:send', input),
   removeQueued: (id, chatId) => call('chat:queue-remove', { id, chatId }),

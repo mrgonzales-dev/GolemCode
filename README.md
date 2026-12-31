@@ -37,7 +37,7 @@ npm run lint
 
 ## Thread workflows
 
-Open **Workflow** in a thread pane or in Thread details. Add Process, Boolean, and Human Review nodes, connect their exits, then save. Use `/workflow <task prompt>` in that thread's composer to start. The active node lights up as the run progresses. Human Review pauses the run until you approve or stop it.
+Open **Workflow** in a thread pane or in Thread details. Add Process, Boolean, and Human Review nodes, connect their exits, then save. Use `/workflow-plan <task>` to author a graph with Agentic (plan only), `/workflow-implement <task>` to run the saved graph, or `/workflow-clear` to clear an unlocked graph. The active node lights up as the run progresses. Human Review pauses the run until you approve or stop it.
 
 Thread details shows a compact read-only map of the thread's workflow. Scroll or use the +/− controls to zoom, drag or use the arrow keys to pan, and press **Fit** (or Home) to fit the graph again. The map highlights the current node and the path already visited.
 

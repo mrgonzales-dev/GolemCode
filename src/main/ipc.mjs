@@ -36,6 +36,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('workflow:save', ({ chatId, ...input }) => getChat().workflow.save(chatId, input));
   handle('workflow:start', (input) => getChat().workflow.start(input));
   handle('workflow:action', (input) => getChat().workflow.action(input));
+  handle('workflow:clear', (chatId) => getChat().workflow.clear(chatId));
   handle('chat:send', (input) => getChat().send(input));
   handle('chat:queue-remove', (input) => getChat().removeQueued(input?.id, input?.chatId));
   handle('chat:queue-edit', (input) => getChat().editQueued(input?.id, input, input?.chatId));

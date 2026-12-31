@@ -214,3 +214,60 @@ test('provider turn identities prevent a previous node’s completion from endin
   harness.emit('turn.completed', { providerTurnId: 'msg_2', status: 'completed' });
   assert.equal(chat.workflow.view(chatId).run.phase, 'completed');
 });
+
+test('workflow plan authors graph without executing it', async (t) => {
+  const mcp = new McpService();
+  await mcp.start();
+  t.after(() => mcp.close());
+  const harness = await setup(t, { mcp });
+  const { chat, chatId, calls } = harness;
+  registerWorkflowTools(mcp, chat.workflow);
+  chat.workflow.save(chatId, { revision: 0, graph: null, agentic: true });
+  await chat.workflow.start({ chatId, model, prompt: 'Plan this change', mode: 'plan' });
+  assert.equal(calls.startTurn.length, 1);
+  assert.match(calls.startTurn[0].message.text, /Author a workflow/);
+  const scope = { role: 'root', rootChatId: chatId, conversationId: chatId };
+  const save = await mcp.callTool(1, { name: 'workflow_save_graph', arguments: { expectedRevision: 0, graph } }, scope);
+  assert.equal(save.result.isError, undefined);
+  const select = await mcp.callTool(
+    2,
+    { name: 'workflow_select_candidate', arguments: { expectedRevision: 1 } },
+    scope,
+  );
+  assert.equal(select.result.isError, undefined);
+  finish(harness, 'Candidate selected');
+  await setImmediate();
+  assert.equal(calls.startTurn.length, 1);
+  assert.deepEqual(chat.workflow.read(chatId).graph, graph);
+  assert.equal(chat.workflow.view(chatId).run, null);
+  assert.equal(chat.workflow.view(chatId).locked, false);
+});
+
+test('workflow implement runs saved graph even when agentic is on', async (t) => {
+  const harness = await setup(t);
+  const { chat, chatId, calls } = harness;
+  chat.workflow.save(chatId, { revision: 0, graph, agentic: true });
+  await chat.workflow.start({ chatId, model, prompt: 'Run it', mode: 'implement' });
+  assert.equal(calls.startTurn.length, 1);
+  assert.match(calls.startTurn[0].message.text, /Current workflow node: decide/);
+});
+
+test('workflow clear removes an unlocked graph', async (t) => {
+  const harness = await setup(t);
+  const { chat, chatId } = harness;
+  chat.workflow.save(chatId, { revision: 0, graph, agentic: false });
+  const view = chat.workflow.clear(chatId);
+  assert.equal(view.graph, null);
+  assert.equal(view.locked, false);
+  assert.equal(chat.workflow.read(chatId).graph, null);
+  assert.equal(chat.workflow.read(chatId).revision, 2);
+});
+
+test('workflow clear rejects while locked', async (t) => {
+  const harness = await setup(t);
+  const { chat, chatId } = harness;
+  chat.workflow.save(chatId, { revision: 0, graph, agentic: false });
+  await chat.workflow.start({ chatId, model, prompt: 'Decide' });
+  assert.throws(() => chat.workflow.clear(chatId), /locked/);
+  assert.deepEqual(chat.workflow.read(chatId).graph, graph);
+});
