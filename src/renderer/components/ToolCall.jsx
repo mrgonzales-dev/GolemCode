@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -16,6 +16,7 @@ import {
 import { DiffStat, ToolDiff } from './ToolDiff.jsx';
 import { ImagePreviewDialog } from './Attachments.jsx';
 import { diffRevealLine, toolDiff } from '../lib/toolDiff.js';
+import { copyToClipboard } from '../lib/clipboard.js';
 import { bytesDataUrl } from '../../shared/imageBytes.js';
 import { toolImagePath } from '../../shared/toolImages.js';
 
@@ -71,7 +72,26 @@ function toolInputText(item) {
 }
 
 function ToolBlock({ label, value, error }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState('idle');
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const onCopy = () => {
+    void copyToClipboard(value).then((ok) => {
+      setCopyState(ok ? 'copied' : 'failed');
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopyState('idle'), ok ? 1500 : 2200);
+    });
+  };
+
+  const copyLabel = copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy';
+  const copyAriaLabel =
+    copyState === 'copied'
+      ? `${label} copied`
+      : copyState === 'failed'
+        ? `Could not copy ${label.toLowerCase()}`
+        : `Copy ${label.toLowerCase()}`;
+
   return (
     <div className={'tool-block' + (error ? ' error' : '')}>
       <div className="tool-block-head">
@@ -81,18 +101,12 @@ function ToolBlock({ label, value, error }) {
         </span>
         <button
           type="button"
-          className="tool-copy"
-          onClick={() => {
-            void navigator.clipboard
-              .writeText(value)
-              .then(() => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              })
-              .catch(() => {});
-          }}
+          className={'tool-copy' + (copyState === 'failed' ? ' copy-failed' : '')}
+          aria-label={copyAriaLabel}
+          title={copyState === 'failed' ? 'Copy failed — clipboard unavailable' : undefined}
+          onClick={onCopy}
         >
-          {copied ? 'Copied' : 'Copy'}
+          {copyLabel}
         </button>
       </div>
       <pre>{value}</pre>

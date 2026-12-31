@@ -151,6 +151,10 @@
   background: var(--hover);
   color: var(--primary);
 }
+.tool-copy.copy-failed,
+.tool-copy.copy-failed:hover {
+  color: var(--danger);
+}
 .tool-block pre {
   margin: 0;
   padding: 0 10px 9px;

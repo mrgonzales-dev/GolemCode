@@ -3,6 +3,7 @@ import { CircleAlert, Square } from 'lucide-react';
 import { splitNamedFiles } from '../lib/attachments.js';
 import { formatTime } from '../lib/format.js';
 import { buildTurnBlocks } from '../lib/turnFold.js';
+import { copyToClipboard } from '../lib/clipboard.js';
 import { Activity } from './Activity.jsx';
 import { MessageAttachments, MessageFiles } from './Attachments.jsx';
 import { BrailleSpinner } from './icons/BrailleSpinner.jsx';
@@ -10,26 +11,30 @@ import { CompactionDivider } from './CompactionDivider.jsx';
 import { TurnFold } from './TurnFold.jsx';
 
 function UserCopyButton({ text }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState('idle');
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
+
+  const onCopy = () => {
+    void copyToClipboard(text ?? '').then((ok) => {
+      setCopyState(ok ? 'copied' : 'failed');
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopyState('idle'), ok ? 1500 : 2200);
+    });
+  };
+
+  const label = copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy';
   return (
     <button
       type="button"
-      className="turn-copy"
-      aria-label="Copy message"
-      onClick={() => {
-        void navigator.clipboard
-          .writeText(text ?? '')
-          .then(() => {
-            setCopied(true);
-            clearTimeout(timer.current);
-            timer.current = setTimeout(() => setCopied(false), 1500);
-          })
-          .catch(() => {});
-      }}
+      className={'turn-copy' + (copyState === 'failed' ? ' copy-failed' : '')}
+      aria-label={
+        copyState === 'copied' ? 'Message copied' : copyState === 'failed' ? 'Could not copy message' : 'Copy message'
+      }
+      title={copyState === 'failed' ? 'Copy failed — clipboard unavailable' : undefined}
+      onClick={onCopy}
     >
-      {copied ? 'Copied' : 'Copy'}
+      {label}
     </button>
   );
 }

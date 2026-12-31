@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { allowMediaPermission } from './permissions.mjs';
+import { allowRendererPermission } from './permissions.mjs';
 import { nextZoomLevel, zoomAction } from './zoom.mjs';
 
 const rendererPath = fileURLToPath(new URL('../../dist/index.html', import.meta.url));
@@ -30,18 +30,13 @@ export function createWindow() {
   const trustedUrl = rendererUrl();
   const speechSession = window.webContents.session;
   speechSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    callback(
-      webContents === window.webContents &&
-        allowMediaPermission(permission, details?.requestingUrl ?? webContents.getURL(), trustedUrl),
-    );
+    const requestingUrl = details?.requestingUrl || webContents.getURL();
+    callback(webContents === window.webContents && allowRendererPermission(permission, requestingUrl, trustedUrl));
   });
   speechSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
     if (webContents !== window.webContents) return false;
-    return allowMediaPermission(
-      permission,
-      details?.requestingUrl ?? requestingOrigin ?? webContents.getURL(),
-      trustedUrl,
-    );
+    const requestingUrl = details?.requestingUrl || webContents.getURL() || requestingOrigin;
+    return allowRendererPermission(permission, requestingUrl, trustedUrl);
   });
   window.webContents.on('before-input-event', (event, input) => {
     const action = zoomAction(input);

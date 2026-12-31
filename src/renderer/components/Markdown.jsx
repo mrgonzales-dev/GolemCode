@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { bytesDataUrl } from '../lib/attachments.js';
+import { copyToClipboard } from '../lib/clipboard.js';
 import { bindLocalImageLoad } from '../lib/localImageLoad.js';
 import { markdownHtml } from '../lib/markdown.js';
 import { mermaidElement, renderMermaidDiagram } from '../lib/mermaidDiagram.js';
@@ -21,6 +22,28 @@ function replaceUnavailable(img, alt) {
   img.replaceWith(fallback);
 }
 
+// Wires an imperatively-created code/diagram Copy button. The text is read
+// lazily so callers can clone the source node at click time.
+function bindCopyButton(button, readText) {
+  let timer;
+  button.addEventListener('click', () => {
+    void copyToClipboard(readText()).then((ok) => {
+      if (!button.isConnected) return;
+      button.textContent = ok ? 'Copied' : 'Copy failed';
+      button.classList.toggle('copy-failed', !ok);
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => {
+          if (!button.isConnected) return;
+          button.textContent = 'Copy';
+          button.classList.remove('copy-failed');
+        },
+        ok ? 1500 : 2200,
+      );
+    });
+  });
+}
+
 export function Markdown({ text, onError, htmlVisuals = false }) {
   const container = useRef(null);
   const loadedRef = useRef(new Map());
@@ -36,15 +59,10 @@ export function Markdown({ text, onError, htmlVisuals = false }) {
       button.type = 'button';
       button.className = 'copy-code';
       button.textContent = 'Copy';
-      button.addEventListener('click', () => {
+      bindCopyButton(button, () => {
         const clone = pre.cloneNode(true);
         clone.querySelector('.copy-code')?.remove();
-        void navigator.clipboard.writeText(clone.textContent).then(() => {
-          button.textContent = 'Copied';
-          setTimeout(() => {
-            button.textContent = 'Copy';
-          }, 1500);
-        });
+        return clone.textContent;
       });
       pre.appendChild(button);
       return button;
@@ -127,14 +145,7 @@ export function Markdown({ text, onError, htmlVisuals = false }) {
           button.type = 'button';
           button.className = 'copy-code';
           button.textContent = 'Copy';
-          button.addEventListener('click', () => {
-            void navigator.clipboard.writeText(diagram.source).then(() => {
-              button.textContent = 'Copied';
-              setTimeout(() => {
-                button.textContent = 'Copy';
-              }, 1500);
-            });
-          });
+          bindCopyButton(button, () => diagram.source);
           block.appendChild(button);
         })
         .catch(() => {

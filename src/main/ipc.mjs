@@ -1,4 +1,4 @@
-import { app, dialog, ipcMain, shell } from 'electron';
+import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import { clearBrowserPartition } from './browser.mjs';
 import { externalUrl } from './links.mjs';
 import { pickFiles } from './files.mjs';
@@ -180,6 +180,13 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
     if (action === 'maximize') window.isMaximized() ? window.unmaximize() : window.maximize();
     if (action === 'close') window.close();
   });
+  handle('clipboard:write', async (text) => {
+    if (typeof text !== 'string') throw new Error('Clipboard text must be a string.');
+    // Electron 45+ clipboard.writeText resolves once the OS clipboard is committed.
+    await clipboard.writeText(text);
+    return true;
+  });
+
   // Renderer's answer to an 'app:close-request' (unsaved-work dialog).
   ipcMain.on('app:close-decision', (event, allow) => {
     const window = getWindow();

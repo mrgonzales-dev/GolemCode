@@ -27,6 +27,10 @@
 .turn-copy:hover {
   color: var(--primary);
 }
+.turn-copy.copy-failed,
+.turn-copy.copy-failed:hover {
+  color: var(--danger);
+}
 .markdown pre {
   position: relative;
 }
@@ -50,4 +54,9 @@
 .copy-code:hover {
   color: var(--primary);
   border-color: var(--soft);
+}
+.copy-code.copy-failed,
+.copy-code.copy-failed:hover {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
 }

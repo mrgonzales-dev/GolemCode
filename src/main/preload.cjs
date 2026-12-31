@@ -109,6 +109,7 @@ contextBridge.exposeInMainWorld('golem', {
     sendThread: (input) => call('workspace:thread-send', input),
   },
   window: (action) => call('window:control', action),
+  copyText: (text) => call('clipboard:write', text),
   openExternal: (url) => call('shell:open', url),
   subscribe: (callback) => {
     const listener = (_event, state) => callback(state);
