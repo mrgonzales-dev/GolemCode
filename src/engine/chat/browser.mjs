@@ -48,8 +48,7 @@ function commitBrowserState(chat, projectId, current, next) {
   return normalized;
 }
 
-export function updateBrowserState(chat, patch) {
-  const projectId = chat.currentProjectId;
+export function updateBrowserState(chat, patch, projectId = chat.currentProjectId) {
   if (!projectId) throw new Error('Project is unavailable.');
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     throw new Error('Browser state is unavailable.');
@@ -64,10 +63,9 @@ export function updateBrowserState(chat, patch) {
   return commitBrowserState(chat, projectId, current, next);
 }
 
-function currentBrowser(chat) {
-  const projectId = chat.currentProjectId;
+function currentBrowser(chat, projectId) {
   if (!projectId) throw new Error('Project is unavailable.');
-  return { projectId, current: ensureBrowserState(chat, projectId) };
+  return ensureBrowserState(chat, projectId);
 }
 
 function tabIndex(current, tabId) {
@@ -86,13 +84,12 @@ function normalizeTabInputUrl(url) {
   return normalized;
 }
 
-export function addBrowserTab(chat, input = {}) {
-  if (!chat.currentProjectId) throw new Error('Project is unavailable.');
+export function addBrowserTab(chat, input = {}, projectId = chat.currentProjectId) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('Browser state is unavailable.');
   }
   const url = normalizeTabInputUrl(input.url);
-  const { projectId, current } = currentBrowser(chat);
+  const current = currentBrowser(chat, projectId);
   if (current.tabs.length >= BROWSER_MAX_TABS) throw new Error('Browser tab limit reached.');
   const tab = createBrowserTab(randomUUID(), url);
   const activeIndex = Math.max(
@@ -108,15 +105,15 @@ export function addBrowserTab(chat, input = {}) {
   return commitBrowserState(chat, projectId, current, next);
 }
 
-export function activateBrowserTab(chat, tabId) {
-  const { projectId, current } = currentBrowser(chat);
+export function activateBrowserTab(chat, tabId, projectId = chat.currentProjectId) {
+  const current = currentBrowser(chat, projectId);
   tabIndex(current, tabId);
   if (current.activeTabId === tabId) return current;
   return commitBrowserState(chat, projectId, current, { ...current, activeTabId: tabId });
 }
 
-export function closeBrowserTab(chat, tabId) {
-  const { projectId, current } = currentBrowser(chat);
+export function closeBrowserTab(chat, tabId, projectId = chat.currentProjectId) {
+  const current = currentBrowser(chat, projectId);
   const index = tabIndex(current, tabId);
   const remaining = current.tabs.filter((tab) => tab.id !== tabId);
   let tabs;
@@ -132,8 +129,8 @@ export function closeBrowserTab(chat, tabId) {
   return commitBrowserState(chat, projectId, current, { ...current, tabs, activeTabId });
 }
 
-export function navigateBrowserTab(chat, tabId, url) {
-  const { projectId, current } = currentBrowser(chat);
+export function navigateBrowserTab(chat, tabId, url, projectId = chat.currentProjectId) {
+  const current = currentBrowser(chat, projectId);
   const index = tabIndex(current, tabId);
   if (typeof url !== 'string') throw new Error('Unsupported browser address.');
   const raw = url.trim();
@@ -148,8 +145,8 @@ export function navigateBrowserTab(chat, tabId, url) {
   return commitBrowserState(chat, projectId, current, { ...current, tabs });
 }
 
-export function setBrowserTabTitle(chat, tabId, title) {
-  const { projectId, current } = currentBrowser(chat);
+export function setBrowserTabTitle(chat, tabId, title, projectId = chat.currentProjectId) {
+  const current = currentBrowser(chat, projectId);
   const index = tabIndex(current, tabId);
   const nextTitle = normalizeBrowserTabTitle(title);
   if (current.tabs[index].title === nextTitle) return current;

@@ -7,7 +7,7 @@ import { ProviderRegistry } from '../engine/providers/registry.mjs';
 import { CodexProvider } from '../engine/providers/codex/index.mjs';
 import { OpenCodeProvider } from '../engine/providers/opencode/index.mjs';
 import { resolveOpenCodeDataDirs } from '../engine/providers/opencode/usage.mjs';
-import { attachBrowserGuards } from './browser.mjs';
+import { attachBrowserGuards, createBrowserBridge } from './browser.mjs';
 import { registerIpc } from './ipc.mjs';
 import { SpeechService } from './speech/service.mjs';
 import { UsageService } from './usage/service.mjs';
@@ -52,7 +52,8 @@ void app
     mcp = new McpService({ version: app.getVersion() });
     await mcp.start();
     chat = new Chat(adapter, join(app.getPath('userData'), 'chats.db'), app.getPath('home'), publish, mcp);
-    registerMcpTools(mcp, { chat });
+    const browser = createBrowserBridge({ getWindow: () => window, getChat: () => chat });
+    registerMcpTools(mcp, { chat, browser });
     await chat.init();
     speech = new SpeechService({
       modelsDir: join(app.getPath('userData'), 'speech-models'),
@@ -73,6 +74,7 @@ void app
       getAdapter: () => adapter,
       getSpeech: () => speech,
       getUsage: () => usage,
+      browser,
       trustedUrl: rendererUrl(),
     });
     openWindow();

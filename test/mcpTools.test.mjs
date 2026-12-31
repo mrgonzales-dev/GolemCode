@@ -557,3 +557,69 @@ test('spawn_agent through real McpService and Chat runs from an active parent tu
   );
   assert.deepEqual(calls.removes, [['forked-1']]);
 });
+
+test('browser MCP tools share project state across agents and isolate other projects', async (t) => {
+  const service = new McpService();
+  t.after(() => service.close());
+  const chat = {
+    projects: [{ id: 'alpha' }, { id: 'beta' }],
+    currentProjectId: 'beta',
+    browserStates: new Map(),
+    requestThreadSummaryUpdate() {},
+    persist() {},
+    emit() {},
+  };
+  registerMcpTools(service, {
+    chat,
+    browser: {
+      status: () => 'unloaded',
+      read: (projectId, tab) => ({ projectId, url: tab.url }),
+    },
+  });
+  const root = await service.ensureCredential({ conversationId: 'root', projectId: 'alpha', directory: '/alpha' });
+  const child = await service.ensureCredential({
+    conversationId: 'child',
+    rootChatId: 'root',
+    projectId: 'alpha',
+    directory: '/alpha',
+  });
+  const other = await service.ensureCredential({ conversationId: 'other', projectId: 'beta', directory: '/beta' });
+  const unscoped = await service.ensureCredential({ conversationId: 'unscoped', directory: '/work' });
+  const call = async (credential, name, args = {}) => {
+    const { body } = await rpc(service, tokenOf(credential), {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    });
+    return body.error ?? (body.result.isError ? body.result : JSON.parse(body.result.content[0].text));
+  };
+  const { body } = await rpc(service, tokenOf(child), { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  const tools = body.result.tools.map(({ name }) => name);
+  assert.ok(tools.includes('browser_status'));
+  assert.ok(tools.includes('browser_click'));
+  assert.ok(!tools.includes('spawn_agent'));
+
+  const opened = await call(child, 'browser_new_tab', { url: 'http://localhost:3000' });
+  const tabId = opened.activeTabId;
+  const status = await call(root, 'browser_status');
+  assert.deepEqual(status, opened);
+  assert.deepEqual(
+    status.tools.map(({ name }) => name),
+    tools,
+  );
+  assert.equal(status.selectedInDesktop, false);
+  assert.equal(status.panelOpen, true);
+  assert.equal(chat.currentProjectId, 'beta');
+  assert.deepEqual(await call(root, 'browser_read'), { projectId: 'alpha', url: 'http://localhost:3000/' });
+  assert.equal((await call(other, 'browser_close_tab', { tabId })).isError, true);
+  assert.equal(
+    (await call(other, 'browser_navigate', { url: 'https://example.com', projectId: 'alpha' })).isError,
+    true,
+  );
+  assert.equal((await call(root, 'browser_navigate', { url: 'file:///etc/passwd' })).isError, true);
+  assert.equal((await call(other, 'browser_status')).tabs[0].status, 'empty');
+  assert.equal((await call(unscoped, 'browser_status')).code, -32602);
+  chat.projects.shift();
+  assert.equal((await call(child, 'browser_status')).code, -32602);
+});

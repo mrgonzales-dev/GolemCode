@@ -11,7 +11,7 @@ function readyProviderVersion(providers, instanceId) {
   return typeof provider?.version === 'string' && provider.version ? provider.version : null;
 }
 
-export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsage, trustedUrl }) {
+export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsage, browser, trustedUrl }) {
   const handle = (name, action) => {
     ipcMain.handle(name, async (event, value) => {
       if (event.sender !== getWindow()?.webContents || event.senderFrame?.url !== trustedUrl) {
@@ -87,6 +87,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
     return result;
   });
   handle('projects:open', (id) => getChat().openProject(id));
+  handle('workspace:browser-bind', (input) => browser.bind(input));
   handle('workspace:browser-update', (input) => getChat().updateBrowser(input));
   handle('workspace:browser-tab-new', (input) => getChat().newBrowserTab(input));
   handle('workspace:browser-tab-activate', (tabId) => getChat().activateBrowserTab(tabId));

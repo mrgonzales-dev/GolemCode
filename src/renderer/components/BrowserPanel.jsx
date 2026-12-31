@@ -26,8 +26,9 @@ export function BrowserPanel({
   const tabs = Array.isArray(browser?.tabs) ? browser.tabs : [];
   const activeTabId = browser?.activeTabId;
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? { id: '', url: '', title: '' };
-  const [rendered, setRendered] = useState(open);
-  if (open && !rendered) setRendered(true);
+  const panelRequested = open || browser?.open === true;
+  const [rendered, setRendered] = useState(panelRequested);
+  if (panelRequested && !rendered) setRendered(true);
   const propWidth = clampBrowserWidth(browser?.width);
   const [widthState, setWidthState] = useState({ propWidth, width: propWidth });
   const [dragging, setDragging] = useState(false);
@@ -35,6 +36,12 @@ export function BrowserPanel({
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState({ tabId: null, message: '' });
   const [mountedTabIds, setMountedTabIds] = useState([]);
+  const [previousActiveTabId, setPreviousActiveTabId] = useState(activeTab.id);
+  if (previousActiveTabId !== activeTab.id) {
+    setPreviousActiveTabId(activeTab.id);
+    const retained = tabs.filter(({ id }) => id === previousActiveTabId || mountedTabIds.includes(id));
+    setMountedTabIds(retained.map(({ id }) => id));
+  }
   const [favicons, setFavicons] = useState({});
   const [statuses, setStatuses] = useState({});
   const webviews = useRef(new Map());
@@ -401,6 +408,7 @@ export function BrowserPanel({
             tab={tab}
             active={tab.id === activeTab.id}
             partition={partition}
+            projectId={projectId}
             registerWebview={registerWebview}
             onNavigate={(url) => onNavigateTab?.(tab.id, url)}
             onStatus={(patch) => patchTabStatus(tab.id, patch)}

@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld('golem', {
     open: (id) => call('projects:open', id),
   },
   workspace: {
+    bindBrowserTab: (input) => call('workspace:browser-bind', input),
     updateBrowser: (patch) => call('workspace:browser-update', patch),
     newBrowserTab: (input) => call('workspace:browser-tab-new', input),
     activateBrowserTab: (tabId) => call('workspace:browser-tab-activate', tabId),
