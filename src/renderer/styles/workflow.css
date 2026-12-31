@@ -172,8 +172,8 @@ button.workflow-launch:active {
   color: #f3f3f3;
 }
 .workflow-dialog::backdrop {
-  background: #000a;
-  backdrop-filter: blur(5px);
+  background: #0007;
+  backdrop-filter: blur(2px);
 }
 .workflow-dialog header,
 .workflow-dialog footer,

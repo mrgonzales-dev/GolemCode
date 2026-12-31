@@ -800,7 +800,7 @@
   z-index: 19;
   padding: 0;
   border: 0;
-  background: #00000099;
+  background: #00000070;
 }
 .sidebar-overlay {
   position: absolute;
@@ -818,7 +818,7 @@
   z-index: 40;
   display: grid;
   place-items: center;
-  background: #00000099;
+  background: #00000070;
 }
 .confirm-dialog {
   width: min(370px, calc(100vw - 32px));
