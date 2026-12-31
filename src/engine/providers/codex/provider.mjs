@@ -390,7 +390,13 @@ export class CodexProvider {
       return failed('probeFailed', 'Codex could not be started to read usage.');
     }
     try {
-      const accountResponse = await this.rpc.request('account/read', { refreshToken: false }, { timeout: timeoutMs });
+      const deadlineMs = now() + timeoutMs;
+      const remainingMs = () => Math.max(0, deadlineMs - now());
+      const accountResponse = await this.rpc.request(
+        'account/read',
+        { refreshToken: false },
+        { timeout: remainingMs() },
+      );
       const account = accountResponse?.account;
       if (!account) {
         return failed('unsupported', 'Codex is not signed in. Run `codex login` to see Codex limits.');
@@ -398,7 +404,9 @@ export class CodexProvider {
       if (account.type !== 'chatgpt') {
         return failed('unsupported', 'Codex limits are available with a ChatGPT sign-in.');
       }
-      const response = await this.rpc.request('account/rateLimits/read', null, { timeout: timeoutMs });
+      const response = await this.rpc.request('account/rateLimits/read', null, {
+        timeout: remainingMs(),
+      });
       if (!response?.rateLimits || typeof response.rateLimits !== 'object') {
         return failed('probeFailed', 'Codex did not answer the usage request.');
       }
