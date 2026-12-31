@@ -83,10 +83,8 @@ export function codexRateLimitsToResetCredits(summary) {
     .map((credit) => finiteNumber(credit.expiresAt))
     .filter((value) => value !== null && value > 0);
   const declared = finiteNumber(summary.availableCount);
-  const availableCount =
-    declared !== null ? Math.max(0, Math.trunc(declared)) : expiries.length;
-  const nextExpiresAt =
-    expiries.length > 0 ? new Date(Math.min(...expiries) * 1000).toISOString() : undefined;
+  const availableCount = declared !== null ? Math.max(0, Math.trunc(declared)) : expiries.length;
+  const nextExpiresAt = expiries.length > 0 ? new Date(Math.min(...expiries) * 1000).toISOString() : undefined;
   return {
     availableCount,
     ...(nextExpiresAt === undefined ? {} : { nextExpiresAt }),

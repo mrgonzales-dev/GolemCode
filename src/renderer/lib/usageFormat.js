@@ -230,8 +230,7 @@ export function limitSections(payload) {
       displayName: entry.displayName,
       checkedAt: typeof entry.checkedAt === 'string' ? entry.checkedAt : null,
       windows: Array.isArray(entry.windows) ? entry.windows : [],
-      unavailable:
-        typeof entry.unavailable === 'object' && entry.unavailable !== null ? entry.unavailable : null,
+      unavailable: typeof entry.unavailable === 'object' && entry.unavailable !== null ? entry.unavailable : null,
     };
     const credits = entry.resetCredits;
     if (

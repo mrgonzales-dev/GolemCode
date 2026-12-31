@@ -390,17 +390,10 @@ export class CodexProvider {
       return failed('probeFailed', 'Codex could not be started to read usage.');
     }
     try {
-      const accountResponse = await this.rpc.request(
-        'account/read',
-        { refreshToken: false },
-        { timeout: timeoutMs },
-      );
+      const accountResponse = await this.rpc.request('account/read', { refreshToken: false }, { timeout: timeoutMs });
       const account = accountResponse?.account;
       if (!account) {
-        return failed(
-          'unsupported',
-          'Codex is not signed in. Run `codex login` to see Codex limits.',
-        );
+        return failed('unsupported', 'Codex is not signed in. Run `codex login` to see Codex limits.');
       }
       if (account.type !== 'chatgpt') {
         return failed('unsupported', 'Codex limits are available with a ChatGPT sign-in.');
@@ -419,9 +412,7 @@ export class CodexProvider {
       const code = typeof error?.code === 'number' && Number.isFinite(error.code) ? error.code : null;
       return failed(
         'probeFailed',
-        code === null
-          ? 'Codex did not answer the usage request.'
-          : `Codex could not read usage (JSON-RPC ${code}).`,
+        code === null ? 'Codex did not answer the usage request.' : `Codex could not read usage (JSON-RPC ${code}).`,
       );
     }
   }

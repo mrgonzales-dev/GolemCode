@@ -114,11 +114,7 @@ function LimitWindows({ section, now }) {
                   <span className="usage-limit-fill" style={{ width: `${remaining}%` }} />
                 </div>
                 {pace !== null ? (
-                  <span
-                    className="usage-limit-pace"
-                    style={{ left: `${pace}%` }}
-                    title={`Even pace: ${pace}% left`}
-                  />
+                  <span className="usage-limit-pace" style={{ left: `${pace}%` }} title={`Even pace: ${pace}% left`} />
                 ) : null}
               </div>
               <div className="usage-limit-meta">
@@ -148,7 +144,9 @@ function LimitSection({ section, now, onRetry }) {
           : `Could not read ${section.displayName} limits.`;
     body = (
       <div className="usage-state" role={unsupported ? undefined : 'alert'}>
-        <h3>{unsupported ? `${section.displayName} limits unavailable` : `Could not read ${section.displayName} limits`}</h3>
+        <h3>
+          {unsupported ? `${section.displayName} limits unavailable` : `Could not read ${section.displayName} limits`}
+        </h3>
         <p>{message}</p>
         {!unsupported ? (
           <button type="button" className="usage-retry" onClick={onRetry}>

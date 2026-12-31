@@ -64,10 +64,7 @@ test('explicit windowDurationMins overrides the kind (10080 primary -> weekly)',
 });
 
 test('non-codex limitId snapshot yields no windows; rateLimitsByLimitId.codex is preferred', () => {
-  assert.deepEqual(
-    codexRateLimitsToWindows({ limitId: 'gpt-5-codex', primary: { usedPercent: 10 } }),
-    [],
-  );
+  assert.deepEqual(codexRateLimitsToWindows({ limitId: 'gpt-5-codex', primary: { usedPercent: 10 } }), []);
   const result = codexRateLimitsToLimits({
     checkedAt: '2026-12-31T00:00:00.000Z',
     snapshot: { limitId: 'codex', primary: { usedPercent: 99 } },
