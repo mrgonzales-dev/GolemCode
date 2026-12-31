@@ -143,6 +143,8 @@ export function ThreadPane({
 
   const activeSnapshot = snapshot ?? {};
   const viewingAgent = focused && Boolean(activeSnapshot.activeAgent);
+  const agents = paned ? thread?.agents : activeSnapshot.agents;
+  const workingAgentCount = viewingAgent ? 0 : (agents?.filter((agent) => agent.busy).length ?? 0);
   const models = activeSnapshot.models ?? [];
   const isNewThread =
     placeholder || (focused && !viewingAgent && activeSnapshot.drafts?.some((draft) => draft.id === thread?.id));
@@ -1146,6 +1148,17 @@ export function ThreadPane({
               onDismiss={dismissQuestion}
             />
           )}
+          <div role="status">
+            {workingAgentCount > 0 && (
+              <div className="composer-agent-activity">
+                <Bot size={14} aria-hidden="true" />
+                <span>
+                  {workingAgentCount} {workingAgentCount === 1 ? 'agent' : 'agents'} working
+                </span>
+                <BrailleSpinner />
+              </div>
+            )}
+          </div>
           <form
             ref={composer}
             className={'composer' + (dragging && !questionActive ? ' dragging' : '')}
