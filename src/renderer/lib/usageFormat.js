@@ -218,6 +218,39 @@ export function formatLimitReset(window, now = Date.now()) {
   return `resets in ${Math.max(1, minutes)}m`;
 }
 
+export function limitSections(payload) {
+  if (typeof payload !== 'object' || payload === null || !Array.isArray(payload.providers)) return [];
+  const sections = [];
+  for (const entry of payload.providers) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    if (typeof entry.id !== 'string' || entry.id.length === 0) continue;
+    if (typeof entry.displayName !== 'string' || entry.displayName.length === 0) continue;
+    const section = {
+      id: entry.id,
+      displayName: entry.displayName,
+      checkedAt: typeof entry.checkedAt === 'string' ? entry.checkedAt : null,
+      windows: Array.isArray(entry.windows) ? entry.windows : [],
+      unavailable:
+        typeof entry.unavailable === 'object' && entry.unavailable !== null ? entry.unavailable : null,
+    };
+    const credits = entry.resetCredits;
+    if (
+      typeof credits === 'object' &&
+      credits !== null &&
+      typeof credits.availableCount === 'number' &&
+      Number.isFinite(credits.availableCount) &&
+      credits.availableCount > 0
+    ) {
+      section.resetCredits = {
+        availableCount: Math.trunc(credits.availableCount),
+        ...(typeof credits.nextExpiresAt === 'string' ? { nextExpiresAt: credits.nextExpiresAt } : {}),
+      };
+    }
+    sections.push(section);
+  }
+  return sections;
+}
+
 export function sortUsageModels(models, metric) {
   const list = Array.isArray(models) ? [...models] : [];
   const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
