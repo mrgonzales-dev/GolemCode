@@ -35,9 +35,9 @@ button.workflow-launch:active {
   font-weight: 400;
 }
 .workflow-preview {
-  flex: 0 1 auto;
+  flex: none;
   min-height: 0;
-  margin: 0 10px 9px;
+  padding: 0 14px 12px;
   color: #bebebe;
 }
 .workflow-preview-toolbar {
@@ -747,9 +747,9 @@ button.workflow-launch:active {
   background: #53535355;
   color: #f3f3f3;
 }
-.workflow-preview {
-  flex: none;
-  margin: 0 14px 12px;
+.right-panel > .workflow-preview,
+.right-panel > .workflow-preview + .right-panel-section-head {
+  border-top: 1px solid #535353;
 }
 .workflow-preview-toolbar {
   padding: 6px 0 8px;
