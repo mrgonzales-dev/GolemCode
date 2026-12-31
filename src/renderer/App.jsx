@@ -659,6 +659,7 @@ export function App() {
           onNavigateTab={(tabId, url) => void run(() => api.workspace.navigateBrowserTab({ tabId, url }))}
           onSetTabTitle={(tabId, title) => void run(() => api.workspace.setBrowserTabTitle({ tabId, title }))}
           onOpenExternal={(url) => void run(() => api.openExternal(url))}
+          onClose={() => void run(() => api.workspace.updateBrowser({ open: false }))}
         />
       </div>
     </div>

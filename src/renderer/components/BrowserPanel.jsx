@@ -21,6 +21,7 @@ export function BrowserPanel({
   onNavigateTab,
   onSetTabTitle,
   onOpenExternal,
+  onClose,
 }) {
   const partition = browserPartition(projectId);
   const tabs = Array.isArray(browser?.tabs) ? browser.tabs : [];
@@ -295,6 +296,15 @@ export function BrowserPanel({
           onClick={() => activeTab.url && onOpenExternal?.(activeTab.url)}
         >
           <ExternalLink size={13} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="browser-icon-button"
+          aria-label="Close browser"
+          title="Close browser"
+          onClick={() => onClose?.()}
+        >
+          <X size={14} aria-hidden="true" />
         </button>
       </div>
       <div className="browser-toolbar">
