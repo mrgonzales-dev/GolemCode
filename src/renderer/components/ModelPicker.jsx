@@ -19,10 +19,12 @@ const EFFORT_LABELS = {
 };
 const effortLabel = (id) => EFFORT_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
 
+const groupOf = (model) => model.driver ?? model.instanceId ?? providerGroup(model.providerID);
+
 function groupProviders(models) {
   const groups = new Map();
   for (const model of models) {
-    const key = providerGroup(model.providerID);
+    const key = groupOf(model);
     let group = groups.get(key);
     if (!group) {
       group = { key, label: PROVIDER_LABELS[key] ?? model.providerName ?? key, models: [] };
@@ -53,6 +55,7 @@ function scoreModel(model, groupLabel, tokens) {
     [normalize(model.name), 0],
     [normalize(model.id), 20],
     [normalize(groupLabel), 40],
+    [normalize(model.providerName ?? model.providerID), 50],
     [normalize(model.providerID), 60],
   ];
   let score = 0;
@@ -159,7 +162,6 @@ export function ModelPicker({
 
   const groups = useMemo(() => groupProviders(models), [models]);
   const labelByGroup = useMemo(() => new Map(groups.map((group) => [group.key, group.label])), [groups]);
-  const groupOf = (model) => providerGroup(model.providerID);
   const labelFor = (model) => labelByGroup.get(groupOf(model)) ?? model.providerName ?? groupOf(model);
   const selectedGroup = selected ? groupOf(selected) : groups[0]?.key;
   const railSelection = rail && groups.some((group) => group.key === rail) ? rail : selectedGroup;
@@ -252,7 +254,10 @@ export function ModelPicker({
       if (!el || !host) return;
       const rect = host.getBoundingClientRect();
       el.style.bottom = window.innerHeight - rect.bottom + 42 + 'px';
-      el.style.right = window.innerWidth - rect.right - 29 + 'px';
+      const inset = 8;
+      const maxLeft = window.innerWidth - el.offsetWidth - inset;
+      const anchorLeft = rect.right + 29 - el.offsetWidth;
+      el.style.left = Math.max(inset, Math.min(anchorLeft, maxLeft)) + 'px';
     };
     place();
     window.addEventListener('resize', place);
@@ -482,6 +487,7 @@ export function ModelPicker({
                           role="option"
                           aria-selected={isSelected}
                           id={'model-option-' + index}
+                          title={model.providerName}
                           data-highlight={highlight === index}
                           onMouseMove={() => setActive(index)}
                           onClick={() => pickModel(model)}
