@@ -5,7 +5,7 @@ import {
   parseSlashCommand,
   parseSpawnCommand,
   parseWorkflowImplementCommand,
-  parseWorkflowPlanCommand,
+  parseWorkflowCreateCommand,
 } from '../src/renderer/lib/slashCommands.js';
 
 test('slash commands recognize only a complete built-in command', () => {
@@ -13,7 +13,7 @@ test('slash commands recognize only a complete built-in command', () => {
   assert.equal(parseSlashCommand('/compact'), 'compact');
   assert.equal(parseSlashCommand('/clear'), 'clear');
   assert.equal(parseSlashCommand('/stop'), 'stop');
-  assert.equal(parseSlashCommand('/workflow-clear'), 'workflow-clear');
+  assert.equal(parseSlashCommand('/workflow-clear'), null);
   for (const text of ['/', '/tmp/log.txt', '/unknown', '/model x', 'Use /model', '/stop\nplease']) {
     assert.equal(parseSlashCommand(text), null);
   }
@@ -22,7 +22,7 @@ test('slash commands recognize only a complete built-in command', () => {
 test('the menu filters command names without taking over paths or prose', () => {
   assert.deepEqual(
     matchSlashCommands('/').map(({ id }) => id),
-    ['model', 'clear', 'stop', 'compact', 'workflow-plan', 'workflow-implement', 'workflow-clear', 'spawn'],
+    ['model', 'clear', 'stop', 'compact', 'workflow-create', 'workflow-implement', 'spawn'],
   );
   assert.deepEqual(
     matchSlashCommands('/Co').map(({ id }) => id),
@@ -30,7 +30,7 @@ test('the menu filters command names without taking over paths or prose', () => 
   );
   assert.deepEqual(
     matchSlashCommands('/workflow-').map(({ id }) => id),
-    ['workflow-plan', 'workflow-implement', 'workflow-clear'],
+    ['workflow-create', 'workflow-implement'],
   );
   assert.deepEqual(matchSlashCommands('/tmp/log.txt'), []);
   assert.deepEqual(matchSlashCommands('Use /model'), []);
@@ -55,12 +55,12 @@ test('spawn appears in the command menu and parses its query argument', () => {
   assert.equal(parseSpawnCommand('/spawn-agent thing'), null);
 });
 
-test('workflow-plan parses a task and rejects near-matches', () => {
-  assert.deepEqual(parseWorkflowPlanCommand('/workflow-plan planout\nstep 2'), { query: 'planout\nstep 2' });
-  assert.deepEqual(parseWorkflowPlanCommand('/WORKFLOW-PLAN'), { query: '' });
-  assert.equal(parseWorkflowPlanCommand('/workflow-planner x'), null);
-  assert.equal(parseWorkflowPlanCommand('/workflow-planx'), null);
-  assert.equal(parseWorkflowPlanCommand('Use /workflow-plan x'), null);
+test('workflow-create parses a task and rejects near-matches', () => {
+  assert.deepEqual(parseWorkflowCreateCommand('/workflow-create planout\nstep 2'), { query: 'planout\nstep 2' });
+  assert.deepEqual(parseWorkflowCreateCommand('/WORKFLOW-CREATE'), { query: '' });
+  assert.equal(parseWorkflowCreateCommand('/workflow-createner x'), null);
+  assert.equal(parseWorkflowCreateCommand('/workflow-createx'), null);
+  assert.equal(parseWorkflowCreateCommand('Use /workflow-create x'), null);
 });
 
 test('workflow-implement parses a task and rejects legacy /workflow', () => {

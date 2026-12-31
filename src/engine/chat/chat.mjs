@@ -445,6 +445,7 @@ export class Chat {
     const resuming = this.resumePendingFor(active);
     return {
       current: this.current,
+      workflowLibrary: this.store?.library?.list(this.currentProjectId) ?? [],
       workflows: this.store?.workflowSummaries() ?? {},
       activeAgent,
       selectedAgentId: activeAgent?.id ?? null,

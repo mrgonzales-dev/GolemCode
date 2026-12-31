@@ -32,7 +32,7 @@ test('store persists, replaces, deletes, and resets project layouts', async (t) 
   const { dir, path } = await tempDb(t);
   const store = new Store(path);
   assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, MIGRATIONS.length);
-  assert.equal(MIGRATIONS.length, 12);
+  assert.equal(MIGRATIONS.length, 13);
   const project = {
     id: randomUUID(),
     title: 'Alpha',

@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Activity } from './Activity.jsx';
 
-export function TurnFold({ fold, onReply, onError, onOpenFile }) {
+export function TurnFold({ fold, chatId, turnId, onReply, onError, onOpenFile }) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   return (
@@ -20,7 +20,15 @@ export function TurnFold({ fold, onReply, onError, onOpenFile }) {
       {open && (
         <div id={bodyId} className="turn-fold-body">
           {fold.items.map((item) => (
-            <Activity key={item.id} item={item} reply={onReply} onError={onError} onOpenFile={onOpenFile} />
+            <Activity
+              key={item.id}
+              item={item}
+              chatId={chatId}
+              turnId={turnId}
+              reply={onReply}
+              onError={onError}
+              onOpenFile={onOpenFile}
+            />
           ))}
         </div>
       )}

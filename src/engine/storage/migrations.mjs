@@ -1,3 +1,4 @@
+import { migrateWorkflows } from './workflowLibrary.mjs';
 import { randomUUID } from 'node:crypto';
 import { defaultProjectTitle, normalizeWorkspaceRoot, workspaceKey } from '../projects/index.mjs';
 
@@ -247,4 +248,5 @@ export const MIGRATIONS = [
     data TEXT NOT NULL
   );
   `,
+  migrateWorkflows,
 ];

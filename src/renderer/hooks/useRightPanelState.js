@@ -85,11 +85,11 @@ export function useRightPanelState(threadId = null) {
   const rightPanelOpen = activeThreadId ? Boolean(openByThread[activeThreadId]) : false;
 
   const setRightPanelOpen = useCallback(
-    (next) => {
-      if (!activeThreadId) return;
+    (next, target = activeThreadId) => {
+      if (!target) return;
       setPanelState((previous) => ({
         ...previous,
-        openByThread: setThreadRightPanelOpen(previous.openByThread, activeThreadId, next),
+        openByThread: setThreadRightPanelOpen(previous.openByThread, target, next),
       }));
     },
     [activeThreadId],

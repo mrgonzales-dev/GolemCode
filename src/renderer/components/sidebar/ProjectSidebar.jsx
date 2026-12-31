@@ -254,7 +254,6 @@ export function ProjectSidebar({
 
   const handleAddProject = () => {
     if (busy) return;
-    closeOverlayIfNarrow();
     onAddProject();
   };
 

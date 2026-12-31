@@ -43,6 +43,9 @@ export function SlashCommandMenu({
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [anchor, onDismiss]);
 
+  useLayoutEffect(() => {
+    popover.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
   return createPortal(
     <div className="slash-popover" ref={popover}>
       {palette && (
@@ -60,7 +63,7 @@ export function SlashCommandMenu({
       )}
       <div className="slash-options" id="slash-command-options" role="listbox" aria-label="Slash commands">
         {commands.length === 0 && <p>No matching commands</p>}
-        {commands.map(({ id, description, unavailable }, index) => (
+        {commands.map(({ id, label, description, unavailable }, index) => (
           <button
             type="button"
             tabIndex={-1}
@@ -71,7 +74,7 @@ export function SlashCommandMenu({
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => onSelect(id)}
           >
-            <strong>/{id}</strong>
+            <strong>{label ?? '/' + id}</strong>
             <span>{unavailable || description}</span>
           </button>
         ))}

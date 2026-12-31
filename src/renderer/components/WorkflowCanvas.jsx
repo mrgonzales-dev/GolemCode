@@ -1,15 +1,11 @@
+import { WorkflowInspector } from './WorkflowInspector.jsx';
+import { useWorkflowManager } from '../hooks/useWorkflowManager.js';
+import { PanelLeft, Copy } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
-  ArrowLeft,
-  Check,
-  CircleAlert,
-  Flag,
   GitBranch,
   Hand,
   ListTree,
-  RotateCcw,
-  Save,
-  Square,
   SquareTerminal,
   ArrowRight,
   Minus,
@@ -17,20 +13,11 @@ import {
   Scan,
   Trash2,
   Workflow as WorkflowIcon,
-  X,
 } from 'lucide-react';
 import '../styles/workflow.css';
 
-const api = window.golem;
-const emptyGraph = { entryId: '', nodes: [], edges: [] };
 const kinds = { process: 'Process', boolean: 'Boolean', review: 'Human Review' };
 const icons = { process: SquareTerminal, boolean: GitBranch, review: Hand };
-const prompts = {
-  process: 'Describe the work to perform…',
-  boolean: 'What condition should be true or false?',
-  review: 'What should the reviewer check?',
-};
-
 function StepIcon({ kind }) {
   const Icon = icons[kind];
   return <Icon size={16} strokeWidth={1.7} aria-hidden="true" />;
@@ -59,7 +46,7 @@ function WorkflowConfirmation({ removing, onCancel, onConfirm }) {
       <p>
         {removing
           ? 'This will also remove all connections to and from this step.'
-          : 'Closing the editor will discard your edits since the last save.'}
+          : 'This will restore the latest saved workflow.'}
       </p>
       <div>
         <button type="button" autoFocus onClick={onCancel}>
@@ -72,19 +59,6 @@ function WorkflowConfirmation({ removing, onCancel, onConfirm }) {
     </dialog>
   );
 }
-
-const statuses = {
-  authoring: 'Authoring',
-  ready: 'Starting',
-  running: 'Running',
-  review: 'Awaiting review',
-  interrupted: 'Interrupted',
-  failed: 'Failed',
-  stopped: 'Stopped',
-  completed: 'Completed',
-  stopping: 'Stopping',
-  'authoring-failed': 'Authoring failed',
-};
 
 function WorkflowEdges({ graph, selected, path }) {
   const marker = useId().replace(/:/g, '');
@@ -139,96 +113,35 @@ function WorkflowEdges({ graph, selected, path }) {
   );
 }
 
-export function WorkflowButton({ chatId, status, iconOnly = false }) {
-  const [open, setOpen] = useState(false);
-  if (!chatId) return null;
-  const label = ['completed', 'stopped'].includes(status?.phase) ? '' : statuses[status?.phase];
-  return (
-    <>
-      <button
-        type="button"
-        className="workflow-launch"
-        onClick={() => setOpen(true)}
-        title="Workflow"
-        aria-label={label ? 'Workflow · ' + label : 'Workflow'}
-      >
-        <WorkflowIcon size={14} aria-hidden="true" />
-        {!iconOnly && <span className="workflow-launch-title">Workflow</span>}
-        {label && <span className="workflow-launch-status">{label}</span>}
-      </button>
-      {open && <WorkflowDialog key={chatId} chatId={chatId} version={status?.version} onClose={() => setOpen(false)} />}
-    </>
-  );
-}
+export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
+  const { doc, patch, persist, saving } = useWorkflowManager();
+  const graph = doc.graph;
+  const editable = !saving;
+  const edit = (next) => patch({ graph: next });
+  const details = panel === 'details';
 
-function WorkflowDialog({ chatId, version, onClose }) {
-  const dialog = useRef(null);
   const viewport = useRef(null);
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(view?.zoom ?? 1);
   const [confirmation, setConfirmation] = useState(null);
   const pan = useRef(null);
   const drag = useRef(null);
-  const [remote, setRemote] = useState(null);
-  const [draft, setDraft] = useState(null);
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState(view?.selected ?? null);
   const [linking, setLinking] = useState(null);
-  const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
-
+  const node = graph.nodes.find((item) => item.id === selected);
+  const [initialView] = useState(view);
   useEffect(() => {
-    const element = dialog.current;
-    const previous = document.activeElement;
-    element.showModal();
-    return () => {
-      element.close();
-      previous?.focus();
-    };
-  }, []);
-
+    if (initialView) viewport.current?.scrollTo(initialView.x, initialView.y);
+  }, [initialView]);
+  const remember = () =>
+    onView({ zoom, selected, x: viewport.current?.scrollLeft ?? 0, y: viewport.current?.scrollTop ?? 0 });
   useEffect(() => {
-    let current = true;
-    api.workflow
-      .get(chatId)
-      .then((value) => {
-        if (current) setRemote((old) => (!old || old.version <= value.version ? value : old));
-      })
-      .catch((failure) => {
-        if (current) setError(failure.message);
-      });
-    return () => {
-      current = false;
-    };
-  }, [chatId, version]);
-
-  const savedGraph = remote?.graph ?? emptyGraph;
-  const graph = !remote?.locked && draft ? draft.graph : savedGraph;
-  const node = graph.nodes.find(({ id }) => id === selected);
-  const run = remote?.run;
-  const editable = Boolean(remote && !remote.locked && !pending);
-  const agentic = (!remote?.locked ? draft?.agentic : undefined) ?? remote?.agentic ?? false;
-  const edit = (next, nextAgentic = agentic) => {
-    setError('');
-    setDraft({ graph: next, agentic: nextAgentic, revision: draft?.revision ?? remote.revision });
-  };
+    onView({ zoom, selected, x: viewport.current?.scrollLeft ?? 0, y: viewport.current?.scrollTop ?? 0 });
+  }, [zoom, selected, onView]);
   const updateNode = (id, patch) =>
     edit({
       ...graph,
       nodes: graph.nodes.map((item) => (item.id === id ? { ...item, ...patch } : item)),
     });
-
-  async function submit(request, clearDraft = false) {
-    setPending(true);
-    setError('');
-    try {
-      const next = await request();
-      setRemote((old) => (!old || old.version <= next.version ? next : old));
-      if (clearDraft) setDraft(null);
-    } catch (failure) {
-      setError(failure.message);
-    } finally {
-      setPending(false);
-    }
-  }
 
   function add(kind) {
     const id = crypto.randomUUID();
@@ -271,24 +184,6 @@ function WorkflowDialog({ chatId, version, onClose }) {
     setSelected(null);
   }
 
-  function action(value) {
-    void submit(() =>
-      api.workflow.action({
-        chatId,
-        runId: run.id,
-        nodeId: run.nodeId,
-        version: remote.version,
-        action: value,
-      }),
-    );
-  }
-
-  function closeEditor() {
-    if (pending) return;
-    if (draft) setConfirmation('discard');
-    else onClose();
-  }
-
   function changeZoom(next) {
     const view = viewport.current;
     const ratio = next / zoom;
@@ -308,45 +203,54 @@ function WorkflowDialog({ chatId, version, onClose }) {
   const width = Math.max(1, ...graph.nodes.map(({ x }) => x + 135));
   const height = Math.max(1, ...graph.nodes.map(({ y }) => y + 100));
   return (
-    <dialog
-      ref={dialog}
-      className="workflow-dialog"
-      aria-label="Thread workflow"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (linking) setLinking(null);
-        else closeEditor();
-      }}
-    >
+    <section className="workflow-dialog" aria-label="Workflow editor">
       <header>
-        <WorkflowIcon size={19} aria-hidden="true" />
-        <h2>Workflow</h2>
-        <label className="workflow-agentic" title="Allow the agent to author this workflow">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={agentic}
-            disabled={!editable}
-            onChange={(event) => edit(graph, event.target.checked)}
-          />
-          Agentic
-        </label>
-        <button type="button" disabled={pending} onClick={closeEditor} aria-label="Close Workflow" autoFocus>
-          <X size={18} />
+        <button type="button" aria-label="Toggle workflow library" onClick={library}>
+          <PanelLeft size={16} />
+        </button>
+        <input
+          className="wm-name"
+          aria-label="Workflow name"
+          placeholder="Untitled workflow"
+          value={doc.name}
+          disabled={saving}
+          onChange={(e) => patch({ name: e.target.value })}
+        />
+        <button type="button" aria-pressed={details} onClick={() => setPanel(details ? null : 'details')}>
+          Details
+        </button>
+        {doc.id && (
+          <button
+            type="button"
+            title="Duplicate"
+            aria-label="Duplicate workflow"
+            disabled={saving}
+            onClick={() => persist('copy')}
+          >
+            <Copy size={15} />
+          </button>
+        )}
+        {doc.id && (
+          <button
+            type="button"
+            title="Delete"
+            aria-label="Delete workflow"
+            disabled={saving}
+            onClick={() => persist('remove')}
+          >
+            <Trash2 size={15} />
+          </button>
+        )}
+        {doc.dirty && (
+          <button disabled={saving} onClick={() => persist('discard')}>
+            Discard
+          </button>
+        )}
+        <button className="workflow-save" disabled={!doc.dirty || saving} onClick={() => persist('save')}>
+          {saving ? 'Saving…' : doc.dirty ? 'Save' : 'Saved'}
         </button>
       </header>
-      {error && (
-        <p className="workflow-error" role="alert">
-          <CircleAlert size={15} /> {error}
-        </p>
-      )}
-      {run && (
-        <p className="workflow-status" aria-live="polite">
-          {statuses[run.phase]}
-          {run.error && ' · ' + run.error}
-        </p>
-      )}
-      <div className="workflow-body">
+      <div className="workflow-body" data-details={details}>
         <div className="workflow-flow">
           <div className="workflow-palette">
             {Object.entries(kinds).map(([kind, label]) => (
@@ -369,6 +273,7 @@ function WorkflowDialog({ chatId, version, onClose }) {
           )}
           <div
             className="workflow-scroll"
+            onScroll={remember}
             ref={viewport}
             onPointerDown={(event) => {
               if (!graph.nodes.length || event.button !== 0 || event.target.closest('button')) return;
@@ -399,7 +304,7 @@ function WorkflowDialog({ chatId, version, onClose }) {
             {!graph.nodes.length && (
               <div className="workflow-canvas-empty">
                 <WorkflowIcon size={32} aria-hidden="true" />
-                <strong>{remote ? 'Start your workflow' : 'Loading workflow…'}</strong>
+                <strong>Start your workflow</strong>
                 {editable && (
                   <button type="button" onClick={() => add('process')}>
                     <Plus size={14} /> Add first process
@@ -408,7 +313,7 @@ function WorkflowDialog({ chatId, version, onClose }) {
               </div>
             )}
             <div className="workflow-canvas" style={{ width, height, zoom }}>
-              <WorkflowEdges graph={graph} selected={selected} path={run?.path ?? []} />
+              <WorkflowEdges graph={graph} selected={selected} path={[]} />
 
               {graph.nodes.map((item) => (
                 <div
@@ -419,14 +324,17 @@ function WorkflowDialog({ chatId, version, onClose }) {
                   <button
                     type="button"
                     key={item.id}
-                    className={
-                      'workflow-node' +
-                      (run?.nodeId === item.id && remote?.locked ? ' current' : '') +
-                      (run?.path?.includes(item.id) ? ' visited' : '')
-                    }
+                    className="workflow-node"
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        setSelected(item.id);
+                        setPanel('details');
+                      }
+                    }}
                     title={item.label}
                     aria-label={kinds[item.kind] + ': ' + item.label}
                     aria-pressed={item.id === selected}
+                    onDoubleClick={() => setPanel('details')}
                     onClick={() => {
                       if (linking && editable && linking.from !== item.id) {
                         const edges = graph.edges.filter(
@@ -491,7 +399,7 @@ function WorkflowDialog({ chatId, version, onClose }) {
             </div>
           </div>
         </div>
-        {!node && graph.nodes.length > 0 && (
+        {!node && (
           <aside className="workflow-guide">
             <strong>
               <ListTree size={16} /> Steps <small>{graph.nodes.length}</small>
@@ -514,103 +422,37 @@ function WorkflowDialog({ chatId, version, onClose }) {
                 {step.id === graph.entryId && <small>Entry</small>}
               </button>
             ))}
-            {editable && <p>Select a step to edit it. Click its output dot, then another step to connect them.</p>}
+            {editable && (
+              <p>
+                {graph.nodes.length
+                  ? 'Select a step to edit it. Click its output dot, then another step to connect them.'
+                  : 'Add a step to begin.'}
+              </p>
+            )}
           </aside>
         )}
         {node && (
-          <fieldset className="workflow-inspector">
-            <legend>
-              <StepIcon kind={node.kind} /> {kinds[node.kind]}
-            </legend>
-            <button
-              type="button"
-              onClick={() => {
-                setSelected(null);
-                setLinking(null);
-              }}
-            >
-              <ArrowLeft size={14} /> All steps
-            </button>
-            <label>
-              Label
-              <input
-                disabled={!editable}
-                value={node.label}
-                maxLength={120}
-                onChange={(event) => updateNode(node.id, { label: event.target.value })}
-              />
-            </label>
-            <label>
-              Instructions
-              <textarea
-                disabled={!editable}
-                value={node.instruction}
-                placeholder={prompts[node.kind]}
-                maxLength={8000}
-                onChange={(event) => updateNode(node.id, { instruction: event.target.value })}
-              />
-            </label>
-            <details>
-              <summary>Position</summary>
-              <div className="workflow-coordinates">
-                {['x', 'y'].map((axis) => (
-                  <label key={axis}>
-                    {axis.toUpperCase()}
-                    <input
-                      type="number"
-                      min={45}
-                      max={10000}
-                      disabled={!editable}
-                      value={node[axis]}
-                      onChange={(event) => updateNode(node.id, { [axis]: Number(event.target.value) })}
-                    />
-                  </label>
-                ))}
-              </div>
-            </details>
-            <strong className="workflow-outputs">Connections</strong>
-            {(node.kind === 'boolean' ? ['true', 'false'] : ['next']).map((exit) => (
-              <label key={exit}>
-                {exit === 'next' ? 'Next' : exit === 'true' ? 'True' : 'False'}
-                <select
-                  disabled={!editable}
-                  value={graph.edges.find((edge) => edge.from === node.id && edge.exit === exit)?.to ?? ''}
-                  onChange={(event) => connect(exit, event.target.value)}
-                >
-                  <option value="">End path</option>
-                  {graph.nodes
-                    .filter(({ id }) => id !== node.id)
-                    .map(({ id, label }) => (
-                      <option key={id} value={id}>
-                        {label}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            ))}
-            <button
-              type="button"
-              disabled={!editable || graph.entryId === node.id}
-              onClick={() => edit({ ...graph, entryId: node.id })}
-            >
-              <Flag size={14} /> {graph.entryId === node.id ? 'Entry step' : 'Set as entry'}
-            </button>
-            <button type="button" disabled={!editable} onClick={() => setConfirmation('remove')}>
-              <Trash2 size={13} />
-              Remove node
-            </button>
-          </fieldset>
+          <WorkflowInspector
+            node={node}
+            graph={graph}
+            editable={editable}
+            updateNode={updateNode}
+            connect={connect}
+            edit={edit}
+            heading={
+              <>
+                <StepIcon kind={node.kind} />
+                {kinds[node.kind]}
+              </>
+            }
+            onBack={() => {
+              setSelected(null);
+              setLinking(null);
+            }}
+            onRemove={() => setConfirmation('remove')}
+          />
         )}
       </div>
-      {run?.phase === 'review' && (
-        <section className="workflow-review" aria-label="Human review">
-          <strong>
-            <Hand size={16} /> Human review
-          </strong>
-          <p>{graph.nodes.find(({ id }) => id === run.nodeId)?.instruction}</p>
-          {(run.result || run.prompt) && <pre>{run.result || run.prompt}</pre>}
-        </section>
-      )}
       <footer>
         <div className="workflow-zoom">
           <button
@@ -642,45 +484,7 @@ function WorkflowDialog({ chatId, version, onClose }) {
             <Scan size={15} />
           </button>
         </div>
-        <span className="workflow-save-state" role="status">
-          {pending ? 'Updating…' : draft ? 'Unsaved changes' : remote && !remote.locked ? 'Saved' : ''}
-        </span>
-        {remote?.locked && (
-          <button type="button" disabled={pending || run.phase === 'stopping'} onClick={() => action('stop')}>
-            <Square size={13} /> Stop
-          </button>
-        )}
-        {run?.phase === 'review' && (
-          <button type="button" disabled={pending} onClick={() => action('approve')}>
-            <Check size={15} /> Approve
-          </button>
-        )}
-        {['failed', 'interrupted'].includes(run?.phase) && (
-          <button type="button" disabled={pending} onClick={() => action('retry')}>
-            <RotateCcw size={14} /> Retry step
-          </button>
-        )}
-        {!remote?.locked && (
-          <button
-            type="button"
-            className="workflow-save"
-            disabled={!editable || !draft}
-            onClick={() =>
-              void submit(
-                () =>
-                  api.workflow.save({
-                    chatId,
-                    revision: draft.revision,
-                    agentic,
-                    graph: graph.nodes.length ? graph : null,
-                  }),
-                true,
-              )
-            }
-          >
-            <Save size={14} /> Save
-          </button>
-        )}
+        <span className="workflow-save-state">{graph.nodes.length} steps</span>
       </footer>
       {confirmation && (
         <WorkflowConfirmation
@@ -688,11 +492,10 @@ function WorkflowDialog({ chatId, version, onClose }) {
           onCancel={() => setConfirmation(null)}
           onConfirm={() => {
             setConfirmation(null);
-            if (confirmation === 'discard') onClose();
-            else if (editable) remove();
+            if (editable) remove();
           }}
         />
       )}
-    </dialog>
+    </section>
   );
 }

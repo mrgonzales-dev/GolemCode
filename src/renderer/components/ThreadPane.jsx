@@ -1,4 +1,6 @@
-import { WorkflowButton } from './WorkflowDialog.jsx';
+import { useWorkflowManager } from '../hooks/useWorkflowManager.js';
+import { replaceWorkflowName, workflowArgument, workflowChoices } from '../lib/workflowCommand.js';
+import { workflowNameKey } from '../../shared/workflowNames.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { findPane } from '../../shared/workspaceLayout.js';
 import {
@@ -44,7 +46,7 @@ import {
   parseSlashCommand,
   parseSpawnCommand,
   parseWorkflowImplementCommand,
-  parseWorkflowPlanCommand,
+  parseWorkflowCreateCommand,
 } from '../lib/slashCommands.js';
 import { clearDraft, readDraft, writeDraft } from '../lib/threadDrafts.js';
 import { dictationSubmitCopy, dictationSubmitMode } from '../lib/voiceUi.js';
@@ -150,6 +152,9 @@ export function ThreadPane({
 
   const activeSnapshot = snapshot ?? {};
   const viewingAgent = focused && Boolean(activeSnapshot.activeAgent);
+  const manager = useWorkflowManager();
+  const picked = useRef(null);
+  const [caret, setCaret] = useState(null);
   const agents = paned ? thread?.agents : activeSnapshot.agents;
   const workingAgentCount = viewingAgent ? 0 : (agents?.filter((agent) => agent.busy).length ?? 0);
   const models = activeSnapshot.models ?? [];
@@ -245,8 +250,13 @@ export function ThreadPane({
     (dictationSendMode !== 'queue' &&
       (questionProgress.isLastQuestion ? !questionProgress.isComplete : !questionProgress.canAdvance));
   const commandPalette = commandQuery !== null;
-  const commandMatches = matchSlashCommands(commandPalette ? commandQuery : text);
+  const choices =
+    !commandPalette && !viewingAgent
+      ? workflowChoices(caret?.text === text ? text.slice(0, caret.position) : text, manager.items)
+      : null;
+  const commandMatches = choices ?? matchSlashCommands(commandPalette ? commandQuery : text);
   const showCommands =
+    !manager.active &&
     !placeholder &&
     !questionActive &&
     !pickerOpen &&
@@ -254,10 +264,10 @@ export function ThreadPane({
     (commandPalette || (!commandDismissed && commandMatches.length > 0));
   const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
   const spawnCommand = parseSpawnCommand(text);
-  const workflowPlanCommand = parseWorkflowPlanCommand(text);
+  const workflowCreateCommand = parseWorkflowCreateCommand(text);
   const workflowImplementCommand = parseWorkflowImplementCommand(text);
-  const workflowCommand = workflowPlanCommand
-    ? { id: 'workflow-plan', mode: 'plan', ...workflowPlanCommand }
+  const workflowCommand = workflowCreateCommand
+    ? { id: 'workflow-create', mode: 'create', ...workflowCreateCommand }
     : workflowImplementCommand
       ? { id: 'workflow-implement', mode: 'implement', ...workflowImplementCommand }
       : null;
@@ -753,7 +763,7 @@ export function ThreadPane({
     const draftText = options.snapshot?.text ?? text;
     const draftAttachments = options.snapshot?.attachments ?? attachments;
     if (placeholder) {
-      if (parseWorkflowPlanCommand(draftText) || parseWorkflowImplementCommand(draftText)) {
+      if (parseWorkflowCreateCommand(draftText) || parseWorkflowImplementCommand(draftText)) {
         reportError('Open a thread before running a workflow command.');
         return;
       }
@@ -785,10 +795,10 @@ export function ThreadPane({
       }
       return;
     }
-    const draftWorkflowPlan = parseWorkflowPlanCommand(draftText);
+    const draftWorkflowCreate = parseWorkflowCreateCommand(draftText);
     const draftWorkflowImplement = parseWorkflowImplementCommand(draftText);
-    const draftWorkflow = draftWorkflowPlan
-      ? { id: 'workflow-plan', mode: 'plan', ...draftWorkflowPlan }
+    const draftWorkflow = draftWorkflowCreate
+      ? { id: 'workflow-create', mode: 'create', ...draftWorkflowCreate }
       : draftWorkflowImplement
         ? { id: 'workflow-implement', mode: 'implement', ...draftWorkflowImplement }
         : null;
@@ -807,7 +817,7 @@ export function ThreadPane({
       return;
     }
     if (route === 'command') {
-      await executeCommand(inlineCommand, false, draftText, draftAttachments);
+      await executeCommand(draftWorkflow?.id ?? inlineCommand, false, draftText, draftAttachments);
       return;
     }
     if (draftText.trim() === '/') {
@@ -865,15 +875,12 @@ export function ThreadPane({
   function commandUnavailable(id) {
     if (id === 'stop') return !busy ? 'No operation is running.' : stopping ? 'Stopping…' : '';
     if (id === 'spawn') return viewingAgent ? 'Spawn new agents from the main thread.' : '';
-    if (
-      (id === 'workflow-plan' || id === 'workflow-implement' || id === 'workflow-clear') &&
-      (placeholder || viewingAgent)
-    )
+    if ((id === 'workflow-create' || id === 'workflow-implement') && (placeholder || viewingAgent))
       return 'Open a root thread to use Workflow.';
     if (id === 'clear') return '';
     if (busy) return 'Stop the current operation first.';
     if (id === 'compact' && !thread?.session) return 'Send a message before compacting.';
-    if ((id === 'model' || id === 'compact' || id === 'workflow-plan' || id === 'workflow-implement') && !selected)
+    if ((id === 'model' || id === 'compact' || id === 'workflow-create' || id === 'workflow-implement') && !selected)
       return 'Choose an available model.';
     return '';
   }
@@ -885,64 +892,76 @@ export function ThreadPane({
   }
 
   async function executeCommand(id, palette, submittedText = text, submittedAttachments = attachments) {
-    if (id === 'workflow-plan' || id === 'workflow-implement') {
+    if (id === 'new-workflow') {
+      manager.create();
+      dismissCommands();
+      return;
+    }
+    if (id.startsWith('pick-')) {
+      const item = choices?.find((c) => c.id === id)?.item;
+      if (!item) return;
+      picked.current = { ...item, chatId: thread.id };
+      draft(replaceWorkflowName(submittedText, item.name), submittedAttachments);
+      setCaret(null);
+      dismissCommands(true);
+      return;
+    }
+    if (id === 'workflow-create' || id === 'workflow-implement') {
       const chatId = targetId ?? thread?.id;
-      if (!chatId || viewingAgent) {
-        reportError('Open a root thread to run Workflow.');
+      if (!chatId || viewingAgent) return reportError('Open a root thread first.');
+      const create = id === 'workflow-create';
+      const query = (create ? parseWorkflowCreateCommand : parseWorkflowImplementCommand)(submittedText)?.query;
+      if (create && (palette || !query)) {
+        if (!palette && !submittedAttachments.length) draft('', []);
+        manager.create();
+        dismissCommands();
         return;
       }
-      const plan = id === 'workflow-plan';
-      const command = plan ? parseWorkflowPlanCommand(submittedText) : parseWorkflowImplementCommand(submittedText);
-      const label = plan ? '/workflow-plan ' : '/workflow-implement ';
-      if (palette || !command?.query) {
-        dismissCommands();
-        draft(label, submittedAttachments);
+      if (!create && (palette || !query)) {
+        picked.current = null;
+        draft('/workflow-implement ', submittedAttachments);
+        setCommandQuery(null);
+        setCommandDismissed(false);
+        setCommandActive(0);
         requestAnimationFrame(() => editor.current?.focus());
         return;
       }
-      if (!selected || sending) {
-        if (!selected) reportError('Choose an available model.');
-        return;
-      }
+      const arg = create ? null : workflowArgument(query);
+      const definition = arg && manager.items.find((item) => workflowNameKey(item.name) === workflowNameKey(arg.name));
+      if (!create && (!definition || !arg.prompt)) return reportError('Choose a workflow and enter a task.');
+      const pin = picked.current;
+      if (
+        !create &&
+        pin &&
+        pin.chatId === chatId &&
+        pin.name === arg.name &&
+        (pin.id !== definition.id || pin.revision !== definition.revision)
+      )
+        return reportError('Workflow changed. Select it again.');
+      if (!selected || sending) return reportError('Choose an available model.');
       setSending(true);
       clearError();
       try {
-        const mode = plan ? 'plan' : 'implement';
+        const original = drafts.get(draftKey);
         await api.workflow.start({
           chatId,
-          prompt: command.query,
+          mode: create ? 'create' : 'implement',
+          workflowId: definition?.id,
+          expectedRevision: definition?.revision,
+          prompt: create ? query : arg.prompt,
           attachments: submittedAttachments,
           model: { id: selected.id, providerID: selected.providerID, instanceId: selected.instanceId, variant },
-          mode,
         });
-        draft('', []);
-        dismissCommands();
-      } catch (failure) {
-        reportError(failure.message);
-      } finally {
-        setSending(false);
-      }
-      return;
-    }
-    if (id === 'workflow-clear') {
-      const chatId = targetId ?? thread?.id;
-      if (!chatId || viewingAgent) {
-        reportError('Open a root thread to use Workflow.');
-        return;
-      }
-      const unavailable = commandUnavailable('workflow-clear');
-      if (unavailable) {
-        reportError(unavailable);
-        return;
-      }
-      setSending(true);
-      clearError();
-      try {
-        await api.workflow.clear(chatId);
-        draft('', []);
-        dismissCommands(true);
-      } catch (failure) {
-        reportError(failure.message);
+        if (drafts.get(draftKey) === original) {
+          drafts.delete(draftKey);
+          if (lastChat.current === chatId) {
+            picked.current = null;
+            draft('', [], false);
+            dismissCommands();
+          }
+        }
+      } catch (e) {
+        reportError(e.message);
       } finally {
         setSending(false);
       }
@@ -1026,7 +1045,7 @@ export function ThreadPane({
       setCommandActive((commandIndex + step + commandMatches.length) % commandMatches.length);
       return true;
     }
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if ((event.key === 'Enter' || (choices && event.key === 'Tab')) && !event.shiftKey) {
       event.preventDefault();
       const entry = commandMatches[commandIndex];
       if (entry) void executeCommand(entry.id, palette);
@@ -1162,6 +1181,7 @@ export function ThreadPane({
               {thread.turns.map((turn) => (
                 <TurnView
                   key={turn.id}
+                  chatId={thread.id}
                   turn={turn}
                   onReply={(input) => void run(() => api.reply(targetId ? { ...input, chatId: targetId } : input))}
                   onError={reportError}
@@ -1349,6 +1369,14 @@ export function ThreadPane({
               aria-activedescendant={
                 showCommands && !commandPalette ? 'slash-command-' + commandMatches[commandIndex].id : undefined
               }
+              onSelect={(event) => {
+                const value = event.currentTarget.value;
+                if (value.startsWith('/workflow-implement ')) {
+                  const position = event.currentTarget.selectionStart;
+                  setCaret({ text: value, position });
+                  if (position < value.length) setCommandDismissed(false);
+                }
+              }}
               value={displayedText}
               placeholder={composerPlaceholder}
               disabled={questionActive && (questionChoiceOnly || questionResponding)}
@@ -1443,14 +1471,18 @@ export function ThreadPane({
                   <Bot size={16} />
                 </IconButton>
               )}
-              {!placeholder && !viewingAgent && thread?.id && (
-                <WorkflowButton
-                  key={thread.id}
-                  chatId={thread.id}
-                  status={activeSnapshot.workflows?.[thread.id]}
-                  iconOnly
-                />
-              )}
+              {!viewingAgent &&
+                (workflowBusy ||
+                  workflowPhase === 'authoring-failed' ||
+                  activeSnapshot.workflows?.[thread?.id]?.draftId) && (
+                  <button type="button" className="workflow-launch" onClick={() => manager.showRun(thread.id, paneId)}>
+                    {activeSnapshot.workflows[thread.id].draftId
+                      ? 'Draft ready'
+                      : workflowPhase === 'review'
+                        ? 'Review workflow'
+                        : workflowPhase}
+                  </button>
+                )}
               <div className="toolbar-spacer"></div>
               <ModelPicker
                 models={models}

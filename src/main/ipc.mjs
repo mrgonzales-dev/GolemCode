@@ -2,8 +2,10 @@ import { app, dialog, ipcMain, shell } from 'electron';
 import { clearBrowserPartition } from './browser.mjs';
 import { externalUrl } from './links.mjs';
 import { pickFiles } from './files.mjs';
+import { browseProjectFolders } from './projectFolders.mjs';
 import { currentWorkspaceRoot, listEditorDirectory, readEditorFile } from './editorFiles.mjs';
 import { readWorkspaceImage } from './workspaceImages.mjs';
+import { readToolImage } from './toolImages.mjs';
 
 function readyProviderVersion(providers, instanceId) {
   const list = Array.isArray(providers) ? providers : [];
@@ -33,10 +35,51 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
     return chat.refresh();
   });
   handle('workflow:get', (id) => getChat().workflow.view(id));
-  handle('workflow:save', ({ chatId, ...input }) => getChat().workflow.save(chatId, input));
-  handle('workflow:start', (input) => getChat().workflow.start(input));
+  for (const action of ['getDefinition', 'saveDefinition', 'deleteDefinition', 'discardDraft']) {
+    handle('workflow:' + action, (input) => {
+      const chat = getChat();
+      if (
+        !input.projectId ||
+        input.projectId !== chat.currentProjectId ||
+        !chat.store ||
+        chat.readOnlyRecords ||
+        chat.closing
+      )
+        throw Error('Project unavailable.');
+      const lib = chat.store.library;
+      if (action === 'getDefinition') return lib.get(input.projectId, input.id);
+      let state;
+      if (input.runId) {
+        if (chat.targetRecord(input.chatId).projectId !== input.projectId) throw Error('Wrong project.');
+        state = chat.workflow.read(input.chatId);
+        if (state.draft?.runId !== input.runId) throw Error('Draft changed.');
+      }
+      let result;
+      // Publish the new definition and consume its authoring draft atomically.
+      const consume = state && action !== 'deleteDefinition';
+      if (consume) chat.store.db.exec('BEGIN');
+      try {
+        if (action === 'saveDefinition') result = lib.save(input);
+        if (action === 'deleteDefinition') lib.remove(input);
+        if (consume) {
+          chat.store.writeWorkflow(input.chatId, state.version, { ...state, draft: null });
+          chat.store.db.exec('COMMIT');
+        }
+      } catch (error) {
+        if (consume) chat.store.db.exec('ROLLBACK');
+        throw error;
+      }
+      chat.emit();
+      return result;
+    });
+  }
+  handle('workflow:start', (input) => {
+    if (input.mode !== 'create' && !(input.mode === 'implement' && input.workflowId))
+      throw Error('Choose a project workflow.');
+    return getChat().workflow.start(input);
+  });
   handle('workflow:action', (input) => getChat().workflow.action(input));
-  handle('workflow:clear', (chatId) => getChat().workflow.clear(chatId));
+
   handle('chat:send', (input) => getChat().send(input));
   handle('chat:queue-remove', (input) => getChat().removeQueued(input?.id, input?.chatId));
   handle('chat:queue-edit', (input) => getChat().editQueued(input?.id, input, input?.chatId));
@@ -63,6 +106,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('chat:recover-storage', () => getChat().recoverStorage());
   handle('chat:pick-files', (limit) => pickFiles(getWindow(), limit));
   handle('chat:media', (id) => getChat().media(id));
+  handle('chat:tool-image', (input) => readToolImage(getChat(), input));
   handle('chat:workspace-image', (input) => {
     const chat = getChat();
     const root = chat.activeRecord?.()?.directory ?? currentWorkspaceRoot(chat);
@@ -76,10 +120,11 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('agents:handoff', (id) => getChat().handoffAgent(id));
   handle('agents:remove', (id) => getChat().removeAgent(id));
   handle('projects:list', () => getChat().listProjects());
-  handle('projects:pick-folder', async () => {
+  handle('projects:browse-folders', (path) => browseProjectFolders(path, app.getPath('home')));
+  handle('projects:pick-folder', async (directory) => {
     const chat = getChat();
     const result = await dialog.showOpenDialog(getWindow(), {
-      defaultPath: chat.current.directory,
+      defaultPath: typeof directory === 'string' ? directory : chat.current.directory,
       properties: ['openDirectory'],
     });
     return result.canceled ? null : (result.filePaths[0] ?? null);

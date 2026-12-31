@@ -11,10 +11,12 @@ contextBridge.exposeInMainWorld('golem', {
   refresh: () => call('chat:refresh'),
   workflow: {
     get: (id) => call('workflow:get', id),
-    save: (input) => call('workflow:save', input),
+    getDefinition: (input) => call('workflow:getDefinition', input),
+    saveDefinition: (input) => call('workflow:saveDefinition', input),
+    deleteDefinition: (input) => call('workflow:deleteDefinition', input),
+    discardDraft: (input) => call('workflow:discardDraft', input),
     start: (input) => call('workflow:start', input),
     action: (input) => call('workflow:action', input),
-    clear: (id) => call('workflow:clear', id),
   },
   send: (input) => call('chat:send', input),
   removeQueued: (id, chatId) => call('chat:queue-remove', { id, chatId }),
@@ -42,6 +44,7 @@ contextBridge.exposeInMainWorld('golem', {
   recoverStorage: () => call('chat:recover-storage'),
   pickFiles: (limit) => call('chat:pick-files', limit),
   media: (id) => call('chat:media', id),
+  toolImage: (chatId, turnId, itemId) => call('chat:tool-image', { chatId, turnId, itemId }),
   workspaceImage: (path) => call('chat:workspace-image', { path }),
   editor: {
     read: (path) => call('editor:read', { path }),
@@ -75,7 +78,8 @@ contextBridge.exposeInMainWorld('golem', {
   },
   projects: {
     list: () => call('projects:list'),
-    pickFolder: () => call('projects:pick-folder'),
+    browseFolders: (path) => call('projects:browse-folders', path),
+    pickFolder: (directory) => call('projects:pick-folder', directory),
     create: (input) => call('projects:create', input),
     newChat: (projectId) => call('projects:new-chat', projectId),
     remove: (input) => call('projects:delete', input),

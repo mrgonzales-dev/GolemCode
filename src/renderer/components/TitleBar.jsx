@@ -1,4 +1,4 @@
-import { FileCode2, Globe, LayoutGrid, Minus, PanelLeft, Square, SquareMenu, X } from 'lucide-react';
+import { Workflow, FileCode2, Globe, LayoutGrid, Minus, PanelLeft, Square, SquareMenu, X } from 'lucide-react';
 import { browserToggleState } from '../lib/browserPanel.js';
 import { threadDetailsToggleState } from '../lib/rightPanel.js';
 import { GolemLogo } from './icons/GolemLogo.jsx';
@@ -15,6 +15,8 @@ export function TitleBar({
   onToggleEditor,
   workspaceMode = false,
   onToggleWorkspace,
+  managerActive,
+  onManager,
   onMinimize,
   onMaximize,
   onClose,
@@ -61,6 +63,15 @@ export function TitleBar({
           onClick={onToggleWorkspace}
         >
           <LayoutGrid size={15} aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          label="Workflow Manager"
+          aria-label="Workflow Manager"
+          className="workspace-toggle"
+          aria-pressed={managerActive}
+          onClick={onManager}
+        >
+          <Workflow size={15} />
         </IconButton>
         <IconButton
           label="Toggle browser panel"

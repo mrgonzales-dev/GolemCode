@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -6,6 +6,7 @@ import {
   FileText,
   FolderOpen,
   Globe,
+  Image,
   Pencil,
   Search,
   Square,
@@ -13,7 +14,10 @@ import {
   Wrench,
 } from 'lucide-react';
 import { DiffStat, ToolDiff } from './ToolDiff.jsx';
+import { ImagePreviewDialog } from './Attachments.jsx';
 import { diffRevealLine, toolDiff } from '../lib/toolDiff.js';
+import { bytesDataUrl } from '../../shared/imageBytes.js';
+import { toolImagePath } from '../../shared/toolImages.js';
 
 const toolValue = (value) => {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -96,12 +100,42 @@ function ToolBlock({ label, value, error }) {
   );
 }
 
-export function ToolCall({ item, onOpenFile }) {
-  const [open, setOpen] = useState(false);
+function useToolImage(item, chatId, turnId) {
+  const path = toolImagePath(item);
+  const itemId = item.id;
+  const key = path && JSON.stringify([chatId, turnId, itemId, path]);
+  const [image, setImage] = useState(null);
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    void window.golem
+      .toolImage(chatId, turnId, itemId)
+      .then(async (file) => {
+        if (!active || !file) return;
+        const src = bytesDataUrl(file.bytes, file.mime);
+        const preview = new window.Image();
+        preview.src = src;
+        await preview.decode();
+        if (active) setImage({ key, name: file.name, src });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [key, chatId, turnId, itemId]);
+  return image?.key === key ? image : null;
+}
+
+export function ToolCall({ item, chatId, turnId, onOpenFile }) {
+  const [expanded, setExpanded] = useState(null);
+  const [preview, setPreview] = useState(false);
+  const closePreview = useCallback(() => setPreview(false), []);
+  const image = useToolImage(item, chatId, turnId);
+  const open = expanded ?? Boolean(image);
   const running = item.status === 'running';
   const diff = toolDiff(item);
   const hasDetail = Boolean(diff) || item.input !== undefined || Boolean(item.output) || Boolean(item.error);
-  const Icon = TOOL_ICONS[item.name] || Wrench;
+  const Icon = image ? Image : TOOL_ICONS[item.name] || Wrench;
   const summary = toolSummary(item);
   const inputText = !diff && item.input !== undefined ? toolInputText(item) : undefined;
   const inputLabel =
@@ -114,7 +148,7 @@ export function ToolCall({ item, onOpenFile }) {
         className="thinking-toggle tool-toggle"
         aria-expanded={open}
         disabled={!hasDetail}
-        onClick={() => setOpen(!open)}
+        onClick={() => setExpanded(!open)}
       >
         <ChevronRight size={13} className={open ? 'thinking-chevron open' : 'thinking-chevron'} />
         <Icon size={13} className={'thinking-icon tool-icon' + (running ? ' live-icon' : '')} />
@@ -136,15 +170,25 @@ export function ToolCall({ item, onOpenFile }) {
       </button>
       {open && hasDetail && (
         <div className="tool-detail">
-          {diff ? (
+          {image ? (
+            <button
+              type="button"
+              className="tool-image"
+              aria-label={'Preview ' + image.name}
+              onClick={() => setPreview(true)}
+            >
+              <img src={image.src} alt={image.name} />
+            </button>
+          ) : diff ? (
             <ToolDiff diff={diff} onOpenFile={onOpenFile} revealLine={diff ? diffRevealLine(diff) : 1} />
           ) : (
             inputText !== undefined && <ToolBlock label={inputLabel} value={inputText} />
           )}
-          {!diff && item.output && <ToolBlock label="Output" value={item.output} />}
+          {!image && !diff && item.output && <ToolBlock label="Output" value={item.output} />}
           {item.error && <ToolBlock label="Error" value={item.error} error />}
         </div>
       )}
+      {image && preview && <ImagePreviewDialog images={[image]} onClose={closePreview} />}
     </div>
   );
 }

@@ -112,6 +112,7 @@ export function ProjectScopeMenu({
             className="scope-item scope-add"
             disabled={addDisabled}
             onClick={() => {
+              triggerRef.current?.focus();
               setOpen(false);
               onAddProject();
             }}

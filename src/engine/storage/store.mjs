@@ -1,3 +1,4 @@
+import { WorkflowLibrary } from './workflowLibrary.mjs';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -23,6 +24,7 @@ export class Store {
         /* File mode is best effort on filesystems that do not support it. */
       }
       this.migrate();
+      this.library = new WorkflowLibrary(db);
     } catch (error) {
       db.close();
       this.db = undefined;
@@ -56,14 +58,22 @@ export class Store {
 
   workflowSummaries() {
     const rows = this.db
-      .prepare("SELECT chat_id, version, json_extract(data, '$.run.phase') AS phase FROM thread_workflows")
+      .prepare(
+        "SELECT chat_id, version, json_extract(data, '$.run.phase') AS phase,json_extract(data, '$.run.workflowName') AS name,json_extract(data, '$.draft.runId') AS draftId FROM thread_workflows",
+      )
       .all();
-    return Object.fromEntries(rows.map(({ chat_id: id, phase, version }) => [id, { phase, version }]));
+    return Object.fromEntries(
+      rows.map(({ chat_id: id, phase, version, name, draftId }) => [id, { phase, version, name, draftId }]),
+    );
   }
 
   startWorkflow(chatId, expectedVersion, data, turn, position, media) {
     this.db.exec('BEGIN');
     try {
+      if (data.run.workflowId) {
+        const def = this.library.get(data.run.projectId, data.run.workflowId);
+        if (def.revision !== data.run.workflowRevision) throw Error('Workflow changed. Select it again.');
+      }
       this.writeWorkflow(chatId, expectedVersion, data);
       this.writeTurn(chatId, turn, position);
       this.writeMedia(turn.id, media);

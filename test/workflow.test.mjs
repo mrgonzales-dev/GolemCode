@@ -39,6 +39,11 @@ function finish(harness, text) {
   harness.emit('turn.completed', { status: 'completed' });
 }
 
+function saveGraph(chat) {
+  const def = chat.store.library.save({ projectId: chat.currentProjectId, name: 'Check', expectedRevision: 0, graph });
+  return { workflowId: def.id, expectedRevision: def.revision, mode: 'implement' };
+}
+
 function identity(chat, chatId, action) {
   const { run, version } = chat.workflow.view(chatId);
   return { chatId, runId: run.id, nodeId: run.nodeId, version, action };
@@ -69,8 +74,8 @@ for (const instanceId of ['opencode', 'codex']) {
   test(instanceId + ' workflow pauses at review, freezes edits, and queues chat until approval', async (t) => {
     const harness = await setup(t, { instanceId });
     const { chat, chatId, calls } = harness;
-    chat.workflow.save(chatId, { revision: 0, graph, agentic: false });
-    await chat.workflow.start({ chatId, model, prompt: 'Check the result' });
+    const saved = saveGraph(chat);
+    await chat.workflow.start({ ...saved, chatId, model, prompt: 'Check the result' });
     assert.match(calls.startTurn[0].message.text, /Current workflow node: decide/);
     finish(harness, 'Test evidence\nWORKFLOW_TRUE');
     await setImmediate();
@@ -78,7 +83,7 @@ for (const instanceId of ['opencode', 'codex']) {
     assert.equal(calls.startTurn.length, 1);
     assert.equal((await chat.send({ text: 'Queued follow-up', model, chatId, mode: 'steer' })).queued, true);
     assert.equal(calls.steer.length, 0);
-    assert.throws(() => chat.workflow.save(chatId, { revision: 1, graph, agentic: true }), /locked/);
+    await assert.rejects(chat.workflow.start({ ...saved, chatId, model, prompt: 'Busy' }), /idle/);
     const approve = identity(chat, chatId, 'approve');
     await chat.workflow.action(approve);
     await assert.rejects(chat.workflow.action(approve), /changed/);
@@ -94,8 +99,8 @@ for (const instanceId of ['opencode', 'codex']) {
 test('streaming markers cannot advance a workflow and a retry can take the false exit', async (t) => {
   const harness = await setup(t);
   const { chat, chatId, calls } = harness;
-  chat.workflow.save(chatId, { revision: 0, graph, agentic: false });
-  await chat.workflow.start({ chatId, model, prompt: 'Decide' });
+  const saved = saveGraph(chat);
+  await chat.workflow.start({ ...saved, chatId, model, prompt: 'Decide' });
   harness.emit('text.delta', { textId: 'delta', delta: 'WORKFLOW_TRUE' });
   harness.emit('turn.completed', { status: 'completed' });
   assert.equal(chat.workflow.view(chatId).run.phase, 'failed');
@@ -108,8 +113,8 @@ test('streaming markers cannot advance a workflow and a retry can take the false
 test('review survives restart without dispatching another provider turn', async (t) => {
   const first = await setup(t);
   const { chat, chatId, path, directory } = first;
-  chat.workflow.save(chatId, { revision: 0, graph, agentic: false });
-  await chat.workflow.start({ chatId, model, prompt: 'Review test results' });
+  const saved = saveGraph(chat);
+  await chat.workflow.start({ ...saved, chatId, model, prompt: 'Review test results' });
   finish(first, 'Passed\nWORKFLOW_TRUE');
   await setImmediate();
   assert.equal(chat.workflow.view(chatId).run.phase, 'review');
@@ -121,7 +126,7 @@ test('review survives restart without dispatching another provider turn', async 
   assert.equal(restored.calls.startTurn.length, 0);
 });
 
-test('Agentic stages the selected revision and makes MCP writes read-only once a run starts', async (t) => {
+test('Creation stages the selected revision and rejects later MCP writes', async (t) => {
   const mcp = new McpService();
   await mcp.start();
   t.after(() => mcp.close());
@@ -133,11 +138,10 @@ test('Agentic stages the selected revision and makes MCP writes read-only once a
   assert.equal(mcp.toolsFor(rootScope).length, 4);
   const disabled = await mcp.callTool(0, { name: 'workflow_get' }, rootScope);
   assert.equal(disabled.result.isError, true);
-  assert.match(disabled.result.content[0].text, /Turn on Agentic/);
-  chat.workflow.save(chatId, { revision: 0, graph: null, agentic: true });
+  assert.match(disabled.result.content[0].text, /workflow-create/);
   assert.equal(mcp.toolsFor(rootScope).length, 4);
   assert.deepEqual(mcp.toolsFor(childScope), []);
-  await chat.workflow.start({ chatId, model, prompt: 'Build a workflow' });
+  await chat.workflow.start({ mode: 'create', chatId, model, prompt: 'Build a workflow' });
   assert.match(calls.startTurn[0].message.text, /Author a workflow/);
   const save = (expectedRevision) =>
     mcp.callTool(
@@ -162,8 +166,8 @@ test('Agentic stages the selected revision and makes MCP writes read-only once a
   assert.equal(select.result.isError, undefined);
   finish(harness, 'Candidate selected');
   await setImmediate();
-  assert.equal(calls.startTurn.length, 2);
-  assert.deepEqual(chat.workflow.read(chatId).graph, graph);
+  assert.equal(calls.startTurn.length, 1);
+  assert.deepEqual(chat.workflow.read(chatId).draft.graph, graph);
   assert.equal((await save(2)).result.isError, true);
 });
 
@@ -173,20 +177,20 @@ test('failed authoring preserves a saved graph and never launches execution', as
   t.after(() => mcp.close());
   const harness = await setup(t, { mcp });
   const { chat, chatId, calls } = harness;
-  chat.workflow.save(chatId, { revision: 0, graph, agentic: true });
-  await chat.workflow.start({ chatId, model, prompt: 'Draft a different flow' });
+  const saved = saveGraph(chat);
+  await chat.workflow.start({ mode: 'create', chatId, model, prompt: 'Draft a different flow' });
   chat.workflow.tool(chatId, 'clear', { expectedRevision: 0 });
   finish(harness, 'No candidate selected');
   assert.equal(calls.startTurn.length, 1);
   assert.equal(chat.workflow.view(chatId).run.phase, 'authoring-failed');
-  assert.deepEqual(chat.workflow.read(chatId).graph, graph);
+  assert.deepEqual(chat.store.library.get(chat.currentProjectId, saved.workflowId).graph, graph);
 });
 
 test('restart marks an active node interrupted and never resumes it automatically', async (t) => {
   const first = await setup(t);
   const { chat, chatId, path, directory } = first;
-  chat.workflow.save(chatId, { revision: 0, graph, agentic: false });
-  await chat.workflow.start({ chatId, model, prompt: 'Inspect status' });
+  const saved = saveGraph(chat);
+  await chat.workflow.start({ ...saved, chatId, model, prompt: 'Inspect status' });
   chat.interruptForClose();
   chat.close();
   const restored = createChatHarness({ path, directory });
@@ -202,8 +206,8 @@ test('restart marks an active node interrupted and never resumes it automaticall
 test('provider turn identities prevent a previous node’s completion from ending its successor', async (t) => {
   const harness = await setup(t, { instanceId: 'codex' });
   const { chat, chatId, calls } = harness;
-  chat.workflow.save(chatId, { revision: 0, graph, agentic: false });
-  await chat.workflow.start({ chatId, model, prompt: 'Inspect status' });
+  const saved = saveGraph(chat);
+  await chat.workflow.start({ ...saved, chatId, model, prompt: 'Inspect status' });
   harness.emit('text.completed', { providerTurnId: 'msg_1', textId: 'boolean', text: 'WORKFLOW_FALSE' });
   harness.emit('turn.completed', { providerTurnId: 'msg_1', status: 'completed' });
   await setImmediate();
@@ -215,15 +219,14 @@ test('provider turn identities prevent a previous node’s completion from endin
   assert.equal(chat.workflow.view(chatId).run.phase, 'completed');
 });
 
-test('workflow plan authors graph without executing it', async (t) => {
+test('workflow create authors graph without executing it', async (t) => {
   const mcp = new McpService();
   await mcp.start();
   t.after(() => mcp.close());
   const harness = await setup(t, { mcp });
   const { chat, chatId, calls } = harness;
   registerWorkflowTools(mcp, chat.workflow);
-  chat.workflow.save(chatId, { revision: 0, graph: null, agentic: true });
-  await chat.workflow.start({ chatId, model, prompt: 'Plan this change', mode: 'plan' });
+  await chat.workflow.start({ mode: 'create', chatId, model, prompt: 'Plan this change' });
   assert.equal(calls.startTurn.length, 1);
   assert.match(calls.startTurn[0].message.text, /Author a workflow/);
   const scope = { role: 'root', rootChatId: chatId, conversationId: chatId };
@@ -238,36 +241,29 @@ test('workflow plan authors graph without executing it', async (t) => {
   finish(harness, 'Candidate selected');
   await setImmediate();
   assert.equal(calls.startTurn.length, 1);
-  assert.deepEqual(chat.workflow.read(chatId).graph, graph);
+  assert.deepEqual(chat.workflow.read(chatId).draft.graph, graph);
   assert.equal(chat.workflow.view(chatId).run, null);
   assert.equal(chat.workflow.view(chatId).locked, false);
 });
 
-test('workflow implement runs saved graph even when agentic is on', async (t) => {
+test('workflow implement runs the selected project graph', async (t) => {
   const harness = await setup(t);
   const { chat, chatId, calls } = harness;
-  chat.workflow.save(chatId, { revision: 0, graph, agentic: true });
-  await chat.workflow.start({ chatId, model, prompt: 'Run it', mode: 'implement' });
+  const saved = saveGraph(chat);
+  await chat.workflow.start({ ...saved, chatId, model, prompt: 'Run it', mode: 'implement' });
   assert.equal(calls.startTurn.length, 1);
   assert.match(calls.startTurn[0].message.text, /Current workflow node: decide/);
 });
 
-test('workflow clear removes an unlocked graph', async (t) => {
-  const harness = await setup(t);
-  const { chat, chatId } = harness;
-  chat.workflow.save(chatId, { revision: 0, graph, agentic: false });
-  const view = chat.workflow.clear(chatId);
-  assert.equal(view.graph, null);
-  assert.equal(view.locked, false);
-  assert.equal(chat.workflow.read(chatId).graph, null);
-  assert.equal(chat.workflow.read(chatId).revision, 2);
+test('project workflow removal rejects stale revisions', async (t) => {
+  const { chat } = await setup(t);
+  const { workflowId } = saveGraph(chat);
+  assert.throws(
+    () => chat.store.library.remove({ id: workflowId, projectId: chat.currentProjectId, expectedRevision: 0 }),
+    /changed/,
+  );
 });
-
-test('workflow clear rejects while locked', async (t) => {
-  const harness = await setup(t);
-  const { chat, chatId } = harness;
-  chat.workflow.save(chatId, { revision: 0, graph, agentic: false });
-  await chat.workflow.start({ chatId, model, prompt: 'Decide' });
-  assert.throws(() => chat.workflow.clear(chatId), /locked/);
-  assert.deepEqual(chat.workflow.read(chatId).graph, graph);
+test('implementation requires an explicit project workflow', async (t) => {
+  const { chat, chatId } = await setup(t);
+  await assert.rejects(chat.workflow.start({ chatId, model, prompt: 'Missing', mode: 'implement' }), /workflow/i);
 });

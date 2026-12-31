@@ -98,6 +98,24 @@
   background: color-mix(in srgb, var(--accent) 9%, var(--canvas));
   overflow: hidden;
 }
+.tool-image {
+  display: block;
+  max-width: 100%;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.tool-image img {
+  display: block;
+  max-width: min(100%, 30rem);
+  max-height: 30rem;
+  object-fit: contain;
+}
+.tool-image:focus-visible {
+  outline: 1px solid var(--primary);
+  outline-offset: -2px;
+}
 .tool-block + .tool-block {
   border-top: 1px solid var(--border);
 }

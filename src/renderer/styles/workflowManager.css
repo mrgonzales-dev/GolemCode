@@ -1,0 +1,251 @@
+.wm {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  container: manager / inline-size;
+  background: #000;
+  color: #f3f3f3;
+  isolation: isolate;
+  font-size: 13px;
+}
+.wm-library {
+  width: 232px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  background: #0d0d0d;
+  border-right: 1px solid #53535366;
+}
+.wm-title,
+.wm-library label,
+.wm-library button,
+.wm-empty button,
+.wm-run button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.wm-title {
+  justify-content: space-between;
+  font-size: 15px;
+  font-weight: 550;
+  padding: 0 5px;
+}
+.wm-library button,
+.wm-empty button,
+.wm-run button {
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  color: #bebebe;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px;
+}
+.wm-library button:hover,
+.wm-library button[aria-pressed='true'],
+.wm-empty button:hover,
+.wm-run button:hover {
+  background: #53535355;
+  color: #f3f3f3;
+}
+.wm-library .wm-new,
+.wm-empty button:first-of-type,
+.wm-run button:first-child {
+  background: #f3f3f3;
+  color: #000;
+  justify-content: center;
+  font-weight: 550;
+}
+.wm-library .wm-new:hover,
+.wm-empty button:first-of-type:hover {
+  background: #bebebe;
+  color: #000;
+}
+.wm-library label {
+  padding: 8px;
+  background: #ffffff08;
+  border-radius: 7px;
+  color: #898989;
+}
+.wm-library input,
+.wm-name {
+  background: transparent;
+  color: #f3f3f3;
+  border: none;
+  min-width: 0;
+  font: inherit;
+  flex: 1;
+}
+.wm-list {
+  overflow: auto;
+  scrollbar-width: none;
+}
+.wm-list button {
+  width: 100%;
+  text-align: left;
+  margin: 2px 0;
+}
+.wm-list svg {
+  flex: none;
+  color: #898989;
+}
+.wm-list span,
+.wm-run strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.wm-main {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  container: workflow / inline-size;
+}
+.wm-main {
+  flex-direction: column;
+}
+.wm-empty {
+  margin: auto;
+  text-align: center;
+  padding: 22px;
+}
+.wm-empty h2 {
+  font-size: 21px;
+  font-weight: 550;
+  margin: 0;
+}
+.wm-empty p,
+.wm-list p {
+  color: #898989;
+}
+.wm-empty button {
+  margin: 16px auto;
+}
+.wm-main > .workflow-dialog {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: none;
+  border: none;
+  border-radius: 0;
+  background: #000;
+  box-shadow: none;
+}
+.wm .workflow-body {
+  min-height: 265px;
+  position: relative;
+}
+.wm .workflow-dialog header {
+  padding: 9px 12px;
+  gap: 6px;
+}
+.wm-name {
+  font-size: 15px;
+  font-weight: 550;
+  min-width: 110px;
+  padding: 6px;
+  border-radius: 6px;
+}
+.wm-name:focus,
+.wm-name:hover {
+  background: #ffffff0d;
+}
+.wm .workflow-dialog footer {
+  border: 0;
+  padding: 7px 12px;
+}
+.wm .workflow-palette {
+  gap: 6px;
+  padding: 8px 12px;
+  border: 0;
+}
+.wm .workflow-palette button {
+  font-size: 12px;
+  background: #ffffff08;
+  border: 1px solid #53535366;
+}
+.wm .workflow-inspector,
+.wm .workflow-guide {
+  width: min(320px, 100%);
+  background: #111;
+  max-height: none;
+  border-left: 1px solid #53535366;
+}
+.wm-run {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.wm-run strong {
+  display: block;
+  color: #f3f3f3;
+  font-size: 13px;
+  font-weight: 550;
+}
+.wm-run p {
+  margin: 6px 0;
+}
+.wm-run pre {
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: inherit;
+}
+.wm-run div {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+.wm-run button {
+  display: inline-flex;
+  padding: 5px 10px;
+  border: 1px solid #535353;
+}
+@container manager (max-width:959px) {
+  .wm-library {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 8;
+    box-shadow: 10px 0 40px #0009;
+  }
+  .wm .workflow-body > .workflow-guide,
+  .wm .workflow-body > .workflow-inspector {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 3;
+  }
+}
+
+@container manager (max-width:959px) {
+  .wm[data-auto-library='true'] .wm-library {
+    display: none;
+  }
+}
+
+.wm-project {
+  background: #191919;
+  border: 1px solid #53535366;
+  color: #bebebe;
+  border-radius: 7px;
+  padding: 7px;
+  font: inherit;
+  width: 100%;
+}
+.wm .workflow-save:disabled {
+  background: transparent;
+  color: #bebebe;
+  border-color: transparent;
+}
+.wm .workflow-dialog header {
+  flex: none;
+}
+.wm .workflow-inspector,
+.wm .workflow-guide {
+  box-sizing: border-box;
+}

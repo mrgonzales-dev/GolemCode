@@ -62,7 +62,7 @@ test('store creates schema v11, is private, and round-trips project and chat met
   const mode = (await stat(path)).mode & 0o777;
   assert.equal(mode, 0o600);
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 12);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 13);
   raw.close();
 
   store = new Store(path);
@@ -128,7 +128,7 @@ test('schema v11 round-trips agent origin and omits it when unset', async (t) =>
   store.close();
 
   const raw = new DatabaseSync(path);
-  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 12);
+  assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 13);
   raw.close();
 
   store = new Store(path);
@@ -530,7 +530,7 @@ test('opening a v1 database upgrades to v11 without losing transcript', async (t
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 12);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 13);
   check.close();
   const loaded = store.load();
   const record = loaded.records[0];
@@ -800,7 +800,7 @@ test('v3 database upgrades to v11 with parent, summary, image, title source, and
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 12);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 13);
   const columns = check
     .prepare('PRAGMA table_info(chats)')
     .all()
@@ -966,7 +966,7 @@ test('v8 database upgrades to v11 and backfills provider threads for sessions', 
 
   const store = new Store(path);
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 12);
+  assert.equal(check.prepare('PRAGMA user_version').get().user_version, 13);
   const columns = check
     .prepare('PRAGMA table_info(chats)')
     .all()

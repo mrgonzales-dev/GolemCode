@@ -1,5 +1,7 @@
+import { WorkflowRun } from './WorkflowRun.jsx';
+import { useWorkflowManager } from '../hooks/useWorkflowManager.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Minus, Plus, Scan } from 'lucide-react';
+import { Minus, Plus, Scan, Workflow, List, ArrowUpRight, CircleCheck, Circle, Diamond, Hand } from 'lucide-react';
 import { fitWorkflowViewport, graphBounds, zoomWorkflowViewport } from '../lib/workflowViewport.js';
 import { workflowPreviewModel } from '../lib/workflowPreview.js';
 
@@ -54,7 +56,8 @@ function PreviewNode({ node }) {
   );
 }
 
-export function WorkflowPreview({ chatId, version, phase }) {
+export function WorkflowPreview({ chatId, version, phase, readOnly }) {
+  const [map, setMap] = useState(false);
   const mapRef = useRef(null);
   const drag = useRef(null);
   const [size, setSize] = useState({ width: 256, height: MAP_HEIGHT });
@@ -63,6 +66,9 @@ export function WorkflowPreview({ chatId, version, phase }) {
   const [viewOverride, setViewOverride] = useState(null);
   const loaded = response?.chatId === chatId && response?.snapshot;
   const error = response?.chatId === chatId ? response?.error : null;
+  const manager = useWorkflowManager();
+  const id = loaded?.run?.workflowId;
+  const onOpen = readOnly || (id && !manager.items.some((item) => item.id === id)) ? undefined : () => manager.open(id);
   const model = useMemo(() => workflowPreviewModel(loaded), [loaded]);
   const bounds = useMemo(() => graphBounds(model), [model]);
   const graphKey = `${chatId}:${JSON.stringify(loaded?.graph ?? null)}`;
@@ -111,10 +117,32 @@ export function WorkflowPreview({ chatId, version, phase }) {
   return (
     <section className="workflow-preview" aria-label="Workflow preview">
       <div className="workflow-preview-toolbar">
-        <span className="workflow-preview-title">Map</span>
+        <button
+          type="button"
+          className="workflow-preview-open"
+          disabled={!onOpen}
+          onClick={onOpen}
+          aria-label="Open workflow"
+        >
+          <Workflow size={14} /> Workflow {onOpen && <ArrowUpRight size={13} />}
+        </button>
         {phaseLabels[model.phase ?? phase] && (
           <span className="workflow-preview-phase">{phaseLabels[model.phase ?? phase]}</span>
         )}
+        {!!model.nodes.length && (
+          <button
+            type="button"
+            className="workflow-preview-toggle"
+            aria-label={map ? 'Show workflow steps' : 'Show workflow map'}
+            title={map ? 'Steps' : 'Map'}
+            onClick={() => setMap(!map)}
+          >
+            {map ? <List size={15} /> : <Workflow size={15} />}
+          </button>
+        )}
+      </div>
+      <WorkflowRun chatId={chatId} snapshot={loaded} readOnly={readOnly} refresh={() => setRetry((v) => v + 1)} />
+      {map && !!model.nodes.length && (
         <div className="workflow-preview-controls" aria-label="Map controls">
           <button
             type="button"
@@ -138,8 +166,8 @@ export function WorkflowPreview({ chatId, version, phase }) {
             <Scan size={13} />
           </button>
         </div>
-      </div>
-      <div className="workflow-preview-map" ref={mapRef}>
+      )}
+      <div className={map && model.nodes.length ? 'workflow-preview-map' : 'workflow-step-list'} ref={mapRef}>
         {error ? (
           <div className="workflow-preview-message" role="alert">
             <span>{error}</span>
@@ -152,7 +180,28 @@ export function WorkflowPreview({ chatId, version, phase }) {
             Loading workflow…
           </p>
         ) : !model.nodes.length ? (
-          <p className="workflow-preview-message">No workflow yet</p>
+          <p className="workflow-preview-message">No workflow run yet</p>
+        ) : !map ? (
+          <ul>
+            {model.nodes.map((node) => {
+              const current = node.current && !['completed', 'stopped'].includes(model.phase);
+              const Icon = current
+                ? Circle
+                : node.visited
+                  ? CircleCheck
+                  : node.kind === 'boolean'
+                    ? Diamond
+                    : node.kind === 'review'
+                      ? Hand
+                      : Circle;
+              return (
+                <li key={node.id} aria-current={current ? 'step' : undefined} className={node.visited ? 'visited' : ''}>
+                  <Icon size={13} aria-hidden="true" />
+                  <span>{node.label}</span>
+                </li>
+              );
+            })}
+          </ul>
         ) : (
           <svg
             className="workflow-preview-svg"

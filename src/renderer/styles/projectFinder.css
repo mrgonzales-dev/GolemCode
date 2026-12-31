@@ -1,0 +1,212 @@
+.project-finder {
+  width: min(610px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  margin: min(12vh, 96px) auto 0;
+  padding: 0;
+  overflow: auto;
+  color: var(--primary);
+  background: var(--glass);
+  border: 1px solid var(--accent);
+  border-radius: 15px;
+  box-shadow: 0 24px 80px #000c;
+  backdrop-filter: var(--glass-blur);
+  -webkit-app-region: no-drag;
+}
+
+.project-finder::backdrop {
+  background: #0008;
+  backdrop-filter: blur(3px);
+}
+
+.project-finder-panel {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+}
+
+.project-finder-header,
+.project-finder-path,
+.project-finder-footer,
+.project-finder-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.project-finder-header {
+  padding-inline: 6px 2px;
+  color: var(--secondary);
+}
+
+.project-finder-header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.project-finder button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.project-finder button:hover:enabled {
+  background: var(--hover);
+  color: var(--primary);
+}
+
+.project-finder button:disabled {
+  opacity: 0.5;
+}
+
+.project-finder-path {
+  padding: 5px 5px 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #0006;
+  color: var(--soft);
+}
+
+.project-finder-path:focus-within {
+  border-color: var(--soft);
+}
+
+.project-finder-path input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font:
+    13px ui-monospace,
+    monospace;
+  outline: none;
+}
+
+.project-finder button.project-finder-add {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--canvas);
+  font-weight: 600;
+}
+
+.project-finder button.project-finder-add:hover:enabled {
+  background: var(--secondary);
+  border-color: var(--secondary);
+}
+
+.project-finder-results {
+  display: flex;
+  flex-direction: column;
+  height: min(280px, 43vh);
+  min-height: 72px;
+  overflow: hidden;
+}
+
+.project-finder-location {
+  margin: 0 8px 6px;
+  overflow: hidden;
+  color: var(--soft);
+  font:
+    11px ui-monospace,
+    monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-finder-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.project-finder-row {
+  min-height: 34px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  color: var(--secondary);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.project-finder-row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-finder-row svg {
+  color: var(--soft);
+}
+
+.project-finder-row:hover,
+.project-finder-row[aria-selected='true'] {
+  background: var(--hover);
+  color: var(--primary);
+}
+
+.project-finder-status,
+.project-finder-error {
+  margin: 0;
+  padding: 8px;
+  font-size: 12px;
+}
+
+.project-finder-status {
+  color: var(--soft);
+}
+
+.project-finder-error {
+  color: var(--danger);
+}
+
+.project-finder-footer {
+  justify-content: space-between;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+
+.project-finder-shortcuts,
+.project-finder-shortcuts span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--soft);
+  font-size: 11px;
+}
+
+.project-finder-shortcuts {
+  gap: 12px;
+}
+
+.project-finder kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  padding: 2px 3px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 11px;
+}
+
+@media (max-width: 470px) {
+  .project-finder-shortcuts {
+    display: none;
+  }
+}

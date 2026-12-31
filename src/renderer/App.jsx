@@ -1,3 +1,5 @@
+import { WorkflowContext, useProjectWorkflows } from './hooks/useWorkflowManager.js';
+import { WorkflowManager } from './components/WorkflowManager.jsx';
 import { ProviderSettings } from './components/settings/ProviderSettings.jsx';
 import { defaultBrowserState } from '../shared/browser.js';
 import { findPane, firstPaneId } from '../shared/workspaceLayout.js';
@@ -5,6 +7,7 @@ import { BrowserPanel } from './components/BrowserPanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentBar } from './components/AgentBar.jsx';
 import { EditorPane } from './components/editor/EditorPane.jsx';
+import { ProjectFinder } from './components/ProjectFinder.jsx';
 import { ProjectSidebar } from './components/sidebar/ProjectSidebar.jsx';
 import { AboutSettings } from './components/settings/AboutSettings.jsx';
 import { GeneralSettings } from './components/settings/GeneralSettings.jsx';
@@ -61,6 +64,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
   const [usageOpen, setUsageOpen] = useState(false);
+  const [projectFinderOpen, setProjectFinderOpen] = useState(false);
   const [editorRequest, setEditorRequest] = useState(null);
   const [handoffAgentId, setHandoffAgentId] = useState(null);
   const [focusedDraft, setFocusedDraft] = useState({ text: '', attachments: [] });
@@ -196,6 +200,7 @@ export function App() {
   }
 
   async function startNewChat(projectId) {
+    manager.close();
     if (!projectId) return null;
     sidebar.revealProject(projectId);
     sidebar.expandProject(projectId);
@@ -236,6 +241,7 @@ export function App() {
   }
 
   function openSidebarChat(chatId, projectId) {
+    manager.close();
     sidebar.revealProject(projectId);
     if (sidebar.isNarrow) sidebar.closeOverlay();
     setEditorOpen(false);
@@ -278,6 +284,10 @@ export function App() {
   }
 
   function toggleWorkspaceForProject(projectId) {
+    if (manager.active) {
+      void run(() => api.projects.open(projectId));
+      return;
+    }
     if (grid.gridMode && state.currentProjectId === projectId) {
       voice.cancel();
       grid.setGridMode(false);
@@ -332,18 +342,15 @@ export function App() {
     });
   }
 
-  function addProject() {
-    void run(async () => {
-      const path = await api.projects.pickFolder();
-      if (!path) return;
-      const result = await api.projects.create({ workspaceRoot: path });
-      const projectId = result.project.id;
-      if (result.created) await api.projects.newChat(projectId);
-      else await api.projects.open(projectId);
-      sidebar.expandProject(projectId);
-      sidebar.revealProject(projectId);
-      if (sidebar.isNarrow) sidebar.closeOverlay();
-    });
+  async function addProject(path) {
+    const result = await api.projects.create({ workspaceRoot: path });
+    const projectId = result.project.id;
+    if (result.created) await api.projects.newChat(projectId);
+    else await api.projects.open(projectId);
+    sidebar.expandProject(projectId);
+    sidebar.revealProject(projectId);
+    if (sidebar.isNarrow) sidebar.closeOverlay();
+    setProjectFinderOpen(false);
   }
 
   function deleteProject(id, chatCount) {
@@ -407,261 +414,297 @@ export function App() {
     }
   }
 
+  const manager = useProjectWorkflows(state, (chatId, paneId) => {
+    setRightPanelOpen(true, chatId);
+    if (browserOpen) void api.workspace.updateBrowser({ open: false });
+    if (paneId) void maximizePane(paneId);
+  });
   return (
-    <div
-      className={'shell' + (grid.gridMode ? ' shell-workspace' : !current?.turns.length ? ' shell-empty' : '')}
-      onKeyDown={(event) => {
-        if (event.target instanceof Element && event.target.closest('.settings-dialog, .usage-dialog, .changes-dialog'))
-          return;
-        if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
-          event.preventDefault();
-          if (editorOpen) return;
-          if (!event.repeat && !settingsOpen) voice.toggle();
-          return;
-        }
-        if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'g') {
-          event.preventDefault();
-          if (!event.repeat && !settingsOpen) toggleWorkspace();
-          return;
-        }
-        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b') {
-          if (event.repeat) return;
-          event.preventDefault();
-          sidebar.toggleSidebar();
-          return;
-        }
-        if (event.key === 'Escape') {
-          if (voice.phase === 'recording' || voice.phase === 'starting' || voice.sendPending) {
+    <WorkflowContext.Provider value={manager}>
+      <div
+        className={'shell' + (grid.gridMode ? ' shell-workspace' : !current?.turns.length ? ' shell-empty' : '')}
+        onKeyDown={(event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest('.settings-dialog, .usage-dialog, .changes-dialog')
+          )
+            return;
+          if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
             event.preventDefault();
-            event.stopPropagation();
-            voice.cancel();
+            if (editorOpen) return;
+            if (!event.repeat && !settingsOpen) voice.toggle();
             return;
           }
-          if (sidebar.isNarrow && sidebar.overlayOpen) {
-            sidebar.closeOverlay();
+          if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'g') {
+            event.preventDefault();
+            if (!event.repeat && !settingsOpen) toggleWorkspace();
             return;
           }
-        }
-        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'n') {
-          event.preventDefault();
-          if (!event.repeat) void run(() => startNewChat(state.currentProjectId));
-        }
-      }}
-    >
-      <TitleBar
-        sidebarVisible={sidebar.visible}
-        onToggleSidebar={sidebar.toggleSidebar}
-        rightPanelOpen={threadDetailsVisible}
-        onToggleRightPanel={toggleThreadDetails}
-        browserOpen={browserOpen}
-        onToggleBrowser={toggleBrowserPanel}
-        editorOpen={editorOpen}
-        onToggleEditor={toggleEditor}
-        workspaceMode={grid.gridMode}
-        onToggleWorkspace={toggleWorkspace}
-        onMinimize={() => void api.window('minimize')}
-        onMaximize={() => void api.window('maximize')}
-        onClose={() => void api.window('close')}
-      />
-
-      {settingsOpen && (
-        <SettingsDialog
-          initialSection={settingsSection}
-          returnFocusRef={settingsButton}
-          onClose={() => setSettingsOpen(false)}
-          renderSection={(section) => {
-            if (section === 'general') {
-              return (
-                <GeneralSettings
-                  backgroundCompaction={state.backgroundCompaction}
-                  followUpBehavior={state.followUpBehavior ?? 'steer'}
-                  agentPoke={state.agentPoke}
-                  onToggleBackgroundCompaction={() =>
-                    void run(() => api.backgroundCompaction(!state.backgroundCompaction.enabled))
-                  }
-                  onChangeFollowUpBehavior={(value) => void run(() => api.setFollowUpBehavior(value))}
-                  onToggleAgentPoke={() => void run(() => api.agentPoke({ enabled: !state.agentPoke?.enabled }))}
-                  onToggleAgentPokeAutoStart={() =>
-                    void run(() => api.agentPoke({ autoStart: !state.agentPoke?.autoStart }))
-                  }
-                />
-              );
+          if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b') {
+            if (event.repeat) return;
+            event.preventDefault();
+            sidebar.toggleSidebar();
+            return;
+          }
+          if (event.key === 'Escape') {
+            if (voice.phase === 'recording' || voice.phase === 'starting' || voice.sendPending) {
+              event.preventDefault();
+              event.stopPropagation();
+              voice.cancel();
+              return;
             }
-            if (section === 'providers') {
-              return (
-                <ProviderSettings
-                  snapshot={state}
-                  onRefresh={() => api.refresh()}
-                  onSetEnabled={(input) => api.setProviderEnabled(input)}
-                  onSetDefault={(value) => api.setNewThreadDefault(value)}
-                />
-              );
+            if (sidebar.isNarrow && sidebar.overlayOpen) {
+              sidebar.closeOverlay();
+              return;
             }
-            if (section === 'about') return <AboutSettings />;
-            if (section === 'voice') return <VoiceSettings />;
-            return null;
+          }
+          if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'n') {
+            event.preventDefault();
+            if (!event.repeat) void run(() => startNewChat(state.currentProjectId));
+          }
+        }}
+      >
+        <TitleBar
+          sidebarVisible={sidebar.visible}
+          onToggleSidebar={sidebar.toggleSidebar}
+          rightPanelOpen={!manager.active && threadDetailsVisible}
+          onToggleRightPanel={() => {
+            manager.close();
+            toggleThreadDetails();
           }}
+          browserOpen={browserOpen}
+          onToggleBrowser={() => {
+            manager.close();
+            toggleBrowserPanel();
+          }}
+          editorOpen={editorOpen}
+          onToggleEditor={() => {
+            manager.close();
+            toggleEditor();
+          }}
+          managerActive={manager.active}
+          onManager={() => {
+            voice.cancel();
+            if (manager.active) manager.close();
+            else void manager.open();
+          }}
+          workspaceMode={!manager.active && grid.gridMode}
+          onToggleWorkspace={() => {
+            manager.close();
+            toggleWorkspace();
+          }}
+          onMinimize={() => void api.window('minimize')}
+          onMaximize={() => void api.window('maximize')}
+          onClose={() => void api.window('close')}
         />
-      )}
 
-      {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} returnFocusRef={usageButton} />}
-
-      <div className="workspace">
-        {sidebar.visible && (
-          <ProjectSidebar
-            sidebarProjects={sidebarModel.projects}
-            allProjects={state.projects ?? []}
-            allProjectIds={sidebarModel.allProjectIds}
-            currentProjectId={state.currentProjectId}
-            workspaceMode={grid.gridMode}
-            onToggleWorkspace={toggleWorkspaceForProject}
-            scopeProjectIds={sidebarModel.scopeProjectIds}
-            busy={false}
-            width={sidebar.sidebarWidth}
-            isNarrow={sidebar.isNarrow}
-            overlayOpen={sidebar.overlayOpen}
-            draftPreviews={{
-              currentId: viewingAgent ? null : (thread?.id ?? null),
-              currentDraft: viewingAgent ? undefined : focusedDraft,
-              cachedDrafts: drafts,
+        {settingsOpen && (
+          <SettingsDialog
+            initialSection={settingsSection}
+            returnFocusRef={settingsButton}
+            onClose={() => setSettingsOpen(false)}
+            renderSection={(section) => {
+              if (section === 'general') {
+                return (
+                  <GeneralSettings
+                    backgroundCompaction={state.backgroundCompaction}
+                    followUpBehavior={state.followUpBehavior ?? 'steer'}
+                    agentPoke={state.agentPoke}
+                    onToggleBackgroundCompaction={() =>
+                      void run(() => api.backgroundCompaction(!state.backgroundCompaction.enabled))
+                    }
+                    onChangeFollowUpBehavior={(value) => void run(() => api.setFollowUpBehavior(value))}
+                    onToggleAgentPoke={() => void run(() => api.agentPoke({ enabled: !state.agentPoke?.enabled }))}
+                    onToggleAgentPokeAutoStart={() =>
+                      void run(() => api.agentPoke({ autoStart: !state.agentPoke?.autoStart }))
+                    }
+                  />
+                );
+              }
+              if (section === 'providers') {
+                return (
+                  <ProviderSettings
+                    snapshot={state}
+                    onRefresh={() => api.refresh()}
+                    onSetEnabled={(input) => api.setProviderEnabled(input)}
+                    onSetDefault={(value) => api.setNewThreadDefault(value)}
+                  />
+                );
+              }
+              if (section === 'about') return <AboutSettings />;
+              if (section === 'voice') return <VoiceSettings />;
+              return null;
             }}
-            onSetWidth={sidebar.setSidebarWidth}
-            onResetWidth={sidebar.resetSidebarWidth}
-            onCloseOverlay={sidebar.closeOverlay}
-            onToggleProject={sidebar.toggleProjectCollapsed}
-            onNewChat={startSidebarNewChat}
-            onOpenChat={openSidebarChat}
-            onAddProject={addProject}
-            onDeleteProject={deleteProject}
-            onRenameChat={renameChat}
-            onUpdateThreadSummary={updateThreadSummary}
-            onRemoveChat={removeChat}
-            onSetScope={sidebar.setScopeProjectIds}
-            onToggleScope={sidebar.toggleScopeProject}
-            onReorderProjects={sidebar.setProjectOrder}
-            onReorderChats={sidebar.setChatOrder}
-            onOpenSettings={() => openSettings('general')}
-            settingsButtonRef={settingsButton}
-            onOpenUsage={() => openUsage()}
-            usageButtonRef={usageButton}
-            onSearchChats={searchChats}
-            searchHistory={sidebar.searchHistory}
-            onRememberSearch={sidebar.rememberSearch}
-            onClearSearchHistory={sidebar.clearSearchHistory}
           />
         )}
-        <div className={'chat-pane' + (grid.gridMode ? ' workspace-mode' : '') + (editorOpen ? ' editor-open' : '')}>
-          {grid.gridMode ? (
-            <WorkspacePanes
-              project={{ id: state.currentProjectId, title: workspaceName, workspaceRoot }}
-              layout={state.workspace?.layout}
-              threads={workspaceThreadsById}
-              snapshot={state}
-              drafts={drafts}
-              questionDrafts={questionDrafts}
-              voice={voice}
-              voiceActiveKey={workspaceVoiceActiveKey}
-              dictationShortcut={dictationShortcut}
-              error={localError}
-              onDismissError={localError ? () => setLocalError('') : undefined}
-              onRetryConnection={() => void run(() => api.refresh())}
-              onRecoverStorage={() => void run(() => api.recoverStorage())}
-              onFocusPane={focusWorkspacePane}
-              onSplitPane={(paneId, direction) => void run(() => api.workspace.splitPane(paneId, direction))}
-              onClosePane={(paneId) => void run(() => api.workspace.closePane(paneId))}
-              onResetPane={(paneId) => void run(() => api.workspace.resetPane(paneId))}
-              onResizeSplit={(splitId, ratio) => void run(() => api.workspace.resizeSplit(splitId, ratio))}
-              onMaximizePane={maximizePane}
-              onOpenSettings={openSettings}
-              onOpenFile={openInEditor}
-              onRenameThread={(id, title) => void renameChat(id, title)}
-              onRemoveThread={(id) => void removeChat(id)}
-              onUpdateThreadSummary={(id) => void updateThreadSummary(id)}
-              onVoiceFocus={handleVoiceFocus}
+
+        {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} returnFocusRef={usageButton} />}
+        {projectFinderOpen && (
+          <ProjectFinder projects={api.projects} onAdd={addProject} onClose={() => setProjectFinderOpen(false)} />
+        )}
+
+        <div className="workspace">
+          {sidebar.visible && (
+            <ProjectSidebar
+              sidebarProjects={sidebarModel.projects}
+              allProjects={state.projects ?? []}
+              allProjectIds={sidebarModel.allProjectIds}
+              currentProjectId={state.currentProjectId}
+              workspaceMode={grid.gridMode}
+              onToggleWorkspace={toggleWorkspaceForProject}
+              scopeProjectIds={sidebarModel.scopeProjectIds}
+              busy={false}
+              width={sidebar.sidebarWidth}
+              isNarrow={sidebar.isNarrow}
+              overlayOpen={sidebar.overlayOpen}
+              draftPreviews={{
+                currentId: viewingAgent ? null : (thread?.id ?? null),
+                currentDraft: viewingAgent ? undefined : focusedDraft,
+                cachedDrafts: drafts,
+              }}
+              onSetWidth={sidebar.setSidebarWidth}
+              onResetWidth={sidebar.resetSidebarWidth}
+              onCloseOverlay={sidebar.closeOverlay}
+              onToggleProject={sidebar.toggleProjectCollapsed}
+              onNewChat={startSidebarNewChat}
+              onOpenChat={openSidebarChat}
+              onAddProject={() => setProjectFinderOpen(true)}
+              onDeleteProject={deleteProject}
+              onRenameChat={renameChat}
+              onUpdateThreadSummary={updateThreadSummary}
+              onRemoveChat={removeChat}
+              onSetScope={sidebar.setScopeProjectIds}
+              onToggleScope={sidebar.toggleScopeProject}
+              onReorderProjects={sidebar.setProjectOrder}
+              onReorderChats={sidebar.setChatOrder}
+              onOpenSettings={() => openSettings('general')}
+              settingsButtonRef={settingsButton}
+              onOpenUsage={() => openUsage()}
+              usageButtonRef={usageButton}
+              onSearchChats={searchChats}
+              searchHistory={sidebar.searchHistory}
+              onRememberSearch={sidebar.rememberSearch}
+              onClearSearchHistory={sidebar.clearSearchHistory}
             />
-          ) : (
-            <>
-              {viewingAgent && activeAgent && (
-                <AgentBar
-                  threadTitle={thread?.title ?? 'Thread'}
-                  agentTitle={activeAgent.title}
-                  onBack={() => void run(() => api.agents.select(null))}
-                />
-              )}
-              <ThreadPane
+          )}
+          {manager.active && <WorkflowManager key={'workflows-' + state.currentProjectId} />}
+          <div
+            inert={manager.active}
+            style={manager.active ? { display: 'none' } : undefined}
+            className={'chat-pane' + (grid.gridMode ? ' workspace-mode' : '') + (editorOpen ? ' editor-open' : '')}
+          >
+            {grid.gridMode ? (
+              <WorkspacePanes
+                project={{ id: state.currentProjectId, title: workspaceName, workspaceRoot }}
+                layout={state.workspace?.layout}
+                threads={workspaceThreadsById}
                 snapshot={state}
-                thread={current}
-                mode="focused"
-                targetId={null}
-                paneId={null}
-                project={{ id: state.currentProjectId, title: workspaceName, workspaceRoot: workspaceRoot }}
-                draftKey={current?.id ?? null}
                 drafts={drafts}
                 questionDrafts={questionDrafts}
                 voice={voice}
-                voiceKey={current?.id ?? null}
-                voiceActive
-                onVoiceFocus={handleVoiceFocus}
+                voiceActiveKey={workspaceVoiceActiveKey}
                 dictationShortcut={dictationShortcut}
+                error={localError}
+                onDismissError={localError ? () => setLocalError('') : undefined}
+                onRetryConnection={() => void run(() => api.refresh())}
+                onRecoverStorage={() => void run(() => api.recoverStorage())}
+                onFocusPane={focusWorkspacePane}
+                onSplitPane={(paneId, direction) => void run(() => api.workspace.splitPane(paneId, direction))}
+                onClosePane={(paneId) => void run(() => api.workspace.closePane(paneId))}
+                onResetPane={(paneId) => void run(() => api.workspace.resetPane(paneId))}
+                onResizeSplit={(splitId, ratio) => void run(() => api.workspace.resizeSplit(splitId, ratio))}
+                onMaximizePane={maximizePane}
                 onOpenSettings={openSettings}
                 onOpenFile={openInEditor}
-                onFocus={noop}
-                onMaximize={noop}
-                onClear={clearCurrentChat}
-                onSpawned={handleSpawned}
-                onDraftChange={setFocusedDraft}
-                onError={setLocalError}
-                error={localError}
-                spawnResetKey={spawnResetKey}
+                onRenameThread={(id, title) => void renameChat(id, title)}
+                onRemoveThread={(id) => void removeChat(id)}
+                onUpdateThreadSummary={(id) => void updateThreadSummary(id)}
+                onVoiceFocus={handleVoiceFocus}
               />
-            </>
-          )}
-          <EditorPane
-            open={editorOpen}
+            ) : (
+              <>
+                {viewingAgent && activeAgent && (
+                  <AgentBar
+                    threadTitle={thread?.title ?? 'Thread'}
+                    agentTitle={activeAgent.title}
+                    onBack={() => void run(() => api.agents.select(null))}
+                  />
+                )}
+                <ThreadPane
+                  snapshot={state}
+                  thread={current}
+                  mode="focused"
+                  targetId={null}
+                  paneId={null}
+                  project={{ id: state.currentProjectId, title: workspaceName, workspaceRoot: workspaceRoot }}
+                  draftKey={current?.id ?? null}
+                  drafts={drafts}
+                  questionDrafts={questionDrafts}
+                  voice={voice}
+                  voiceKey={current?.id ?? null}
+                  voiceActive
+                  onVoiceFocus={handleVoiceFocus}
+                  dictationShortcut={dictationShortcut}
+                  onOpenSettings={openSettings}
+                  onOpenFile={openInEditor}
+                  onFocus={noop}
+                  onMaximize={noop}
+                  onClear={clearCurrentChat}
+                  onSpawned={handleSpawned}
+                  onDraftChange={setFocusedDraft}
+                  onError={setLocalError}
+                  error={localError}
+                  spawnResetKey={spawnResetKey}
+                />
+              </>
+            )}
+            <EditorPane
+              open={editorOpen}
+              projectId={state.currentProjectId}
+              projectTitle={workspaceProject?.title ?? ''}
+              request={editorRequest}
+            />
+          </div>
+          <RightPanel
+            open={!manager.active && !grid.gridMode && !editorOpen && threadDetailsVisible}
+            agents={state.agents ?? []}
+            selectedAgentId={state.selectedAgentId ?? null}
+            handoffAgentId={handoffAgentId}
+            threadId={thread?.id ?? null}
+            threadTitle={thread?.title ?? ''}
+            workflowStatus={state.workflows?.[thread?.id]}
+            summary={thread?.summary ?? ''}
+            summaryUpdated={thread?.summaryUpdated ?? null}
+            summaryRegenerating={Boolean(state.summaryRegenerating)}
+            summaryHasContext={Boolean(
+              thread &&
+              ((thread.turns?.length ?? 0) > 0 || (thread.queue?.length ?? 0) > 0 || (state.agents?.length ?? 0) > 0),
+            )}
+            onUpdateThreadSummary={() => {
+              if (thread?.id) void updateThreadSummary(thread.id);
+            }}
+            onSelect={(id) => void run(() => api.agents.select(id))}
+            onStop={(id) => void run(() => api.agents.stop(id))}
+            onHandoff={(id) => handoffAgent(id)}
+            onRemove={(id) => void run(() => api.agents.remove(id))}
+          />
+          <BrowserPanel
+            key={state.currentProjectId ?? 'none'}
+            open={!manager.active && browserVisible}
             projectId={state.currentProjectId}
-            projectTitle={workspaceProject?.title ?? ''}
-            request={editorRequest}
+            browser={browserState}
+            onUpdate={(patch) => void run(() => api.workspace.updateBrowser(patch))}
+            onNewTab={() => void run(() => api.workspace.newBrowserTab())}
+            onActivateTab={(tabId) => void run(() => api.workspace.activateBrowserTab(tabId))}
+            onCloseTab={(tabId) => void run(() => api.workspace.closeBrowserTab(tabId))}
+            onNavigateTab={(tabId, url) => void run(() => api.workspace.navigateBrowserTab({ tabId, url }))}
+            onSetTabTitle={(tabId, title) => void run(() => api.workspace.setBrowserTabTitle({ tabId, title }))}
+            onOpenExternal={(url) => void run(() => api.openExternal(url))}
+            onClose={() => void run(() => api.workspace.updateBrowser({ open: false }))}
           />
         </div>
-        <RightPanel
-          open={!grid.gridMode && !editorOpen && threadDetailsVisible}
-          agents={state.agents ?? []}
-          selectedAgentId={state.selectedAgentId ?? null}
-          handoffAgentId={handoffAgentId}
-          threadId={thread?.id ?? null}
-          threadTitle={thread?.title ?? ''}
-          workflowStatus={state.workflows?.[thread?.id]}
-          summary={thread?.summary ?? ''}
-          summaryUpdated={thread?.summaryUpdated ?? null}
-          summaryRegenerating={Boolean(state.summaryRegenerating)}
-          summaryHasContext={Boolean(
-            thread &&
-            ((thread.turns?.length ?? 0) > 0 || (thread.queue?.length ?? 0) > 0 || (state.agents?.length ?? 0) > 0),
-          )}
-          onUpdateThreadSummary={() => {
-            if (thread?.id) void updateThreadSummary(thread.id);
-          }}
-          onSelect={(id) => void run(() => api.agents.select(id))}
-          onStop={(id) => void run(() => api.agents.stop(id))}
-          onHandoff={(id) => handoffAgent(id)}
-          onRemove={(id) => void run(() => api.agents.remove(id))}
-        />
-        <BrowserPanel
-          key={state.currentProjectId ?? 'none'}
-          open={browserVisible}
-          projectId={state.currentProjectId}
-          browser={browserState}
-          onUpdate={(patch) => void run(() => api.workspace.updateBrowser(patch))}
-          onNewTab={() => void run(() => api.workspace.newBrowserTab())}
-          onActivateTab={(tabId) => void run(() => api.workspace.activateBrowserTab(tabId))}
-          onCloseTab={(tabId) => void run(() => api.workspace.closeBrowserTab(tabId))}
-          onNavigateTab={(tabId, url) => void run(() => api.workspace.navigateBrowserTab({ tabId, url }))}
-          onSetTabTitle={(tabId, title) => void run(() => api.workspace.setBrowserTabTitle({ tabId, title }))}
-          onOpenExternal={(url) => void run(() => api.openExternal(url))}
-          onClose={() => void run(() => api.workspace.updateBrowser({ open: false }))}
-        />
       </div>
-    </div>
+    </WorkflowContext.Provider>
   );
 }

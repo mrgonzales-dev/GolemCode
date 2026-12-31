@@ -99,6 +99,11 @@ app.on('window-all-closed', () => app.quit());
 app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
+  // Give the renderer its unsaved-work check before tearing down the engine.
+  if (window && !window.isDestroyed()) {
+    window.close();
+    return;
+  }
   quitting = true;
   chat?.interruptForClose();
   chat?.close();
