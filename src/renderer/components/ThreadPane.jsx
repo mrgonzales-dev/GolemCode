@@ -23,7 +23,7 @@ import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './ComposerVoi
 import { ThreadSplashLogo } from './icons/ThreadSplashLogo.jsx';
 import { IconButton } from './IconButton.jsx';
 import { selectionInstanceId } from '../../engine/providers/contracts.mjs';
-import { resolveNewThreadModel, selectionInput } from '../lib/newThreadModel.js';
+import { resolveComposerModel, selectionInput } from '../lib/newThreadModel.js';
 import { ModelPicker } from './ModelPicker.jsx';
 import { QueuedMessages } from './QueuedMessages.jsx';
 import { QuestionPanel } from './QuestionPanel.jsx';
@@ -166,10 +166,14 @@ export function ThreadPane({
     activeSnapshot.providers?.some(
       (provider) => provider.instanceId === selectionInstanceId(selection) && provider.enabled === false,
     );
-  const { model: selected, variant } = resolveNewThreadModel(
-    selectionDisabled ? [] : models,
-    selection ?? (isNewThread ? activeSnapshot.newThreadDefault : null),
-  );
+  const { model: selected, variant } = resolveComposerModel({
+    models,
+    selection,
+    selectionDisabled,
+    placeholder,
+    isNewThread,
+    newThreadDefault: activeSnapshot.newThreadDefault,
+  });
   const snapshotBusy = paned ? Boolean(thread?.busy) : Boolean(activeSnapshot.busy);
   const workflowPhase = viewingAgent ? null : activeSnapshot.workflows?.[thread?.id]?.phase;
   const workflowBusy = ['authoring', 'ready', 'running', 'review', 'failed', 'interrupted', 'stopping'].includes(
