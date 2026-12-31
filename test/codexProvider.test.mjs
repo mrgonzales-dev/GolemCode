@@ -1376,3 +1376,55 @@ test('registry routes usageLimits and resolves undefined for providers without i
   const registry = new ProviderRegistry([{ instanceId: 'fake', driver: 'fake', capabilities: {} }]);
   assert.equal(await registry.usageLimits({ instanceId: 'fake' }), undefined);
 });
+
+test('usageLimits enforces one timeout budget across the account and rate-limit reads', async () => {
+  const delayed = (ms, value, timeout) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(value), ms);
+      if (typeof timeout === 'number' && timeout < ms) {
+        setTimeout(() => {
+          clearTimeout(timer);
+          reject(new Error('request timed out'));
+        }, timeout);
+      }
+    });
+  const rpc = {
+    start: async () => {},
+    close: () => {},
+    notify: () => true,
+    onNotification: () => () => {},
+    onRequest: () => () => {},
+    onExit: () => () => {},
+    request: (method, params, { timeout } = {}) => {
+      if (method === 'initialize') {
+        return Promise.resolve({ userAgent: 'golemcode/0.179.0 (Test)', codexHome: '/tmp/codex' });
+      }
+      if (method === 'account/read') {
+        return delayed(70, { account: { type: 'chatgpt' } }, timeout);
+      }
+      if (method === 'account/rateLimits/read') {
+        return delayed(
+          70,
+          { rateLimits: { planType: 'plus', primary: { usedPercent: 10, windowDurationMins: 300 } } },
+          timeout,
+        );
+      }
+      return Promise.reject(new Error(`unexpected ${method}`));
+    },
+  };
+  const provider = new CodexProvider({ rpc });
+  try {
+    const startedAt = Date.now();
+    const result = await provider.usageLimits({ timeoutMs: 100 });
+    const elapsed = Date.now() - startedAt;
+    // Two 70ms reads cannot both fit a single 100ms budget: the second read
+    // gets only the remainder, so the section degrades instead of succeeding late.
+    assert.deepEqual(result.unavailable, {
+      reason: 'probeFailed',
+      message: 'Codex did not answer the usage request.',
+    });
+    assert.equal(elapsed < 140, true);
+  } finally {
+    provider.close();
+  }
+});
