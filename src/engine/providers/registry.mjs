@@ -38,7 +38,6 @@ export class ProviderRegistry {
 
   async catalog({ directory } = {}) {
     const entries = [...this.instances.values()];
-    const errors = [];
     const snapshots = await Promise.all(
       entries.map(async (instance) => {
         try {
@@ -59,7 +58,6 @@ export class ProviderRegistry {
             capabilities: snapshot?.capabilities ?? instance.capabilities,
           };
         } catch (error) {
-          errors.push(error);
           return {
             instanceId: instance.instanceId,
             driver: instance.driver,
@@ -73,12 +71,6 @@ export class ProviderRegistry {
         }
       }),
     );
-    if (entries.length > 0 && !snapshots.some((snapshot) => snapshot.status === 'ready')) {
-      const firstError = errors[0];
-      throw firstError === undefined
-        ? providerError(PROVIDER_ERROR_CODES.UNSUPPORTED, 'No provider is available.')
-        : firstError;
-    }
     return {
       models: snapshots.flatMap((snapshot) => snapshot.models),
       providers: snapshots,

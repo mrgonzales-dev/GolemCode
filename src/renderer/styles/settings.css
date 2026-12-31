@@ -324,3 +324,18 @@
     transition: none;
   }
 }
+
+.provider-settings-control {
+  max-width: 230px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: var(--panel);
+  color: var(--primary);
+  font: inherit;
+}
+
+.provider-settings-control:disabled {
+  opacity: 0.55;
+}

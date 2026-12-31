@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SETTINGS_SECTIONS, normalizeSettingsSection } from '../src/renderer/lib/settingsSections.js';
 
-test('settings sections list General, Voice, then About', () => {
+test('settings sections list General, Providers, Voice, then About', () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((section) => [section.id, section.label]),
     [
       ['general', 'General'],
+      ['providers', 'Providers'],
       ['voice', 'Voice'],
       ['about', 'About'],
     ],

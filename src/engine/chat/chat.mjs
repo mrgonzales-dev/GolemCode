@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import {
   PROVIDER_ERROR_CODES,
   isProviderError,
+  modelKey,
   providerCapabilities as defaultProviderCapabilities,
   selectionInstanceId,
 } from '../providers/contracts.mjs';
@@ -97,6 +98,14 @@ export { MAX_FILE_BYTES, MAX_FILES, prepareAttachments } from './attachments.mjs
 export { PERMISSION_LEVELS, permissionLevel } from './permissions.mjs';
 export { CLOSE_INTERRUPTION, CONTINUATION_PROMPT, MAX_AUTO_RESUMES } from './recovery.mjs';
 
+function validNewThreadDefault(value) {
+  return Boolean(
+    value &&
+    ['instanceId', 'providerID', 'id'].every((key) => typeof value[key] === 'string' && value[key].trim()) &&
+    typeof value.variant === 'string',
+  );
+}
+
 export class Chat {
   constructor(registry, path, directory, publish = () => {}, mcp = null) {
     this.registry = registry;
@@ -119,7 +128,8 @@ export class Chat {
     this.draining = new Set();
     this.selectedAgentId = null;
     this.models = [];
-    this.providers = [];
+    this.providers = this.registry.list?.() ?? [];
+    this.newThreadDefault = null;
     this.version = null;
     this.connection = 'connecting';
     this.backgroundCompactionEnabled = true;
@@ -304,6 +314,12 @@ export class Chat {
       const data = this.store.load();
       this.backgroundCompactionEnabled = this.store.getMeta('background_compaction') !== 'off';
       this.registry.configureBackgroundCompaction?.(this.backgroundCompactionEnabled);
+      try {
+        const preference = JSON.parse(this.store.getMeta('new_thread_default') ?? 'null');
+        this.newThreadDefault = validNewThreadDefault(preference) ? preference : null;
+      } catch {
+        this.newThreadDefault = null;
+      }
       const followUp = this.store.getMeta('follow_up_behavior');
       if (followUp === 'steer' || followUp === 'queue') this.followUpBehavior = followUp;
       this.agentPokeEnabled = this.store.getMeta('agent_poke') !== 'off';
@@ -428,6 +444,7 @@ export class Chat {
       workspace: { ...workspaceSnapshot(this), browser: browserSnapshot(this), layout: layoutSnapshot(this) },
       models: this.models,
       providers: this.providers,
+      newThreadDefault: this.newThreadDefault,
       version: this.version,
       permissions: PERMISSION_LEVELS,
       connection: this.connection,
@@ -735,7 +752,9 @@ export class Chat {
       this.models = catalog.models ?? [];
       this.providers = catalog.providers ?? [];
       this.version = this.providers.find((provider) => provider.status === 'ready')?.version ?? null;
-      this.connection = 'ready';
+      const allFailed = this.providers.length > 0 && this.providers.every((provider) => provider.status === 'error');
+      this.connection = allFailed ? 'offline' : 'ready';
+      this.error = allFailed ? this.providers[0].error : undefined;
     } catch (error) {
       if (ticket !== this.catalogTicket) return;
       this.connection = 'offline';
@@ -861,6 +880,22 @@ export class Chat {
     if (thread) thread.permission = normalized;
     this.error = undefined;
     this.persistChat(target);
+    this.emit();
+  }
+
+  setNewThreadDefault(value) {
+    let preference = null;
+    if (value !== null) {
+      const model = validNewThreadDefault(value) && this.models.find((entry) => modelKey(entry) === modelKey(value));
+      if (!model || (value.variant && !model.variants?.includes(value.variant))) {
+        throw new Error('Choose an available model and reasoning effort.');
+      }
+      const { instanceId, providerID, id, variant } = value;
+      preference = { instanceId, providerID, id, variant };
+    }
+    if (!this.store || this.readOnlyRecords) throw new Error('Settings storage is unavailable.');
+    this.store.writeMeta('new_thread_default', JSON.stringify(preference));
+    this.newThreadDefault = preference;
     this.emit();
   }
 

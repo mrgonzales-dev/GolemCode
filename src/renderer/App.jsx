@@ -1,3 +1,4 @@
+import { ProviderSettings } from './components/settings/ProviderSettings.jsx';
 import { defaultBrowserState } from '../shared/browser.js';
 import { findPane, firstPaneId } from '../shared/workspaceLayout.js';
 import { BrowserPanel } from './components/BrowserPanel.jsx';
@@ -484,6 +485,15 @@ export function App() {
                   onToggleAgentPokeAutoStart={() =>
                     void run(() => api.agentPoke({ autoStart: !state.agentPoke?.autoStart }))
                   }
+                />
+              );
+            }
+            if (section === 'providers') {
+              return (
+                <ProviderSettings
+                  snapshot={state}
+                  onRefresh={() => api.refresh()}
+                  onSetDefault={(value) => api.setNewThreadDefault(value)}
                 />
               );
             }

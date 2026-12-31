@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Info, Mic, Settings2, X } from 'lucide-react';
+import { Info, Mic, Plug, Settings2, X } from 'lucide-react';
 import { nextFocusIndex } from '../../lib/dialogFocus.js';
 import { SETTINGS_SECTIONS, normalizeSettingsSection } from '../../lib/settingsSections.js';
 
-const SECTION_ICONS = { general: Settings2, voice: Mic, about: Info };
+const SECTION_ICONS = { general: Settings2, providers: Plug, voice: Mic, about: Info };
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 

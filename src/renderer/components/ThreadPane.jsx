@@ -19,7 +19,8 @@ import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './ComposerVoice.jsx';
 import { GolemLogo } from './GolemLogo.jsx';
 import { IconButton } from './IconButton.jsx';
-import { ModelPicker, modelKey } from './ModelPicker.jsx';
+import { resolveNewThreadModel } from '../lib/newThreadModel.js';
+import { ModelPicker } from './ModelPicker.jsx';
 import { QueuedMessages } from './QueuedMessages.jsx';
 import { QuestionPanel } from './QuestionPanel.jsx';
 import { SlashCommandMenu } from './SlashCommandMenu.jsx';
@@ -141,20 +142,16 @@ export function ThreadPane({
 
   const activeSnapshot = snapshot ?? {};
   const viewingAgent = focused && Boolean(activeSnapshot.activeAgent);
-  const selection = placeholder ? (placeholderSelection?.model ?? null) : thread?.selection;
   const models = activeSnapshot.models ?? [];
-  const selected =
-    models.find((model) => selection && modelKey(model) === modelKey(selection)) ??
-    models.find((model) => model.isDefault) ??
-    models[0];
-  const variant = placeholder
-    ? (placeholderSelection?.variant ?? '')
-    : selected &&
-        selection &&
-        modelKey(selected) === modelKey(selection) &&
-        selected.variants.includes(selection.variant)
-      ? selection.variant
-      : '';
+  const isNewThread =
+    placeholder || (focused && !viewingAgent && activeSnapshot.drafts?.some((draft) => draft.id === thread?.id));
+  const selection = placeholder
+    ? placeholderSelection && { ...placeholderSelection.model, variant: placeholderSelection.variant }
+    : thread?.selection;
+  const { model: selected, variant } = resolveNewThreadModel(
+    models,
+    selection ?? (isNewThread ? activeSnapshot.newThreadDefault : null),
+  );
   const snapshotBusy = paned ? Boolean(thread?.busy) : Boolean(activeSnapshot.busy);
   const running = snapshotBusy;
   const canSteer = paned ? Boolean(thread?.canSteer) : Boolean(activeSnapshot.canSteer);
@@ -1056,9 +1053,7 @@ export function ThreadPane({
           {!hasTurns && (
             <div className="composer-welcome">
               <GolemLogo size={96} />
-              <h1 className="composer-heading">
-                {workspaceName ? `New Session on ${workspaceName}` : 'New Session'}
-              </h1>
+              <h1 className="composer-heading">{workspaceName ? `New Session on ${workspaceName}` : 'New Session'}</h1>
             </div>
           )}
           {error && (
