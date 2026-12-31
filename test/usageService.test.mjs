@@ -6,7 +6,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { parseRateTable } from '../src/engine/usage/pricing.mjs';
 import { RATES_TTL_MS, USAGE_RATES_URL, loadUsageRates } from '../src/main/usage/rates.mjs';
-import { scanOpenCodeUsageInWorker } from '../src/main/usage/scan.mjs';
 import { UsageService } from '../src/main/usage/service.mjs';
 
 const DAY_MS = 86_400_000;
@@ -331,7 +330,7 @@ test('UsageService caches limits, shares concurrent reads, refreshes, and degrad
   assert.deepEqual((await undefinedReader.limits()).providers[1], notConnected);
 });
 
-test('scanOpenCodeUsageInWorker scans a temp OpenCode database off the main thread', async (t) => {
+test('UsageService scans OpenCode and Codex history and attributes same-model usage separately', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'golem-usage-worker-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const db = new DatabaseSync(join(dir, 'opencode.db'));
@@ -366,12 +365,57 @@ test('scanOpenCodeUsageInWorker scans a temp OpenCode database off the main thre
   );
   db.close();
 
-  const result = await scanOpenCodeUsageInWorker({ roots: [dir], sinceMs: 0 });
-  const records = result.files.flatMap((file) => file.records);
-  assert.equal(result.error, false);
-  assert.equal(result.missing, false);
-  assert.equal(records.length, 1);
-  assert.equal(records[0].model, 'worker-model');
-  assert.equal(records[0].totals.uncachedInputTokens, 12);
-  assert.equal(records[0].totals.outputTokens, 4);
+  const timestampMs = 1780000000000;
+  const timestamp = new Date(timestampMs).toISOString();
+  const codexPath = join(dir, 'rollout.jsonl');
+  const rollout = [
+    { type: 'session_meta', payload: { id: 's1' } },
+    { type: 'turn_context', payload: { model: 'worker-model' } },
+    {
+      type: 'token_usage_record',
+      payload: { response_id: 'response-1', usage: { input_tokens: 20, cached_input_tokens: 5, output_tokens: 8 } },
+    },
+  ];
+  writeFileSync(codexPath, rollout.map((line) => JSON.stringify({ timestamp, ...line })).join('\n'));
+  const options = {
+    codexRoots: [dir],
+    now: () => timestampMs,
+    timeZone: 'UTC',
+    loadRates: async () => ({
+      table: parseRateTable({
+        'worker-model': {
+          input_cost_per_token: 0.001,
+          cache_read_input_token_cost: 0.0001,
+          output_cost_per_token: 0.002,
+        },
+      }),
+    }),
+  };
+
+  const summary = await new UsageService({ ...options, roots: [dir] }).summary();
+  assert.equal(summary.error, false);
+  assert.equal(summary.missing, false);
+  assert.equal(summary.records, 2);
+  assert.equal(summary.sessions, 2);
+  assert.equal(summary.totals.totalTokens, 45);
+  assert.ok(Math.abs(summary.costUsd - 0.0516) < 1e-10);
+  assert.deepEqual(
+    summary.providers.map(({ provider, totalTokens }) => [provider, totalTokens]),
+    [
+      ['codex', 28],
+      ['opencode', 17],
+    ],
+  );
+  assert.deepEqual(
+    summary.models.map(({ provider, model }) => [provider, model]),
+    [
+      ['codex', 'worker-model'],
+      ['opencode', 'worker-model'],
+    ],
+  );
+
+  const codexOnly = await new UsageService({ ...options, roots: [] }).summary();
+  assert.equal(codexOnly.missing, false);
+  assert.equal(codexOnly.records, 1);
+  assert.equal(codexOnly.providers[0].provider, 'codex');
 });

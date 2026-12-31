@@ -144,6 +144,7 @@ test('catalog merges models and isolates provider failure snapshots', async () =
       driver: 'two',
       displayName: 'Two',
       version: null,
+      enabled: true,
       status: 'error',
       error: 'not signed in',
       models: [],
@@ -153,9 +154,11 @@ test('catalog merges models and isolates provider failure snapshots', async () =
   assert.throws(() => new ProviderRegistry([one, makeInstance({ instanceId: 'one' })]), /duplicate provider instance/i);
 });
 
-test('catalog throws the first error when every provider fails', async () => {
+test('catalog returns errors when every provider fails', async () => {
   const registry = new ProviderRegistry([makeInstance({ instanceId: 'one', catalogError: new Error('missing cli') })]);
-  await assert.rejects(registry.catalog({ directory: '/w' }), /missing cli/);
+  const result = await registry.catalog({ directory: '/w' });
+  assert.deepEqual(result.models, []);
+  assert.equal(result.providers[0].error, 'missing cli');
 });
 
 test('events and operations route only to the requested provider instance', async () => {

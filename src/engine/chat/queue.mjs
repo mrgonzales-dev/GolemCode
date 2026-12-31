@@ -96,11 +96,11 @@ export function reorderQueued(chat, id, beforeId, chatId) {
 
 export function scheduleDrain(chat, chatRecord = chat.activeRecord()) {
   if (!chatRecord || chat.closing || chatRecord.queueHeld || !chatRecord.queue?.length) return;
-  if (chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) return;
+  if (chat.workflow?.locked(chatRecord.id) || chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) return;
   if (chat.queueEdit?.chatId === chatRecord.id) return;
   queueMicrotask(() => {
     if (!chatRecord || chat.closing || chatRecord.queueHeld || !chatRecord.queue?.length) return;
-    if (chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) return;
+    if (chat.workflow?.locked(chatRecord.id) || chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) return;
     if (chat.queueEdit?.chatId === chatRecord.id) return;
     void drainQueue(chat, chatRecord);
   });
@@ -112,6 +112,7 @@ export async function drainQueue(chat, chatRecord = chat.activeRecord()) {
     !chatRecord ||
     chat.closing ||
     chat.draining.has(chatRecord.id) ||
+    chat.workflow?.locked(chatRecord.id) ||
     chat.runs?.get(chatRecord.id) ||
     chat.resumePendingFor(chatRecord) ||
     chat.readOnlyRecords
@@ -119,6 +120,7 @@ export async function drainQueue(chat, chatRecord = chat.activeRecord()) {
     return;
   }
   if (!chatRecord.queue?.length || chatRecord.queueHeld) return;
+  if (chat.isProviderDisabled?.(chatRecord.queue[0].selection)) return;
   if (chat.queueEdit?.chatId === chatRecord.id) return;
   chat.draining.add(chatRecord.id);
   try {
@@ -146,6 +148,7 @@ export async function sendQueuedNow(chat, id, chatId) {
   const chatRecord = chatId ? chat.targetRecord(chatId) : chat.activeRecord();
   const index = chatRecord.queue.findIndex((item) => item.id === id);
   if (index === -1) throw new Error('Queued message is unavailable.');
+  if (chat.workflow?.locked(chatRecord.id)) throw new Error('Wait for the workflow to finish.');
   if (chat.queueEdit?.chatId === chatRecord.id) throw new Error('Finish editing the queued message first.');
   if (chat.resumePendingFor(chatRecord)) {
     throw new Error('Wait for the current operation to finish before sending this message.');
@@ -247,9 +250,10 @@ export async function steerMessage(chat, run, prepared, { promoted = false } = {
 export async function sendMessage(chat, { text, attachments = [], model, mode = 'auto', chatId }) {
   const target = chat.targetRecord(chatId);
   const run = chat.runs.get(target.id);
-  if (run || chat.resumePendingFor(target)) {
+  const workflowLocked = chat.workflow?.locked(target.id);
+  if (run || workflowLocked || chat.resumePendingFor(target)) {
     const prepared = chat.resolveMessage({ text, attachments, model });
-    if (run && mode === 'steer' && chat.steerable(target)) return steerMessage(chat, run, prepared);
+    if (!workflowLocked && run && mode === 'steer' && chat.steerable(target)) return steerMessage(chat, run, prepared);
     const item = enqueuePrepared(chat, prepared, target);
     return { queued: true, id: item.id };
   }

@@ -1,3 +1,4 @@
+import { ProviderSettings } from './components/settings/ProviderSettings.jsx';
 import { defaultBrowserState } from '../shared/browser.js';
 import { findPane, firstPaneId } from '../shared/workspaceLayout.js';
 import { BrowserPanel } from './components/BrowserPanel.jsx';
@@ -487,6 +488,13 @@ export function App() {
                 />
               );
             }
+            if (section === 'providers') {
+              return <ProviderSettings snapshot={state}
+                onRefresh={() => api.refresh()}
+                onSetEnabled={(input) => api.setProviderEnabled(input)}
+                onSetDefault={(value) => api.setNewThreadDefault(value)}
+              />;
+            }
             if (section === 'about') return <AboutSettings />;
             if (section === 'voice') return <VoiceSettings />;
             return null;
@@ -620,6 +628,7 @@ export function App() {
           handoffAgentId={handoffAgentId}
           threadId={thread?.id ?? null}
           threadTitle={thread?.title ?? ''}
+          workflowStatus={state.workflows?.[thread?.id]}
           summary={thread?.summary ?? ''}
           summaryUpdated={thread?.summaryUpdated ?? null}
           summaryRegenerating={Boolean(state.summaryRegenerating)}

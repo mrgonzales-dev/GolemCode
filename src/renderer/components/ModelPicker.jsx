@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Search } from 'lucide-react';
-import { PROVIDER_LABELS, providerGroup } from '../lib/providers.js';
+import { groupModelPickerProviders, modelPickerGroup } from '../lib/providers.js';
 import { ProviderIcon } from './ProviderIcon.jsx';
 
 export function modelKey(model) {
@@ -18,22 +18,6 @@ const EFFORT_LABELS = {
   max: 'Max',
 };
 const effortLabel = (id) => EFFORT_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
-
-const groupOf = (model) => model.driver ?? model.instanceId ?? providerGroup(model.providerID);
-
-function groupProviders(models) {
-  const groups = new Map();
-  for (const model of models) {
-    const key = groupOf(model);
-    let group = groups.get(key);
-    if (!group) {
-      group = { key, label: PROVIDER_LABELS[key] ?? model.providerName ?? key, models: [] };
-      groups.set(key, group);
-    }
-    group.models.push(model);
-  }
-  return [...groups.values()];
-}
 
 const normalize = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
@@ -160,10 +144,11 @@ export function ModelPicker({
   const popover = useRef(null);
   const focusEffortPending = useRef(false);
 
-  const groups = useMemo(() => groupProviders(models), [models]);
+  const groups = useMemo(() => groupModelPickerProviders(models), [models]);
   const labelByGroup = useMemo(() => new Map(groups.map((group) => [group.key, group.label])), [groups]);
-  const labelFor = (model) => labelByGroup.get(groupOf(model)) ?? model.providerName ?? groupOf(model);
-  const selectedGroup = selected ? groupOf(selected) : groups[0]?.key;
+  const labelFor = (model) =>
+    labelByGroup.get(modelPickerGroup(model)) ?? model.providerName ?? modelPickerGroup(model);
+  const selectedGroup = selected ? modelPickerGroup(selected) : groups[0]?.key;
   const railSelection = rail && groups.some((group) => group.key === rail) ? rail : selectedGroup;
   const isSearching = query.trim().length > 0;
   const showRail = !isSearching && groups.length > 0;
@@ -173,7 +158,7 @@ export function ModelPicker({
       return rankModels(
         models,
         query,
-        (model) => labelByGroup.get(groupOf(model)) ?? model.providerName ?? groupOf(model),
+        (model) => labelByGroup.get(modelPickerGroup(model)) ?? model.providerName ?? modelPickerGroup(model),
       );
     }
     return groups.find((group) => group.key === railSelection)?.models ?? [];
@@ -400,7 +385,7 @@ export function ModelPicker({
           setOpen(true);
         }}
       >
-        {selected && <ProviderIcon group={groupOf(selected)} label={labelFor(selected)} size={16} />}
+        {selected && <ProviderIcon group={modelPickerGroup(selected)} label={labelFor(selected)} size={16} />}
         <span className="picker-name">{selected?.name ?? 'Model'}</span>
         {effortSuffix && <span className="picker-variant">{effortSuffix}</span>}
       </button>
@@ -492,7 +477,7 @@ export function ModelPicker({
                           onMouseMove={() => setActive(index)}
                           onClick={() => pickModel(model)}
                         >
-                          <ProviderIcon group={groupOf(model)} label={labelFor(model)} size={16} />
+                          <ProviderIcon group={modelPickerGroup(model)} label={labelFor(model)} size={16} />
                           <span className="model-name">{model.name}</span>
                           {isSelected && <Check size={14} aria-hidden="true" />}
                         </div>

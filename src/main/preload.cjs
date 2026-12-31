@@ -9,6 +9,12 @@ const call = async (name, value) => {
 contextBridge.exposeInMainWorld('golem', {
   snapshot: () => call('chat:snapshot'),
   refresh: () => call('chat:refresh'),
+  workflow: {
+    get: (id) => call('workflow:get', id),
+    save: (input) => call('workflow:save', input),
+    start: (input) => call('workflow:start', input),
+    action: (input) => call('workflow:action', input),
+  },
   send: (input) => call('chat:send', input),
   removeQueued: (id, chatId) => call('chat:queue-remove', { id, chatId }),
   editQueued: (id, input, chatId) => call('chat:queue-edit', { id, ...input, chatId }),
@@ -18,6 +24,8 @@ contextBridge.exposeInMainWorld('golem', {
   cancelQueuedEdit: (chatId) => call('chat:queue-edit-cancel', { chatId }),
   compact: (selection, chatId) => call('chat:compact', { selection, chatId }),
   backgroundCompaction: (enabled) => call('chat:background-compaction', enabled),
+  setProviderEnabled: (input) => call('chat:provider-enabled', input),
+  setNewThreadDefault: (value) => call('chat:new-thread-default', value),
   setFollowUpBehavior: (value) => call('chat:follow-up-behavior', value),
   agentPoke: (input) => call('chat:agent-poke', input),
   stop: (chatId) => call('chat:stop', { chatId }),
@@ -73,6 +81,7 @@ contextBridge.exposeInMainWorld('golem', {
     open: (id) => call('projects:open', id),
   },
   workspace: {
+    bindBrowserTab: (input) => call('workspace:browser-bind', input),
     updateBrowser: (patch) => call('workspace:browser-update', patch),
     newBrowserTab: (input) => call('workspace:browser-tab-new', input),
     activateBrowserTab: (tabId) => call('workspace:browser-tab-activate', tabId),

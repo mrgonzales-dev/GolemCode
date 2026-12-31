@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matchSlashCommands, parseSlashCommand, parseSpawnCommand } from '../src/renderer/lib/slashCommands.js';
+import {
+  matchSlashCommands,
+  parseSlashCommand,
+  parseSpawnCommand,
+  parseWorkflowCommand,
+} from '../src/renderer/lib/slashCommands.js';
 
 test('slash commands recognize only a complete built-in command', () => {
   assert.equal(parseSlashCommand(' /MoDeL \n'), 'model');
@@ -15,7 +20,7 @@ test('slash commands recognize only a complete built-in command', () => {
 test('the menu filters command names without taking over paths or prose', () => {
   assert.deepEqual(
     matchSlashCommands('/').map(({ id }) => id),
-    ['model', 'clear', 'stop', 'compact', 'spawn'],
+    ['model', 'clear', 'stop', 'compact', 'workflow', 'spawn'],
   );
   assert.deepEqual(
     matchSlashCommands('/Co').map(({ id }) => id),
@@ -42,4 +47,11 @@ test('spawn appears in the command menu and parses its query argument', () => {
   assert.equal(parseSpawnCommand('/model'), null);
   assert.equal(parseSpawnCommand('/spawnx thing'), null);
   assert.equal(parseSpawnCommand('/spawn-agent thing'), null);
+});
+
+test('Workflow parses a task while preserving its case and line breaks', () => {
+  assert.deepEqual(parseWorkflowCommand('/Workflow Check logs\nThen report'), { query: 'Check logs\nThen report' });
+  assert.deepEqual(parseWorkflowCommand('/workflow'), { query: '' });
+  assert.equal(parseWorkflowCommand('Use /workflow later'), null);
+  assert.equal(parseWorkflowCommand('/workflow-old test'), null);
 });

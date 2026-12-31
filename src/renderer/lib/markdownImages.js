@@ -30,13 +30,21 @@ function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
-export function prepareMarkdown(text) {
+export function prepareMarkdown(text, { htmlVisuals = false } = {}) {
   const images = [];
   const mermaids = [];
+  const visuals = [];
   const parser = new Marked({ gfm: true });
   parser.use({
     renderer: {
-      code({ text: source, lang }) {
+      code({ text: source, lang, raw }) {
+        if (htmlVisuals && lang?.trim() === 'html-render' && source.trim() && source.length <= 256 * 1024) {
+          const opener = raw.match(/^ {0,3}(`{3,}|~{3,})html-render[^\S\n]*\n/)?.[1];
+          if (opener && new RegExp('\\n {0,3}' + opener[0] + '{' + opener.length + ',}[ \t]*$').test(raw.trimEnd())) {
+            visuals.push(source);
+            return '';
+          }
+        }
         if (typeof lang !== 'string' || lang.trim().toLowerCase() !== 'mermaid') return false;
         const index = mermaids.length;
         mermaids.push({ index, source });
@@ -53,5 +61,5 @@ export function prepareMarkdown(text) {
     },
   });
   const html = parser.parse(String(text ?? ''));
-  return { html: typeof html === 'string' ? html : '', images, mermaids };
+  return { html: typeof html === 'string' ? html : '', images, mermaids, visuals };
 }

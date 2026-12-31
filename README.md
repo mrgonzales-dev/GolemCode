@@ -23,7 +23,7 @@ npm ci
 npm start
 ```
 
-Select your provider and model in the composer. The Usage view in the sidebar footer shows OpenCode Go and Codex (ChatGPT plan) limits, plus OpenCode token history and cost estimates.
+Select your provider and model in the composer. The Usage view in the sidebar footer shows OpenCode Go and Codex (ChatGPT plan) limits, plus token history and cost estimates for both providers. Codex cost uses standard API rates, which are separate from ChatGPT subscription billing.
 
 ## Development
 

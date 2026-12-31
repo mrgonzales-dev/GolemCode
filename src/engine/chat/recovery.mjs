@@ -94,6 +94,7 @@ export function prepareRecoveryOnInit(chat) {
   for (const chatRecord of chat.records) normalizeRecord(chat, chatRecord);
   for (const agent of chat.agents) normalizeRecord(chat, agent);
   const arm = (chatRecord) => {
+    if (chatRecord && !chatRecord.parentId && chat.workflow?.recover(chatRecord)) return;
     const latestTurn = chatRecord?.turns?.at(-1);
     if (latestTurn?.status !== 'interrupted') return;
     if (!chatRecord.queueHeld) {
@@ -152,7 +153,7 @@ export function interruptForClose(chat) {
 }
 
 export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
-  if (chat.closing || chat.readOnlyRecords || chat.runs.get(chatRecord.id) || !chat.resumePendingFor(chatRecord)) {
+  if (chat.closing || chat.readOnlyRecords || chat.workflow?.locked(chatRecord.id) || chat.runs.get(chatRecord.id) || !chat.resumePendingFor(chatRecord)) {
     return { resumed: false };
   }
   const turn = chatRecord?.turns?.at(-1);
@@ -173,6 +174,7 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
   }
   hydrateProviderThreads(chatRecord);
   const providerThread = activeProviderThread(chatRecord);
+  if (chat.isProviderDisabled?.(providerThread ?? chatRecord.selection)) return { resumed: false };
   const nativeThreadId = providerThread?.nativeThreadId ?? chatRecord.session;
   if (!nativeThreadId) {
     dropPending();

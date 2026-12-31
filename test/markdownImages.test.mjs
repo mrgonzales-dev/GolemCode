@@ -63,3 +63,23 @@ test('prepareMarkdown does not collect raw HTML image tags', () => {
   assert.deepEqual(images, [{ index: 0, path: '/work/a.png', alt: 'Local' }]);
   assert.match(html, /<img src="\/etc\/passwd">/);
 });
+
+test('only completed, opt-in html-render fences publish assistant visuals', () => {
+  const source = '<style>p { color: red; }</style><p>Chart</p>';
+  const markdown = 'Before\n\n```html-render\n' + source + '\n```\n\nAfter';
+  assert.equal(prepareMarkdown(markdown).visuals.length, 0);
+  const published = prepareMarkdown(markdown, { htmlVisuals: true });
+  assert.deepEqual(published.visuals, [source]);
+  assert.match(published.html, /Before/);
+  assert.match(published.html, /After/);
+  assert.doesNotMatch(published.html, /Chart/);
+  for (const fence of [
+    '```html\n' + source + '\n```',
+    '```html-render\n' + source,
+    '```html-render\n' + 'x'.repeat(256 * 1024 + 1) + '\n```',
+  ]) {
+    const result = prepareMarkdown(fence, { htmlVisuals: true });
+    assert.deepEqual(result.visuals, []);
+    assert.match(result.html, /<pre>/);
+  }
+});

@@ -28,7 +28,6 @@ export function codexCapabilities(overrides = {}) {
     cancelSteer: false,
     backgroundCompaction: false,
     forkBeforeTurn: false,
-    mcp: false,
     ...overrides,
   });
 }

@@ -298,13 +298,34 @@
   width: 14px;
   height: 14px;
   color: inherit;
-  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 15px;
-  font-weight: 400;
   line-height: 1;
-  letter-spacing: 0;
-  font-variant-ligatures: none;
   user-select: none;
+}
+.braille-spinner-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 2px);
+  grid-template-rows: repeat(4, 2px);
+  gap: 2px;
+}
+.braille-dot {
+  border-radius: 50%;
+  background: currentColor;
+}
+.braille-dot-off {
+  visibility: hidden;
+}
+.braille-dot-head {
+  background: #80f5ff;
+  animation: braille-head-shimmer 0.68s ease-in-out infinite;
+}
+@keyframes braille-head-shimmer {
+  0%,
+  100% {
+    background-color: #80f5ff;
+  }
+  50% {
+    background-color: #eac4ff;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -346,4 +367,14 @@
   .turn-fold-chevron {
     transition: none;
   }
+}
+
+.thread-html-visual {
+  display: block;
+  width: 100%;
+  height: clamp(16rem, 45vh, 36rem);
+  box-sizing: border-box;
+  border: 1px solid #535353;
+  border-radius: 12px;
+  margin-block: 0.5rem;
 }

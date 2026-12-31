@@ -89,16 +89,18 @@
 }
 .workspace-pane-glyph {
   flex: none;
-  width: 14px;
-  height: 16px;
+  width: 26px;
+  height: 26px;
   display: inline-grid;
   place-items: center;
   color: var(--soft);
   font-size: 12px;
   line-height: 1;
 }
-.workspace-pane-glyph .braille-spinner {
-  font-size: 11px;
+.workspace-pane-sphere {
+  display: block;
+  width: 26px;
+  height: 26px;
 }
 .workspace-status-dot {
   width: 6px;
@@ -240,8 +242,18 @@
   width: calc(100% - 24px);
   padding: 16px 0 18px;
 }
-.workspace-split .workspace-pane .composer-welcome {
-  margin-bottom: 24px;
+.workspace-pane-empty-footer {
+  position: relative;
+  flex-shrink: 0;
+}
+.workspace-pane-welcome {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: 12px;
+}
+.workspace-pane-welcome .composer-welcome {
+  margin: 0;
 }
 .workspace-pane .composer-welcome > img {
   width: 72px;

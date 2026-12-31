@@ -76,6 +76,10 @@ export function applyRunEvent(chat, run, event) {
     }
     if (type === 'text.completed' && typeof data.text === 'string') item.text = data.text;
     else if (type === 'text.delta' && typeof data.delta === 'string') item.text += data.delta;
+    if (run.workflowTurnId) {
+      if (type === 'text.completed' && typeof data.text === 'string') run.workflowFinalTextId = item.id;
+      else if (run.workflowFinalTextId === item.id) run.workflowFinalTextId = null;
+    }
     if (type === 'text.completed' && run.accepted) chat.persistItem(run.turn, item);
   } else if (type === 'reasoning.delta' || type === 'reasoning.completed') {
     if (typeof data.reasoningId !== 'string' || !data.reasoningId) return;

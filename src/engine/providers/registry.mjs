@@ -9,6 +9,7 @@ function unavailableError() {
 export class ProviderRegistry {
   constructor(instances = []) {
     this.instances = new Map();
+    this.activeForks = 0;
     for (const instance of instances) {
       const instanceId = instance?.instanceId;
       if (typeof instanceId !== 'string' || !instanceId.trim()) {
@@ -36,11 +37,15 @@ export class ProviderRegistry {
     }));
   }
 
-  async catalog({ directory } = {}) {
+  async catalog({ directory, disabledInstanceIds = new Set() } = {}) {
     const entries = [...this.instances.values()];
-    const errors = [];
     const snapshots = await Promise.all(
       entries.map(async (instance) => {
+        if (disabledInstanceIds.has(instance.instanceId)) {
+          const { instanceId, driver, displayName, capabilities } = instance;
+          return { instanceId, driver, displayName, capabilities, enabled: false,
+            status: 'disabled', version: null, error: null, models: [] };
+        }
         try {
           const snapshot = await instance.catalog({ directory });
           const models = (snapshot?.models ?? []).map((model) => ({
@@ -53,18 +58,19 @@ export class ProviderRegistry {
             driver: snapshot?.driver ?? instance.driver,
             displayName: snapshot?.displayName ?? instance.displayName,
             version: snapshot?.version ?? null,
+            enabled: true,
             status: 'ready',
             error: null,
             models,
             capabilities: snapshot?.capabilities ?? instance.capabilities,
           };
         } catch (error) {
-          errors.push(error);
           return {
             instanceId: instance.instanceId,
             driver: instance.driver,
             displayName: instance.displayName,
             version: null,
+            enabled: true,
             status: 'error',
             error: error?.message ?? String(error),
             models: [],
@@ -73,12 +79,6 @@ export class ProviderRegistry {
         }
       }),
     );
-    if (entries.length > 0 && !snapshots.some((snapshot) => snapshot.status === 'ready')) {
-      const firstError = errors[0];
-      throw firstError === undefined
-        ? providerError(PROVIDER_ERROR_CODES.UNSUPPORTED, 'No provider is available.')
-        : firstError;
-    }
     return {
       models: snapshots.flatMap((snapshot) => snapshot.models),
       providers: snapshots,
@@ -129,8 +129,13 @@ export class ProviderRegistry {
     return this.route('respond', input);
   }
 
-  forkThread(input = {}) {
-    return this.route('forkThread', input);
+  async forkThread(input = {}) {
+    this.activeForks += 1;
+    try {
+      return await this.route('forkThread', input);
+    } finally {
+      this.activeForks -= 1;
+    }
   }
 
   removeThread(input = {}) {

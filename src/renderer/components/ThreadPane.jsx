@@ -1,3 +1,4 @@
+import { WorkflowButton } from './WorkflowDialog.jsx';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { findPane } from '../../shared/workspaceLayout.js';
 import {
@@ -17,9 +18,11 @@ import {
 import { ComposerAttachments } from './Attachments.jsx';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './ComposerVoice.jsx';
-import { GolemLogo } from './GolemLogo.jsx';
+import { ThreadSplashLogo } from './ThreadSplashLogo.jsx';
 import { IconButton } from './IconButton.jsx';
-import { ModelPicker, modelKey } from './ModelPicker.jsx';
+import { selectionInstanceId } from '../../engine/providers/contracts.mjs';
+import { resolveNewThreadModel } from '../lib/newThreadModel.js';
+import { ModelPicker } from './ModelPicker.jsx';
 import { QueuedMessages } from './QueuedMessages.jsx';
 import { QuestionPanel } from './QuestionPanel.jsx';
 import { SlashCommandMenu } from './SlashCommandMenu.jsx';
@@ -36,7 +39,7 @@ import {
   setQuestionCustomAnswer,
   toggleQuestionOption,
 } from '../lib/pendingUserInput.js';
-import { matchSlashCommands, parseSlashCommand, parseSpawnCommand } from '../lib/slashCommands.js';
+import { matchSlashCommands, parseSlashCommand, parseSpawnCommand, parseWorkflowCommand } from '../lib/slashCommands.js';
 import { clearDraft, readDraft, writeDraft } from '../lib/threadDrafts.js';
 import { dictationSubmitCopy, dictationSubmitMode } from '../lib/voiceUi.js';
 
@@ -141,25 +144,28 @@ export function ThreadPane({
 
   const activeSnapshot = snapshot ?? {};
   const viewingAgent = focused && Boolean(activeSnapshot.activeAgent);
-  const selection = placeholder ? (placeholderSelection?.model ?? null) : thread?.selection;
+  const agents = paned ? thread?.agents : activeSnapshot.agents;
+  const workingAgentCount = viewingAgent ? 0 : (agents?.filter((agent) => agent.busy).length ?? 0);
   const models = activeSnapshot.models ?? [];
-  const selected =
-    models.find((model) => selection && modelKey(model) === modelKey(selection)) ??
-    models.find((model) => model.isDefault) ??
-    models[0];
-  const variant = placeholder
-    ? (placeholderSelection?.variant ?? '')
-    : selected &&
-        selection &&
-        modelKey(selected) === modelKey(selection) &&
-        selected.variants.includes(selection.variant)
-      ? selection.variant
-      : '';
+  const isNewThread = placeholder || (focused && !viewingAgent &&
+    activeSnapshot.drafts?.some((draft) => draft.id === thread?.id));
+  const selection = placeholder
+    ? placeholderSelection && { ...placeholderSelection.model, variant: placeholderSelection.variant }
+    : thread?.selection;
+  const selectionDisabled = selection && activeSnapshot.providers?.some(
+    (provider) => provider.instanceId === selectionInstanceId(selection) && provider.enabled === false,
+  );
+  const { model: selected, variant } = resolveNewThreadModel(
+    selectionDisabled ? [] : models,
+    selection ?? (isNewThread ? activeSnapshot.newThreadDefault : null),
+  );
   const snapshotBusy = paned ? Boolean(thread?.busy) : Boolean(activeSnapshot.busy);
-  const running = snapshotBusy;
-  const canSteer = paned ? Boolean(thread?.canSteer) : Boolean(activeSnapshot.canSteer);
+  const workflowPhase = viewingAgent ? null : activeSnapshot.workflows?.[thread?.id]?.phase;
+  const workflowBusy = ['authoring', 'ready', 'running', 'review', 'failed', 'interrupted', 'stopping'].includes(workflowPhase);
+  const running = snapshotBusy || workflowBusy;
+  const canSteer = !workflowBusy && (paned ? Boolean(thread?.canSteer) : Boolean(activeSnapshot.canSteer));
   if (!snapshotBusy && stopping) setStopping(false);
-  const busy = snapshotBusy || sending;
+  const busy = running || sending;
   const compaction = paned
     ? thread?.compactionState?.status === 'completed'
       ? null
@@ -238,7 +244,8 @@ export function ThreadPane({
     (commandPalette || (!commandDismissed && commandMatches.length > 0));
   const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
   const spawnCommand = parseSpawnCommand(text);
-  const inlineCommand = placeholder ? null : spawnCommand ? 'spawn' : parseSlashCommand(text);
+  const workflowCommand = parseWorkflowCommand(text);
+  const inlineCommand = placeholder ? null : workflowCommand ? 'workflow' : spawnCommand ? 'spawn' : parseSlashCommand(text);
   const primaryAction = resolveComposerDispatch({
     running,
     canSteer,
@@ -383,7 +390,7 @@ export function ThreadPane({
   useEffect(() => {
     if (!focused) return undefined;
     const onKeyDown = (event) => {
-      if (event.target instanceof Element && event.target.closest('.settings-dialog, .usage-dialog, .changes-dialog'))
+      if (event.target instanceof Element && event.target.closest('.settings-dialog, .usage-dialog, .changes-dialog, .workflow-dialog'))
         return;
       if (
         !(event.target instanceof Element) ||
@@ -698,6 +705,10 @@ export function ThreadPane({
     const draftText = options.snapshot?.text ?? text;
     const draftAttachments = options.snapshot?.attachments ?? attachments;
     if (placeholder) {
+      if (parseWorkflowCommand(draftText)) {
+        reportError('Open a thread before running /workflow.');
+        return;
+      }
       if (!selected || sending || (!draftText.trim() && !draftAttachments.length)) return;
       setSending(true);
       clearError();
@@ -729,7 +740,7 @@ export function ThreadPane({
     const route = composerSubmitRoute({
       questionActive,
       editingQueued: editingQueuedId !== null,
-      inlineCommand,
+      inlineCommand: parseWorkflowCommand(draftText) ? 'workflow' : inlineCommand,
       spawnMode: spawnActive,
     });
     if (route === 'question') {
@@ -741,7 +752,7 @@ export function ThreadPane({
       return;
     }
     if (route === 'command') {
-      await executeCommand(inlineCommand, false);
+      await executeCommand(inlineCommand, false, draftText, draftAttachments);
       return;
     }
     if (draftText.trim() === '/') {
@@ -799,6 +810,7 @@ export function ThreadPane({
   function commandUnavailable(id) {
     if (id === 'stop') return !busy ? 'No operation is running.' : stopping ? 'Stopping…' : '';
     if (id === 'spawn') return viewingAgent ? 'Spawn new agents from the main thread.' : '';
+    if (id === 'workflow' && (placeholder || viewingAgent)) return 'Open a root thread to run Workflow.';
     if (id === 'clear') return '';
     if (busy) return 'Stop the current operation first.';
     if (id === 'compact' && !thread?.session) return 'Send a message before compacting.';
@@ -812,7 +824,39 @@ export function ThreadPane({
     if (restoreFocus) editor.current?.focus();
   }
 
-  async function executeCommand(id, palette) {
+  async function executeCommand(id, palette, submittedText = text, submittedAttachments = attachments) {
+    if (id === 'workflow') {
+      const chatId = targetId ?? thread?.id;
+      if (!chatId || viewingAgent) {
+        reportError('Open a root thread to run Workflow.');
+        return;
+      }
+      const command = parseWorkflowCommand(submittedText);
+      if (palette || !command?.query) {
+        dismissCommands();
+        draft('/workflow ', submittedAttachments);
+        requestAnimationFrame(() => editor.current?.focus());
+        return;
+      }
+      if (!selected || sending) {
+        if (!selected) reportError('Choose an available model.');
+        return;
+      }
+      setSending(true);
+      clearError();
+      try {
+        await api.workflow.start({
+          chatId, prompt: command.query, attachments: submittedAttachments, model: { id: selected.id, providerID: selected.providerID, instanceId: selected.instanceId, variant },
+        });
+        draft('', []);
+        dismissCommands();
+      } catch (failure) {
+        reportError(failure.message);
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     if (id === 'spawn') {
       if (viewingAgent) {
         reportError('Spawn new agents from the main thread.');
@@ -974,6 +1018,15 @@ export function ThreadPane({
     };
   }
 
+  const welcome = !hasTurns && (
+    <div className="composer-welcome">
+      <ThreadSplashLogo />
+      <h1 className="composer-heading">
+        {workspaceName ? `New Session on ${workspaceName}` : 'New Session'}
+      </h1>
+    </div>
+  );
+
   return (
     <>
       <main className="main" style={{ '--composer-space': `${composerSpace}px` }}>
@@ -1014,6 +1067,7 @@ export function ThreadPane({
             setCurrentTurn(atEnd ? turns.length - 1 : Math.max(0, firstVisible));
           }}
         >
+          {!focused && !hasTurns && <div className="workspace-pane-welcome">{welcome}</div>}
           {thread?.turns?.length > 0 && (
             <section className="thread" aria-label="Conversation">
               {thread.turns.map((turn) => (
@@ -1051,16 +1105,9 @@ export function ThreadPane({
         )}
       </main>
 
-      <footer className="footer" ref={footer}>
+      <footer className={`footer${!focused && !hasTurns ? ' workspace-pane-empty-footer' : ''}`} ref={footer}>
         <div className="composer-region">
-          {!hasTurns && (
-            <div className="composer-welcome">
-              <GolemLogo size={96} />
-              <h1 className="composer-heading">
-                {workspaceName ? `New Session on ${workspaceName}` : 'New Session'}
-              </h1>
-            </div>
-          )}
+          {focused && welcome}
           {error && (
             <div className="notice" role="alert">
               <CircleAlert size={15} />
@@ -1091,8 +1138,9 @@ export function ThreadPane({
             <div className="notice" role="status">
               <CircleAlert size={15} />
               <span>
-                No models available. Connect OpenCode with <code>opencode</code> → <code>/connect</code>, or sign in to
-                Codex with <code>codex login</code>.
+                {activeSnapshot.providers?.length && activeSnapshot.providers.every((provider) => provider.enabled === false)
+                  ? 'Enable a provider in Settings.'
+                  : 'No models available. Check Settings → Providers for connection details.'}
               </span>
               <button className="notice-action" type="button" onClick={() => void run(() => api.refresh())}>
                 Refresh
@@ -1146,6 +1194,17 @@ export function ThreadPane({
               onDismiss={dismissQuestion}
             />
           )}
+          <div role="status">
+            {workingAgentCount > 0 && (
+              <div className="composer-agent-activity">
+                <Bot size={14} aria-hidden="true" />
+                <span>
+                  {workingAgentCount} {workingAgentCount === 1 ? 'agent' : 'agents'} working
+                </span>
+                <BrailleSpinner />
+              </div>
+            )}
+          </div>
           <form
             ref={composer}
             className={'composer' + (dragging && !questionActive ? ' dragging' : '')}
@@ -1293,6 +1352,9 @@ export function ThreadPane({
                 >
                   <Bot size={16} />
                 </IconButton>
+              )}
+              {!placeholder && !viewingAgent && thread?.id && (
+                <WorkflowButton key={thread.id} chatId={thread.id} status={activeSnapshot.workflows?.[thread.id]} iconOnly />
               )}
               <div className="toolbar-spacer"></div>
               <ModelPicker

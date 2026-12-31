@@ -11,7 +11,7 @@ const CROSS_PROVIDER =
 
 export async function compact(chat, model, chatId) {
   const chatRecord = chatId ? chat.targetRecord(chatId) : chat.activeRecord();
-  if (chat.runs.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) {
+  if (chat.workflow?.locked(chatRecord.id) || chat.runs.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) {
     throw new Error('Stop the current operation first.');
   }
   hydrateProviderThreads(chatRecord);

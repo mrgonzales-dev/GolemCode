@@ -50,6 +50,17 @@ function steerError(error) {
   return boundedError(error, 'Codex could not steer this turn.');
 }
 
+function threadMcpConfig(server) {
+  if (!server) return {};
+  return {
+    config: {
+      mcp_servers: {
+        [server.name]: { url: server.url, http_headers: server.headers },
+      },
+    },
+  };
+}
+
 export class CodexProvider {
   constructor({ binary, args, env, cwd, instanceId = 'codex', driver = 'codex', displayName = 'Codex', rpc } = {}) {
     this.binary = binary;
@@ -187,7 +198,7 @@ export class CodexProvider {
           });
         }
       }
-      if (turnEvent) this.emitEvent(turnEvent);
+      if (turnEvent) this.emitEvent(turnId ? { ...turnEvent, providerTurnId: turnId } : turnEvent);
       return;
     }
 
@@ -212,7 +223,8 @@ export class CodexProvider {
       nativeThreadId,
       compaction,
     });
-    for (const event of events) this.emitEvent(event);
+    const turnId = typeof params.turnId === 'string' ? params.turnId : null;
+    for (const event of events) this.emitEvent(turnId ? { ...event, providerTurnId: turnId } : event);
   }
 
   resolveServerRequest(params) {
@@ -435,7 +447,7 @@ export class CodexProvider {
     return { close: () => this.listeners.delete(listener) };
   }
 
-  async openThread({ threadId, nativeThreadId, directory, selection, permission } = {}) {
+  async openThread({ threadId, nativeThreadId, directory, selection, permission, mcpServer } = {}) {
     await this.start();
     if (typeof nativeThreadId === 'string' && nativeThreadId) {
       this.registerThread(threadId, nativeThreadId);
@@ -452,6 +464,7 @@ export class CodexProvider {
           approvalPolicy: policy.approvalPolicy,
           approvalsReviewer: policy.approvalsReviewer,
           sandbox: policy.sandbox,
+          ...threadMcpConfig(mcpServer),
         },
         { timeout: 30_000 },
       );
@@ -465,7 +478,7 @@ export class CodexProvider {
     return { nativeThreadId: nativeId };
   }
 
-  async startTurn({ threadId, nativeThreadId, selection, permission, message } = {}) {
+  async startTurn({ threadId, nativeThreadId, selection, permission, message, mcpServer } = {}) {
     await this.start();
     if (typeof nativeThreadId !== 'string' || !nativeThreadId) {
       throw providerError(PROVIDER_ERROR_CODES.NOT_FOUND, 'Codex could not find this thread.');
@@ -484,6 +497,7 @@ export class CodexProvider {
             approvalPolicy: policy.approvalPolicy,
             approvalsReviewer: policy.approvalsReviewer,
             sandbox: policy.sandbox,
+            ...threadMcpConfig(mcpServer),
           },
           { timeout: 30_000 },
         );

@@ -1,5 +1,6 @@
 export const SETTINGS_SECTIONS = Object.freeze([
   Object.freeze({ id: 'general', label: 'General' }),
+  Object.freeze({ id: 'providers', label: 'Providers' }),
   Object.freeze({ id: 'voice', label: 'Voice' }),
   Object.freeze({ id: 'about', label: 'About' }),
 ]);

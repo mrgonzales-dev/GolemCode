@@ -11,7 +11,7 @@ function readyProviderVersion(providers, instanceId) {
   return typeof provider?.version === 'string' && provider.version ? provider.version : null;
 }
 
-export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsage, trustedUrl }) {
+export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsage, browser, trustedUrl }) {
   const handle = (name, action) => {
     ipcMain.handle(name, async (event, value) => {
       if (event.sender !== getWindow()?.webContents || event.senderFrame?.url !== trustedUrl) {
@@ -32,6 +32,10 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
     getAdapter().close();
     return chat.refresh();
   });
+  handle('workflow:get', (id) => getChat().workflow.view(id));
+  handle('workflow:save', ({ chatId, ...input }) => getChat().workflow.save(chatId, input));
+  handle('workflow:start', (input) => getChat().workflow.start(input));
+  handle('workflow:action', (input) => getChat().workflow.action(input));
   handle('chat:send', (input) => getChat().send(input));
   handle('chat:queue-remove', (input) => getChat().removeQueued(input?.id, input?.chatId));
   handle('chat:queue-edit', (input) => getChat().editQueued(input?.id, input, input?.chatId));
@@ -41,6 +45,8 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('chat:queue-edit-cancel', (input) => getChat().cancelQueuedEdit(input?.chatId));
   handle('chat:compact', (input) => getChat().compact(input?.selection, input?.chatId));
   handle('chat:background-compaction', (enabled) => getChat().setBackgroundCompaction(enabled));
+  handle('chat:provider-enabled', (input) => getChat().setProviderEnabled(input));
+  handle('chat:new-thread-default', (value) => getChat().setNewThreadDefault(value));
   handle('chat:follow-up-behavior', (value) => getChat().setFollowUpBehavior(value));
   handle('chat:agent-poke', (input) => getChat().setAgentPoke(input));
   handle('chat:stop', (input) => getChat().stop(input?.chatId));
@@ -85,6 +91,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
     return result;
   });
   handle('projects:open', (id) => getChat().openProject(id));
+  handle('workspace:browser-bind', (input) => browser.bind(input));
   handle('workspace:browser-update', (input) => getChat().updateBrowser(input));
   handle('workspace:browser-tab-new', (input) => getChat().newBrowserTab(input));
   handle('workspace:browser-tab-activate', (tabId) => getChat().activateBrowserTab(tabId));

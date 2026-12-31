@@ -6,11 +6,9 @@ import { test } from 'node:test';
 import { createChatHarness } from './helpers/providerHarness.mjs';
 import { RUNTIME_INSTRUCTIONS, withRuntimeInstructions } from '../src/engine/chat/runtimeInstructions.mjs';
 
-const EXPECTED_INSTRUCTIONS =
-  '<runtime_info>\nYou can embed images in your reply using Markdown image syntax with an absolute file path inside the project, for example ![screenshot](/absolute/path/screenshot.png). Only PNG, JPEG, GIF, and WebP images up to 10 MB inside the project are shown.\n</runtime_info>';
-
-test('runtime instructions tell agents how to embed workspace images', () => {
-  assert.equal(RUNTIME_INSTRUCTIONS, EXPECTED_INSTRUCTIONS);
+test('runtime instructions tell agents how to embed workspace images and static HTML visuals', () => {
+  assert.match(RUNTIME_INSTRUCTIONS, /html-render/);
+  assert.match(RUNTIME_INSTRUCTIONS, /HTML and CSS/);
   assert.match(RUNTIME_INSTRUCTIONS, /<runtime_info>/);
   assert.match(RUNTIME_INSTRUCTIONS, /Markdown image syntax/);
   assert.match(RUNTIME_INSTRUCTIONS, /!\[screenshot\]\(\/absolute\/path\/screenshot\.png\)/);

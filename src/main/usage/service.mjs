@@ -1,23 +1,25 @@
 import { readOpenCodeGoUsageLimits } from '../../engine/providers/opencode/limits.mjs';
 import { USAGE_PERIODS, normalizeUsageDays, summarizeUsage } from '../../engine/usage/summary.mjs';
 import { loadUsageRates } from './rates.mjs';
-import { scanOpenCodeUsageInWorker } from './scan.mjs';
+import { scanUsageInWorker } from './scan.mjs';
 
 const DAY_MS = 86_400_000;
 
 export class UsageService {
   constructor({
     roots,
+    codexRoots = [],
     ratesPath,
     now = () => Date.now(),
     timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    scan = scanOpenCodeUsageInWorker,
+    scan = scanUsageInWorker,
     loadRates = () => loadUsageRates({ path: ratesPath, now }),
     readLimits = () => readOpenCodeGoUsageLimits({ env: process.env }),
     readCodexLimits = null,
     cacheTtlMs = 30_000,
   }) {
     this.roots = roots;
+    this.codexRoots = codexRoots;
     this.ratesPath = ratesPath;
     this.now = now;
     this.timeZone = timeZone;
@@ -89,7 +91,7 @@ export class UsageService {
     const sinceMs = this.now() - (Math.max(...USAGE_PERIODS) + 1) * DAY_MS;
     this.pending = (async () => {
       try {
-        const result = await this.scan({ roots: this.roots, sinceMs });
+        const result = await this.scan({ roots: this.roots, codexRoots: this.codexRoots, sinceMs });
         this.cache = { scannedAt: this.now(), result };
         return result;
       } finally {

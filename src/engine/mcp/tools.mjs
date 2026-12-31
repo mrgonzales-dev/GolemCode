@@ -1,3 +1,6 @@
+import { registerWorkflowTools } from './workflow.mjs';
+import { registerBrowserTools } from './browser.mjs';
+
 const rootScope = (scope) => scope.role === 'root' && scope.conversationId === scope.rootChatId;
 
 const agentIdSchema = {
@@ -46,9 +49,10 @@ function requireAgentId(args = {}) {
   return args.agentId.trim();
 }
 
-export function registerMcpTools(mcp, { chat } = {}) {
+export function registerMcpTools(mcp, { chat, browser } = {}) {
   if (!mcp || typeof mcp.registerTool !== 'function') throw new Error('MCP service is required.');
   if (!chat || typeof chat.requestThreadSummaryUpdate !== 'function') throw new Error('Chat is required.');
+  if (chat.workflow) registerWorkflowTools(mcp, chat.workflow);
   mcp.registerTool({
     name: 'update_thread_summary',
     description:
@@ -145,5 +149,6 @@ export function registerMcpTools(mcp, { chat } = {}) {
       return chat.removeAgentForRoot({ parentId: scope.rootChatId, agentId });
     },
   });
+  if (browser) registerBrowserTools(mcp, chat, browser);
   return mcp;
 }

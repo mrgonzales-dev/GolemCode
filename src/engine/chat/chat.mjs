@@ -1,9 +1,11 @@
+import { Workflow } from './workflow.mjs';
 import { randomUUID } from 'node:crypto';
 import { existsSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   PROVIDER_ERROR_CODES,
   isProviderError,
+  modelKey,
   providerCapabilities as defaultProviderCapabilities,
   selectionInstanceId,
 } from '../providers/contracts.mjs';
@@ -97,10 +99,19 @@ export { MAX_FILE_BYTES, MAX_FILES, prepareAttachments } from './attachments.mjs
 export { PERMISSION_LEVELS, permissionLevel } from './permissions.mjs';
 export { CLOSE_INTERRUPTION, CONTINUATION_PROMPT, MAX_AUTO_RESUMES } from './recovery.mjs';
 
+function validNewThreadDefault(value) {
+  return Boolean(
+    value &&
+      ['instanceId', 'providerID', 'id'].every((key) => typeof value[key] === 'string' && value[key].trim()) &&
+      typeof value.variant === 'string',
+  );
+}
+
 export class Chat {
   constructor(registry, path, directory, publish = () => {}, mcp = null) {
     this.registry = registry;
     this.mcp = mcp;
+    this.workflow = new Workflow(this);
     this.path = path;
     this.publish = publish;
     this.defaultDirectory = directory;
@@ -119,7 +130,9 @@ export class Chat {
     this.draining = new Set();
     this.selectedAgentId = null;
     this.models = [];
-    this.providers = [];
+    this.providers = this.registry.list?.() ?? [];
+    this.newThreadDefault = null;
+    this.disabledProviderInstances = new Set();
     this.version = null;
     this.connection = 'connecting';
     this.backgroundCompactionEnabled = true;
@@ -302,8 +315,22 @@ export class Chat {
         throw error;
       }
       const data = this.store.load();
+      try {
+        const saved = JSON.parse(this.store.getMeta('disabled_provider_instances') ?? '[]');
+        if (Array.isArray(saved) && saved.every((id) => typeof id === 'string')) {
+          this.disabledProviderInstances = new Set(saved);
+        }
+      } catch {
+        this.disabledProviderInstances = new Set();
+      }
       this.backgroundCompactionEnabled = this.store.getMeta('background_compaction') !== 'off';
       this.registry.configureBackgroundCompaction?.(this.backgroundCompactionEnabled);
+      try {
+        const preference = JSON.parse(this.store.getMeta('new_thread_default') ?? 'null');
+        this.newThreadDefault = validNewThreadDefault(preference) ? preference : null;
+      } catch {
+        this.newThreadDefault = null;
+      }
       const followUp = this.store.getMeta('follow_up_behavior');
       if (followUp === 'steer' || followUp === 'queue') this.followUpBehavior = followUp;
       this.agentPokeEnabled = this.store.getMeta('agent_poke') !== 'off';
@@ -418,6 +445,7 @@ export class Chat {
     const resuming = this.resumePendingFor(active);
     return {
       current: this.current,
+      workflows: this.store?.workflowSummaries() ?? {},
       activeAgent,
       selectedAgentId: activeAgent?.id ?? null,
       agents: agentsForRoot(this, this.current.id).map((agent) => agentSummary(this, agent)),
@@ -428,6 +456,7 @@ export class Chat {
       workspace: { ...workspaceSnapshot(this), browser: browserSnapshot(this), layout: layoutSnapshot(this) },
       models: this.models,
       providers: this.providers,
+      newThreadDefault: this.newThreadDefault,
       version: this.version,
       permissions: PERMISSION_LEVELS,
       connection: this.connection,
@@ -513,6 +542,13 @@ export class Chat {
     } catch {
       this.storageError = 'Could not save chat history to disk.';
     }
+  }
+
+  saveWorkflowThread(record) {
+    this.store.saveChat(record);
+    if (!this.records.includes(record)) this.records = [record, ...this.records];
+    forgetProjectDraft(this, record.id);
+    if (this.current?.id === record.id) this.store.setCurrent(record.id);
   }
 
   persistChat(chat = this.current) {
@@ -730,12 +766,15 @@ export class Chat {
     this.error = undefined;
     this.emit();
     try {
-      const catalog = await this.registry.catalog({ directory });
+      const catalog = await this.registry.catalog({ directory, disabledInstanceIds: this.disabledProviderInstances });
       if (ticket !== this.catalogTicket) return;
       this.models = catalog.models ?? [];
       this.providers = catalog.providers ?? [];
       this.version = this.providers.find((provider) => provider.status === 'ready')?.version ?? null;
-      this.connection = 'ready';
+      const enabledProviders = this.providers.filter((provider) => provider.enabled !== false);
+      const allFailed = enabledProviders.length > 0 && enabledProviders.every((provider) => provider.status === 'error');
+      this.connection = allFailed ? 'offline' : 'ready';
+      this.error = allFailed ? enabledProviders[0].error : undefined;
     } catch (error) {
       if (ticket !== this.catalogTicket) return;
       this.connection = 'offline';
@@ -744,8 +783,9 @@ export class Chat {
     this.emit();
     if (this.connection === 'ready') {
       for (const record of pendingResumeRecords(this)) void this.resumeInterruptedTurn(record);
-      this.scheduleDrain(this.current);
-      for (const agent of this.agents) this.scheduleDrain(agent);
+      for (const record of new Set([this.current, ...this.records, ...this.agents])) {
+        this.scheduleDrain(record);
+      }
       const roots = new Map();
       for (const record of [this.current, ...this.records]) if (record) roots.set(record.id, record);
       for (const root of roots.values()) this.flushAgentInjections(root);
@@ -820,7 +860,45 @@ export class Chat {
     this.emit();
   }
 
+  isProviderDisabled(selection) {
+    return Boolean(selection && this.disabledProviderInstances.has(selectionInstanceId(selection)));
+  }
+
+  assertProviderEnabled(selection) {
+    if (this.isProviderDisabled(selection)) {
+      throw new Error('Enable this provider in Settings or choose another model.');
+    }
+  }
+
+  async setProviderEnabled({ instanceId, enabled } = {}) {
+    const instances = this.registry.list?.() ?? [];
+    if (typeof enabled !== 'boolean' || !instances.some((provider) => provider.instanceId === instanceId)) {
+      throw new Error('Choose a valid provider setting.');
+    }
+    if (enabled === !this.disabledProviderInstances.has(instanceId)) return;
+    if (!enabled && (this.hasActiveRuns() || this.threadUpdates.size || this.registry.activeForks)) {
+      throw new Error('Wait for active provider work to finish before disabling a provider.');
+    }
+    if (!this.store || this.readOnlyRecords) throw new Error('Settings storage is unavailable.');
+    const disabled = new Set(this.disabledProviderInstances);
+    if (enabled) disabled.delete(instanceId);
+    else disabled.add(instanceId);
+
+    this.store.writeMeta('disabled_provider_instances', JSON.stringify([...disabled]));
+    this.disabledProviderInstances = disabled;
+    this.models = this.models.filter((model) => !this.isProviderDisabled(model));
+    this.providers = instances.map((instance) => {
+      const previous = this.providers.find((provider) => provider.instanceId === instance.instanceId);
+      if (disabled.has(instance.instanceId)) {
+        return { ...instance, enabled: false, status: 'disabled', error: null, version: null, models: [] };
+      }
+      return { ...instance, ...(previous?.enabled !== false ? previous : undefined), enabled: true };
+    });
+    await this.refresh();
+  }
+
   resolveModel(input) {
+    if (input?.instanceId) this.assertProviderEnabled(input);
     const requestedInstance = typeof input?.instanceId === 'string' ? input.instanceId : null;
     const entry = this.models.find(
       (model) =>
@@ -828,7 +906,11 @@ export class Chat {
         model.providerID === input?.providerID &&
         (!requestedInstance || selectionInstanceId(model) === requestedInstance),
     );
-    if (!entry) throw new Error('Choose an available model.');
+    if (!entry) {
+      this.assertProviderEnabled(input);
+      throw new Error('Choose an available model.');
+    }
+    this.assertProviderEnabled(entry);
     if (input.variant && !entry.variants.includes(input.variant)) throw new Error('This effort is unavailable.');
     return {
       entry,
@@ -843,7 +925,7 @@ export class Chat {
 
   pick(selection, chatId) {
     const target = chatId ? this.targetRecord(chatId) : this.activeRecord();
-    if (this.runOf(target) || this.resumePendingFor(target)) {
+    if (this.workflow.locked(target.id) || this.runOf(target) || this.resumePendingFor(target)) {
       throw new Error('Stop the running turn before changing models.');
     }
     target.selection = this.resolveModel(selection).selection;
@@ -854,6 +936,7 @@ export class Chat {
   async setPermission(level, chatId) {
     const target = chatId ? this.targetRecord(chatId) : this.activeRecord();
     if (this.resumePendingFor(target)) throw new Error('Stop the running turn before changing permissions.');
+    if (this.workflow.locked(target.id)) throw new Error('Stop the workflow before changing permissions.');
     const normalized = normalizePermissionLevel(level);
     target.permission = normalized;
     hydrateProviderThreads(target);
@@ -861,6 +944,22 @@ export class Chat {
     if (thread) thread.permission = normalized;
     this.error = undefined;
     this.persistChat(target);
+    this.emit();
+  }
+
+  setNewThreadDefault(value) {
+    let preference = null;
+    if (value !== null) {
+      const model = validNewThreadDefault(value) && this.models.find((entry) => modelKey(entry) === modelKey(value));
+      if (!model || (value.variant && !model.variants?.includes(value.variant))) {
+        throw new Error('Choose an available model and reasoning effort.');
+      }
+      const { instanceId, providerID, id, variant } = value;
+      preference = { instanceId, providerID, id, variant };
+    }
+    if (!this.store || this.readOnlyRecords) throw new Error('Settings storage is unavailable.');
+    this.store.writeMeta('new_thread_default', JSON.stringify(preference));
+    this.newThreadDefault = preference;
     this.emit();
   }
 
@@ -967,12 +1066,16 @@ export class Chat {
   }
 
   async startTurn(
-    { entry, selection, prompt, files, names, context, media = [], handoff, injection },
+    { entry, selection, prompt, files, names, context, media = [], handoff, injection, workflowPrompt, workflowTurnId, requireWorkflowMcp },
     chat = this.activeRecord(),
   ) {
     if (this.closing) throw new Error('GolemCode is closing.');
+    if (this.workflow.locked(chat.parentId ?? chat.id) && !this.workflow.authorizedTurn(chat.id, workflowTurnId)) {
+      throw new Error('Wait for the workflow to finish.');
+    }
+    this.assertProviderEnabled(selection);
     const wasHeld = chat.queueHeld;
-    if (chat.queueHeld) {
+    if (chat.queueHeld && !workflowTurnId) {
       chat.queueHeld = false;
       this.persistChat(chat);
     }
@@ -984,7 +1087,7 @@ export class Chat {
     const providerHandoff = switched ? buildProviderHandoff(chat) : null;
     this.persistChat(chat);
     const turn = {
-      id: randomUUID(),
+      id: workflowTurnId ?? randomUUID(),
       text: prompt,
       attachments: names,
       ...(media.length ? { images: media.map(({ id, name, mime }) => ({ id, name, mime })) } : {}),
@@ -1011,6 +1114,9 @@ export class Chat {
       kind: 'prompt',
       chat,
       turn,
+      workflowTurnId,
+      workflowFinalTextId: null,
+      ...(workflowTurnId ? { pendingWorkflowEvents: [] } : {}),
       seen: new Set(),
       steers: new Map(),
       dispatched: false,
@@ -1036,6 +1142,10 @@ export class Chat {
         },
       });
       let nativeThreadId = providerThread.nativeThreadId ?? null;
+      const mcpServer = run.providerCapabilities?.mcp === true ? await this.ensureMcp(chat) : undefined;
+      if (requireWorkflowMcp && !mcpServer) throw new Error('Workflow authoring tools could not be registered.');
+      if (run.lost) throw run.lost;
+      if (run.cancelled) throw new Error('Send stopped.');
       const openNative = async () => {
         const opened = await this.registry.openThread({
           instanceId,
@@ -1044,6 +1154,7 @@ export class Chat {
           directory: chat.directory,
           selection,
           permission,
+          ...(mcpServer ? { mcpServer } : {}),
         });
         if (typeof opened?.nativeThreadId !== 'string' || !opened.nativeThreadId) {
           throw new Error('The provider did not open a session.');
@@ -1056,15 +1167,12 @@ export class Chat {
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
       const userText = withRuntimeInstructions(
-        [handoff, providerHandoff, prompt, context].filter(Boolean).join('\n\n') || 'See attached image.',
+        [handoff, providerHandoff, workflowPrompt ?? prompt, context].filter(Boolean).join('\n\n') || 'See attached image.',
       );
       const runStart = async () => {
         if (run.lost) throw run.lost;
         if (run.cancelled) throw new Error('Send stopped.');
         run.dispatched = true;
-        const mcpServer = run.providerCapabilities?.mcp === true ? await this.ensureMcp(chat) : undefined;
-        if (run.lost) throw run.lost;
-        if (run.cancelled) throw new Error('Send stopped.');
         return await this.registry.startTurn({
           instanceId,
           threadId: chat.id,
@@ -1110,6 +1218,7 @@ export class Chat {
       }
       this.persistChat(chat);
       this.persistTurn(chat, turn, media);
+      for (const event of run.pendingWorkflowEvents ?? []) this.event(run, event);
       if (run.result) this.finish(run, ...run.result);
       else if (run.lost) void this.recover(run);
       else if (run.cancelled) void this.stopRecord(chat).catch(() => {});
@@ -1123,6 +1232,7 @@ export class Chat {
         this.persistChat(chat);
       }
       this.emit();
+      if (workflowTurnId && !this.workflow.locked(chat.id)) this.workflow.release(chat);
       throw error;
     }
   }
@@ -1435,6 +1545,11 @@ export class Chat {
     if (this.compactionOf(run.chat)?.status === 'running') this.setCompaction(run.chat, undefined);
     this.persistChat(run.chat);
     this.persistTurn(run.chat, run.turn);
+    try {
+      this.workflow.finish(run, status, error);
+    } catch (failure) {
+      this.error = failure.message;
+    }
     this.emit();
     this.scheduleDrain(run.chat);
     if (run.chat.parentId) {
@@ -1468,11 +1583,21 @@ export class Chat {
   }
 
   event(run, event) {
+    if (run.workflowTurnId && event?.threadId === run.chat.id && run.dispatched && this.runs.get(run.chat.id) === run) {
+      if (!run.accepted && event.providerTurnId) {
+        run.pendingWorkflowEvents.push(event);
+        return;
+      }
+      if (event.providerTurnId && run.promptMessageId !== event.providerTurnId) return;
+      if (!this.workflow.acceptEvent(event)) return;
+    }
     applyRunEvent(this, run, event);
   }
 
   async stop(chatId) {
-    return this.stopRecord(chatId ? this.targetRecord(chatId) : this.activeRecord());
+    const record = chatId ? this.targetRecord(chatId) : this.activeRecord();
+    if (record && await this.workflow.stop(record)) return;
+    return this.stopRecord(record);
   }
 
   async stopAgent(id) {

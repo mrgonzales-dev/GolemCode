@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { allowedGuestUrl } from '../../shared/browser.js';
 
-export function BrowserTabView({ tab, active, partition, registerWebview, onNavigate, onStatus, onTitle, onFavicon }) {
+export function BrowserTabView({
+  tab,
+  active,
+  partition,
+  projectId,
+  registerWebview,
+  onNavigate,
+  onStatus,
+  onTitle,
+  onFavicon,
+}) {
   const tabId = tab?.id;
   const tabUrl = typeof tab?.url === 'string' ? tab.url : '';
   const hasWebview = Boolean(tabId && tabUrl && partition);
@@ -57,7 +67,18 @@ export function BrowserTabView({ tab, active, partition, registerWebview, onNavi
         return {};
       }
     };
-    const onStart = () => onStatusRef.current?.({ loading: true, error: false });
+    const bind = () => {
+      try {
+        const contentsId = view.getWebContentsId();
+        void window.golem.workspace.bindBrowserTab({ projectId, tabId, contentsId }).catch(() => {});
+      } catch {
+        // The guest has not attached yet.
+      }
+    };
+    const onStart = () => {
+      bind();
+      onStatusRef.current?.({ loading: true, error: false });
+    };
     const onStop = () => onStatusRef.current?.({ loading: false, ...historyStatus() });
     const onNavigateEvent = (event) => {
       if (event?.isMainFrame === false) return;
@@ -68,7 +89,10 @@ export function BrowserTabView({ tab, active, partition, registerWebview, onNavi
       lastReportedUrlRef.current = next;
       onNavigateRef.current?.(next);
     };
-    const onDomReady = () => onStatusRef.current?.(historyStatus());
+    const onDomReady = () => {
+      onStatusRef.current?.(historyStatus());
+      bind();
+    };
     const onFail = (event) => {
       if (!event?.isMainFrame || event?.errorCode === -3) return;
       onStatusRef.current?.({ loading: false, error: true });
@@ -76,6 +100,7 @@ export function BrowserTabView({ tab, active, partition, registerWebview, onNavi
     const onPageTitle = (event) => onTitleRef.current?.(String(event?.title ?? ''));
     const onPageFavicon = (event) => onFaviconRef.current?.(Array.isArray(event?.favicons) ? event.favicons : []);
 
+    bind();
     view.addEventListener('did-start-loading', onStart);
     view.addEventListener('did-stop-loading', onStop);
     view.addEventListener('did-navigate', onNavigateEvent);
@@ -95,7 +120,7 @@ export function BrowserTabView({ tab, active, partition, registerWebview, onNavi
       view.removeEventListener('page-title-updated', onPageTitle);
       view.removeEventListener('page-favicon-updated', onPageFavicon);
     };
-  }, [hasWebview, tabId]);
+  }, [hasWebview, projectId, tabId]);
 
   if (!hasWebview) return null;
 
