@@ -163,3 +163,68 @@ test('switching back to the first provider creates a third thread with handoff',
   assert.equal(activeProviderThread(chat.current).id, chat.current.turns[2].providerThreadId);
   assert.match(dir, /golemcode-provider-switch-/);
 });
+
+test('provider toggles persist and block stale selections while retaining the saved default', async (t) => {
+  const { chat, dir, codex } = await setup(t);
+  const selection = { instanceId: 'codex', providerID: 'codex', id: codexModel.id, variant: '' };
+  chat.setNewThreadDefault(selection);
+  await chat.setProviderEnabled({ instanceId: 'codex', enabled: false });
+  assert.equal(chat.snapshot().providers.find(({ instanceId }) => instanceId === 'codex').status, 'disabled');
+  assert.deepEqual(chat.snapshot().newThreadDefault, selection);
+  await assert.rejects(chat.send({ text: 'stale', model: selection }), /enable this provider/i);
+  assert.equal(codex.calls.startTurn.length, 0);
+  await chat.setProviderEnabled({ instanceId: 'opencode', enabled: false });
+  assert.deepEqual(chat.snapshot().models, []);
+  assert.equal(chat.snapshot().connection, 'ready');
+  chat.close();
+
+  const reopened = new Chat(chat.registry, join(dir, 'chats.db'), dir);
+  try {
+    await reopened.init();
+    await reopened.refresh();
+    assert.equal(reopened.snapshot().providers.every(({ enabled }) => enabled === false), true);
+    await reopened.setProviderEnabled({ instanceId: 'codex', enabled: true });
+    assert.deepEqual(reopened.snapshot().newThreadDefault, selection);
+    assert.deepEqual(reopened.snapshot().models.map(({ id }) => id), [codexModel.id]);
+  } finally {
+    reopened.close();
+  }
+});
+
+test('a disabled provider preserves queued work until re-enabled', async (t) => {
+  const { chat, opencode, codex } = await setup(t);
+  await chat.send({ text: 'first', model: opencodeModel });
+  await assert.rejects(chat.setProviderEnabled({ instanceId: 'codex', enabled: false }), /active provider work/);
+  chat.summaryAutoAttempts.add(chat.current.turns[0].id);
+  await chat.send({ text: 'queued request', model: codexModel, mode: 'queue' });
+  const [queued] = chat.current.queue;
+  opencode.emit('turn.completed', { status: 'completed' });
+  await chat.setProviderEnabled({ instanceId: 'codex', enabled: false });
+  await assert.rejects(chat.sendQueuedNow(queued.id), /enable this provider/i);
+  assert.deepEqual(chat.current.queue, [queued]);
+  assert.equal(codex.calls.startTurn.length, 0);
+  await chat.setProviderEnabled({ instanceId: 'codex', enabled: true });
+  await settleUntil(() => codex.calls.startTurn.length > 0);
+  assert.equal(codex.calls.startTurn.length, 1);
+  assert.match(codex.calls.startTurn[0].message.text, /queued request/);
+  assert.deepEqual(chat.current.queue, []);
+});
+
+test('failed setting writes and stale catalog responses cannot change the published toggle', async (t) => {
+  const { chat, codex } = await setup(t);
+  const writeMeta = chat.store.writeMeta;
+  chat.store.writeMeta = () => { throw new Error('disk error'); };
+  await assert.rejects(chat.setProviderEnabled({ instanceId: 'codex', enabled: false }), /disk error/);
+  chat.store.writeMeta = writeMeta;
+  assert.equal(chat.snapshot().providers.find(({ instanceId }) => instanceId === 'codex').enabled, true);
+
+  const catalog = await codex.provider.catalog({});
+  let resolveCatalog;
+  codex.provider.catalog = () => new Promise((resolve) => { resolveCatalog = resolve; });
+  const stale = chat.refresh();
+  await chat.setProviderEnabled({ instanceId: 'codex', enabled: false });
+  resolveCatalog(catalog);
+  await stale;
+  assert.equal(chat.snapshot().providers.find(({ instanceId }) => instanceId === 'codex').status, 'disabled');
+  assert.equal(chat.snapshot().models.some(({ instanceId }) => instanceId === 'codex'), false);
+});

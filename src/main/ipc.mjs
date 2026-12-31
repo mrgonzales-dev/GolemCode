@@ -41,6 +41,7 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('chat:queue-edit-cancel', (input) => getChat().cancelQueuedEdit(input?.chatId));
   handle('chat:compact', (input) => getChat().compact(input?.selection, input?.chatId));
   handle('chat:background-compaction', (enabled) => getChat().setBackgroundCompaction(enabled));
+  handle('chat:provider-enabled', (input) => getChat().setProviderEnabled(input));
   handle('chat:new-thread-default', (value) => getChat().setNewThreadDefault(value));
   handle('chat:follow-up-behavior', (value) => getChat().setFollowUpBehavior(value));
   handle('chat:agent-poke', (input) => getChat().setAgentPoke(input));

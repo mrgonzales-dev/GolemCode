@@ -173,6 +173,7 @@ export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
   }
   hydrateProviderThreads(chatRecord);
   const providerThread = activeProviderThread(chatRecord);
+  if (chat.isProviderDisabled?.(providerThread ?? chatRecord.selection)) return { resumed: false };
   const nativeThreadId = providerThread?.nativeThreadId ?? chatRecord.session;
   if (!nativeThreadId) {
     dropPending();

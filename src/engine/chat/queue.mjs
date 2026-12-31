@@ -119,6 +119,7 @@ export async function drainQueue(chat, chatRecord = chat.activeRecord()) {
     return;
   }
   if (!chatRecord.queue?.length || chatRecord.queueHeld) return;
+  if (chat.isProviderDisabled?.(chatRecord.queue[0].selection)) return;
   if (chat.queueEdit?.chatId === chatRecord.id) return;
   chat.draining.add(chatRecord.id);
   try {

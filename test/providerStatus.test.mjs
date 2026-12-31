@@ -86,3 +86,17 @@ test('ready Codex snapshot exposes version, models, and capabilities without acc
   assert.equal(codexStatus.capabilities.mcp, false);
   assert.equal(JSON.stringify(codexStatus).includes('@'), false);
 });
+
+test('disabled providers stay visible without requesting their catalogs', async () => {
+  const opencode = readyOpenCode();
+  let calls = 0;
+  const codex = createProviderHarness({ instanceId: 'codex' });
+  codex.provider.catalog = async () => { calls++; return { models: [] }; };
+  const registry = new ProviderRegistry([opencode.provider, codex.provider]);
+  const result = await registry.catalog({ disabledInstanceIds: new Set(['codex']) });
+  assert.equal(calls, 0);
+  assert.deepEqual(result.models.map(({ id }) => id), ['opencode-go']);
+  assert.deepEqual(result.providers.map(({ enabled, status }) => [enabled, status]), [
+    [true, 'ready'], [false, 'disabled'],
+  ]);
+});

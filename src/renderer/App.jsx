@@ -493,6 +493,7 @@ export function App() {
                 <ProviderSettings
                   snapshot={state}
                   onRefresh={() => api.refresh()}
+                  onSetEnabled={(input) => api.setProviderEnabled(input)}
                   onSetDefault={(value) => api.setNewThreadDefault(value)}
                 />
               );

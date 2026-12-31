@@ -255,6 +255,7 @@ export function buildLiveHandoff(run) {
 export function resolveHandoffModel(chat, root, agent) {
   for (const candidate of [root?.selection, agent?.selection]) {
     if (!candidate) continue;
+    chat.assertProviderEnabled?.(candidate);
     try {
       return chat.resolveModel(candidate);
     } catch {

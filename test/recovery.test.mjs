@@ -585,3 +585,24 @@ test('offline refresh keeps pending recovery until a ready refresh succeeds', as
   await settleUntil(() => chat.snapshot().current.turns[0].status === 'completed');
   chat.close();
 });
+
+test('recovery waits for a disabled provider without spending an attempt', async (t) => {
+  const { dir, path } = await startInterruptedTurn(t);
+  const store = new Store(path);
+  store.writeMeta('disabled_provider_instances', '["opencode"]');
+  store.close();
+
+  const { chat, calls } = openHarness(path, dir);
+  t.after(() => chat.close());
+  await chat.init();
+  await chat.refresh();
+  assert.equal(calls.startTurn.length, 0);
+  const turn = chat.current.turns.at(-1);
+  assert.equal(turn.status, 'interrupted');
+  assert.equal(turn.resumeAttempts, 0);
+
+  await chat.setProviderEnabled({ instanceId: 'opencode', enabled: true });
+  await settleUntil(() => calls.startTurn.length > 0);
+  assert.equal(calls.startTurn.length, 1);
+  assert.equal(calls.startTurn[0].nativeThreadId, 'native');
+});

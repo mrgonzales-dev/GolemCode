@@ -144,6 +144,7 @@ test('catalog merges models and isolates provider failure snapshots', async () =
       driver: 'two',
       displayName: 'Two',
       version: null,
+      enabled: true,
       status: 'error',
       error: 'not signed in',
       models: [],

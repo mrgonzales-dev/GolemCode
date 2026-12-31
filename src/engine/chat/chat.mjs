@@ -101,8 +101,8 @@ export { CLOSE_INTERRUPTION, CONTINUATION_PROMPT, MAX_AUTO_RESUMES } from './rec
 function validNewThreadDefault(value) {
   return Boolean(
     value &&
-    ['instanceId', 'providerID', 'id'].every((key) => typeof value[key] === 'string' && value[key].trim()) &&
-    typeof value.variant === 'string',
+      ['instanceId', 'providerID', 'id'].every((key) => typeof value[key] === 'string' && value[key].trim()) &&
+      typeof value.variant === 'string',
   );
 }
 
@@ -130,6 +130,7 @@ export class Chat {
     this.models = [];
     this.providers = this.registry.list?.() ?? [];
     this.newThreadDefault = null;
+    this.disabledProviderInstances = new Set();
     this.version = null;
     this.connection = 'connecting';
     this.backgroundCompactionEnabled = true;
@@ -312,6 +313,14 @@ export class Chat {
         throw error;
       }
       const data = this.store.load();
+      try {
+        const saved = JSON.parse(this.store.getMeta('disabled_provider_instances') ?? '[]');
+        if (Array.isArray(saved) && saved.every((id) => typeof id === 'string')) {
+          this.disabledProviderInstances = new Set(saved);
+        }
+      } catch {
+        this.disabledProviderInstances = new Set();
+      }
       this.backgroundCompactionEnabled = this.store.getMeta('background_compaction') !== 'off';
       this.registry.configureBackgroundCompaction?.(this.backgroundCompactionEnabled);
       try {
@@ -747,14 +756,15 @@ export class Chat {
     this.error = undefined;
     this.emit();
     try {
-      const catalog = await this.registry.catalog({ directory });
+      const catalog = await this.registry.catalog({ directory, disabledInstanceIds: this.disabledProviderInstances });
       if (ticket !== this.catalogTicket) return;
       this.models = catalog.models ?? [];
       this.providers = catalog.providers ?? [];
       this.version = this.providers.find((provider) => provider.status === 'ready')?.version ?? null;
-      const allFailed = this.providers.length > 0 && this.providers.every((provider) => provider.status === 'error');
+      const enabledProviders = this.providers.filter((provider) => provider.enabled !== false);
+      const allFailed = enabledProviders.length > 0 && enabledProviders.every((provider) => provider.status === 'error');
       this.connection = allFailed ? 'offline' : 'ready';
-      this.error = allFailed ? this.providers[0].error : undefined;
+      this.error = allFailed ? enabledProviders[0].error : undefined;
     } catch (error) {
       if (ticket !== this.catalogTicket) return;
       this.connection = 'offline';
@@ -763,8 +773,9 @@ export class Chat {
     this.emit();
     if (this.connection === 'ready') {
       for (const record of pendingResumeRecords(this)) void this.resumeInterruptedTurn(record);
-      this.scheduleDrain(this.current);
-      for (const agent of this.agents) this.scheduleDrain(agent);
+      for (const record of new Set([this.current, ...this.records, ...this.agents])) {
+        this.scheduleDrain(record);
+      }
       const roots = new Map();
       for (const record of [this.current, ...this.records]) if (record) roots.set(record.id, record);
       for (const root of roots.values()) this.flushAgentInjections(root);
@@ -839,7 +850,45 @@ export class Chat {
     this.emit();
   }
 
+  isProviderDisabled(selection) {
+    return Boolean(selection && this.disabledProviderInstances.has(selectionInstanceId(selection)));
+  }
+
+  assertProviderEnabled(selection) {
+    if (this.isProviderDisabled(selection)) {
+      throw new Error('Enable this provider in Settings or choose another model.');
+    }
+  }
+
+  async setProviderEnabled({ instanceId, enabled } = {}) {
+    const instances = this.registry.list?.() ?? [];
+    if (typeof enabled !== 'boolean' || !instances.some((provider) => provider.instanceId === instanceId)) {
+      throw new Error('Choose a valid provider setting.');
+    }
+    if (enabled === !this.disabledProviderInstances.has(instanceId)) return;
+    if (!enabled && (this.hasActiveRuns() || this.threadUpdates.size || this.registry.activeForks)) {
+      throw new Error('Wait for active provider work to finish before disabling a provider.');
+    }
+    if (!this.store || this.readOnlyRecords) throw new Error('Settings storage is unavailable.');
+    const disabled = new Set(this.disabledProviderInstances);
+    if (enabled) disabled.delete(instanceId);
+    else disabled.add(instanceId);
+
+    this.store.writeMeta('disabled_provider_instances', JSON.stringify([...disabled]));
+    this.disabledProviderInstances = disabled;
+    this.models = this.models.filter((model) => !this.isProviderDisabled(model));
+    this.providers = instances.map((instance) => {
+      const previous = this.providers.find((provider) => provider.instanceId === instance.instanceId);
+      if (disabled.has(instance.instanceId)) {
+        return { ...instance, enabled: false, status: 'disabled', error: null, version: null, models: [] };
+      }
+      return { ...instance, ...(previous?.enabled !== false ? previous : undefined), enabled: true };
+    });
+    await this.refresh();
+  }
+
   resolveModel(input) {
+    if (input?.instanceId) this.assertProviderEnabled(input);
     const requestedInstance = typeof input?.instanceId === 'string' ? input.instanceId : null;
     const entry = this.models.find(
       (model) =>
@@ -847,7 +896,11 @@ export class Chat {
         model.providerID === input?.providerID &&
         (!requestedInstance || selectionInstanceId(model) === requestedInstance),
     );
-    if (!entry) throw new Error('Choose an available model.');
+    if (!entry) {
+      this.assertProviderEnabled(input);
+      throw new Error('Choose an available model.');
+    }
+    this.assertProviderEnabled(entry);
     if (input.variant && !entry.variants.includes(input.variant)) throw new Error('This effort is unavailable.');
     return {
       entry,
@@ -1006,6 +1059,7 @@ export class Chat {
     chat = this.activeRecord(),
   ) {
     if (this.closing) throw new Error('GolemCode is closing.');
+    this.assertProviderEnabled(selection);
     const wasHeld = chat.queueHeld;
     if (chat.queueHeld) {
       chat.queueHeld = false;

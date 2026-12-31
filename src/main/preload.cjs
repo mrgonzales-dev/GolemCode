@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('golem', {
   cancelQueuedEdit: (chatId) => call('chat:queue-edit-cancel', { chatId }),
   compact: (selection, chatId) => call('chat:compact', { selection, chatId }),
   backgroundCompaction: (enabled) => call('chat:background-compaction', enabled),
+  setProviderEnabled: (input) => call('chat:provider-enabled', input),
   setNewThreadDefault: (value) => call('chat:new-thread-default', value),
   setFollowUpBehavior: (value) => call('chat:follow-up-behavior', value),
   agentPoke: (input) => call('chat:agent-poke', input),

@@ -19,6 +19,7 @@ import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './ComposerVoice.jsx';
 import { GolemLogo } from './GolemLogo.jsx';
 import { IconButton } from './IconButton.jsx';
+import { selectionInstanceId } from '../../engine/providers/contracts.mjs';
 import { resolveNewThreadModel } from '../lib/newThreadModel.js';
 import { ModelPicker } from './ModelPicker.jsx';
 import { QueuedMessages } from './QueuedMessages.jsx';
@@ -148,8 +149,11 @@ export function ThreadPane({
   const selection = placeholder
     ? placeholderSelection && { ...placeholderSelection.model, variant: placeholderSelection.variant }
     : thread?.selection;
+  const selectionDisabled = selection && activeSnapshot.providers?.some(
+    (provider) => provider.instanceId === selectionInstanceId(selection) && provider.enabled === false,
+  );
   const { model: selected, variant } = resolveNewThreadModel(
-    models,
+    selectionDisabled ? [] : models,
     selection ?? (isNewThread ? activeSnapshot.newThreadDefault : null),
   );
   const snapshotBusy = paned ? Boolean(thread?.busy) : Boolean(activeSnapshot.busy);
@@ -1086,8 +1090,9 @@ export function ThreadPane({
             <div className="notice" role="status">
               <CircleAlert size={15} />
               <span>
-                No models available. Connect OpenCode with <code>opencode</code> → <code>/connect</code>, or sign in to
-                Codex with <code>codex login</code>.
+                {activeSnapshot.providers?.length && activeSnapshot.providers.every((provider) => provider.enabled === false)
+                  ? 'Enable a provider in Settings.'
+                  : 'No models available. Check Settings → Providers for connection details.'}
               </span>
               <button className="notice-action" type="button" onClick={() => void run(() => api.refresh())}>
                 Refresh

@@ -7,7 +7,7 @@ const SETUP = {
   codex: 'Run codex login to sign in.',
 };
 
-export function ProviderSettings({ snapshot, onRefresh, onSetDefault }) {
+export function ProviderSettings({ snapshot, onRefresh, onSetDefault, onSetEnabled }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const { providers = [], models = [], connection, newThreadDefault } = snapshot;
@@ -41,17 +41,27 @@ export function ProviderSettings({ snapshot, onRefresh, onSetDefault }) {
             <SettingsRow
               key={provider.instanceId}
               label={provider.displayName}
-              description={[provider.error, provider.status !== 'ready' && SETUP[provider.driver]]
-                .filter(Boolean)
-                .join(' ')}
+              description={provider.enabled === false ? '' : [provider.error, provider.status === 'error' && SETUP[provider.driver]].filter(Boolean).join(' ')}
             >
-              <span>
-                {provider.status === 'ready'
-                  ? [provider.version, `${provider.models.length} models`].filter(Boolean).join(' · ')
-                  : provider.status === 'error'
-                    ? 'Unavailable'
-                    : 'Checking…'}
-              </span>
+              <div className="provider-settings-state">
+                <span>
+                  {provider.enabled === false ? 'Disabled' : provider.status === 'ready'
+                    ? [provider.version, `${provider.models.length} models`].filter(Boolean).join(' · ')
+                    : provider.status === 'error' ? 'Unavailable' : 'Checking…'}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label={provider.displayName}
+                  aria-checked={provider.enabled !== false}
+                  className="provider-settings-switch"
+                  disabled={pending}
+                  onClick={() => void run(() => onSetEnabled({
+                    instanceId: provider.instanceId,
+                    enabled: provider.enabled === false,
+                  }))}
+                />
+              </div>
             </SettingsRow>
           ))}
           <SettingsRow label="Model catalog">
