@@ -13,6 +13,7 @@ import {
   insertPane,
   listPaneIds,
   mapPaneThread,
+  normalizePaneSelection,
   normalizeProjectLayout,
   removePane,
   replacePane,
@@ -117,4 +118,61 @@ test('insert, remove, replace, map and ratio helpers do not mutate input', () =>
   assert.equal(updateSplitRatio(root, 's1', 0.25).ratio, 0.25);
   assert.equal(updateSplitRatio(root, 'nope', 0.25), null);
   assert.equal(insertPane(root, 'nope', createPane(null, 'x'), 'horizontal'), null);
+});
+
+test('normalizePaneSelection keeps only a valid selection reference', () => {
+  assert.deepEqual(
+    normalizePaneSelection({
+      instanceId: 'opencode',
+      providerID: 'test',
+      id: 'demo',
+      variant: 'high',
+      extra: 1,
+    }),
+    { instanceId: 'opencode', providerID: 'test', id: 'demo', variant: 'high' },
+  );
+  assert.deepEqual(normalizePaneSelection({ providerID: 'test', id: 'demo' }), {
+    providerID: 'test',
+    id: 'demo',
+  });
+  assert.deepEqual(normalizePaneSelection({ id: 'demo', variant: 3 }), { id: 'demo' });
+  assert.equal(normalizePaneSelection(null), null);
+  assert.equal(normalizePaneSelection({}), null);
+  assert.equal(normalizePaneSelection({ id: '' }), null);
+  assert.equal(normalizePaneSelection('demo'), null);
+});
+
+test('normalizeProjectLayout preserves placeholder selection and drops thread-pane selection', () => {
+  const raw = {
+    version: 2,
+    focusedPaneId: 'p1',
+    layout: createSplit(
+      { type: 'pane', id: 'p1', threadId: null, selection: { id: 'm1', providerID: 'p', variant: 'high' } },
+      { type: 'pane', id: 'p2', threadId: 'a', selection: { id: 'stale', providerID: 'p' } },
+      { id: 's1' },
+    ),
+  };
+  const normalized = normalizeProjectLayout(raw, { validThreadIds: ['a'] });
+  assert.deepEqual(findPane(normalized.layout, 'p1').selection, {
+    id: 'm1',
+    providerID: 'p',
+    variant: 'high',
+  });
+  assert.equal(findPane(normalized.layout, 'p2').selection, undefined);
+
+  const malformed = normalizeProjectLayout(
+    {
+      version: 2,
+      focusedPaneId: 'p',
+      layout: { type: 'pane', id: 'p', threadId: null, selection: { variant: 'high' } },
+    },
+    { validThreadIds: [] },
+  );
+  assert.equal(findPane(malformed.layout, 'p').selection, undefined);
+});
+
+test('mapPaneThread drops the placeholder selection when binding a thread', () => {
+  const root = { ...createPane(null, 'p1'), selection: { id: 'm', providerID: 'p' } };
+  const bound = mapPaneThread(root, 'p1', 'thread-1');
+  assert.deepEqual(bound, { type: 'pane', id: 'p1', threadId: 'thread-1' });
 });

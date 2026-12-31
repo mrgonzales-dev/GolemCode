@@ -121,7 +121,7 @@ export function removePane(root, paneId) {
 }
 
 export function mapPaneThread(root, paneId, threadId) {
-  return updatePane(root, paneId, (pane) => ({ ...pane, threadId }));
+  return updatePane(root, paneId, (pane) => ({ type: 'pane', id: pane.id, threadId }));
 }
 
 export function replacePane(root, paneId, replacement) {
@@ -149,6 +149,16 @@ function isPlainObject(value) {
   return proto === Object.prototype || proto === null;
 }
 
+export function normalizePaneSelection(value) {
+  if (!isPlainObject(value)) return null;
+  if (typeof value.id !== 'string' || value.id.length === 0) return null;
+  const selection = { id: value.id };
+  for (const key of ['instanceId', 'providerID', 'variant']) {
+    if (typeof value[key] === 'string' && value[key].length > 0) selection[key] = value[key];
+  }
+  return selection;
+}
+
 function normalizeNode(raw, ctx) {
   if (!isPlainObject(raw)) return null;
   if (raw.type === 'pane') return normalizePane(raw, ctx);
@@ -164,8 +174,14 @@ function normalizePane(raw, ctx) {
     if (!ctx.validThreadIds.has(threadId) || ctx.seenThreadIds.has(threadId)) return null;
   }
   ctx.seenIds.add(id);
-  if (threadId !== null) ctx.seenThreadIds.add(threadId);
-  return { type: 'pane', id, threadId };
+  if (threadId !== null) {
+    ctx.seenThreadIds.add(threadId);
+    return { type: 'pane', id, threadId };
+  }
+  const pane = { type: 'pane', id, threadId: null };
+  const selection = normalizePaneSelection(raw.selection);
+  if (selection) pane.selection = selection;
+  return pane;
 }
 
 function normalizeSplit(raw, ctx) {
