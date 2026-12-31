@@ -17,7 +17,7 @@ import {
 import { ComposerAttachments } from './Attachments.jsx';
 import { BrailleSpinner } from './BrailleSpinner.jsx';
 import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './ComposerVoice.jsx';
-import { GolemLogo } from './GolemLogo.jsx';
+import { ThreadSplashLogo } from './ThreadSplashLogo.jsx';
 import { IconButton } from './IconButton.jsx';
 import { selectionInstanceId } from '../../engine/providers/contracts.mjs';
 import { resolveNewThreadModel } from '../lib/newThreadModel.js';
@@ -1058,7 +1058,7 @@ export function ThreadPane({
         <div className="composer-region">
           {!hasTurns && (
             <div className="composer-welcome">
-              <GolemLogo size={96} />
+              <ThreadSplashLogo />
               <h1 className="composer-heading">{workspaceName ? `New Session on ${workspaceName}` : 'New Session'}</h1>
             </div>
           )}
