@@ -338,6 +338,7 @@ export function WorkspacePane({
           mode="pane"
           targetId={thread?.id ?? null}
           paneId={pane.id}
+          paneSelection={pane.selection ?? null}
           project={project}
           draftKey={thread?.id ?? pane.id}
           drafts={drafts}

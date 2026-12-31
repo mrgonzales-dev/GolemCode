@@ -147,6 +147,9 @@ export function registerIpc({ getWindow, getChat, getAdapter, getSpeech, getUsag
   handle('workspace:pane-focus', (paneId) => getChat().focusWorkspacePane(paneId));
   handle('workspace:thread-open', (threadId) => getChat().openWorkspaceThread(threadId));
   handle('workspace:pane-split', (input) => getChat().splitWorkspacePane(input?.paneId ?? input?.id, input?.direction));
+  handle('workspace:pane-selection', (input) =>
+    getChat().setWorkspacePaneSelection(input?.paneId ?? input?.id, input?.selection),
+  );
   handle('workspace:thread-new', () => getChat().newThreadPane());
   handle('workspace:pane-close', (paneId) => getChat().closeWorkspacePane(paneId));
   handle('workspace:pane-reset', (paneId) => getChat().resetWorkspacePane(paneId));

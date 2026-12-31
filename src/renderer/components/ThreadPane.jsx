@@ -23,7 +23,7 @@ import { ComposerDictationPill, ComposerVoice, VoiceNotice } from './ComposerVoi
 import { ThreadSplashLogo } from './icons/ThreadSplashLogo.jsx';
 import { IconButton } from './IconButton.jsx';
 import { selectionInstanceId } from '../../engine/providers/contracts.mjs';
-import { resolveNewThreadModel } from '../lib/newThreadModel.js';
+import { resolveNewThreadModel, selectionInput } from '../lib/newThreadModel.js';
 import { ModelPicker } from './ModelPicker.jsx';
 import { QueuedMessages } from './QueuedMessages.jsx';
 import { QuestionPanel } from './QuestionPanel.jsx';
@@ -68,6 +68,7 @@ export function ThreadPane({
   mode = 'focused',
   targetId = null,
   paneId = null,
+  paneSelection = null,
   project = null,
   draftKey = null,
   drafts,
@@ -117,7 +118,6 @@ export function ThreadPane({
   const [commandActive, setCommandActive] = useState(0);
   const [commandDismissed, setCommandDismissed] = useState(false);
   const [, setQuestionDraftVersion] = useState(0);
-  const [placeholderSelection, setPlaceholderSelection] = useState(null);
   const answeringRef = useRef(false);
   const queuedEditDraft = useRef(null);
   const queuedEditTarget = useRef(null);
@@ -160,9 +160,7 @@ export function ThreadPane({
   const models = activeSnapshot.models ?? [];
   const isNewThread =
     placeholder || (focused && !viewingAgent && activeSnapshot.drafts?.some((draft) => draft.id === thread?.id));
-  const selection = placeholder
-    ? placeholderSelection && { ...placeholderSelection.model, variant: placeholderSelection.variant }
-    : thread?.selection;
+  const selection = placeholder ? paneSelection : thread?.selection;
   const selectionDisabled =
     selection &&
     activeSnapshot.providers?.some(
@@ -1492,7 +1490,8 @@ export function ThreadPane({
                 disabled={busy || !models.length || editingQueuedId !== null || questionActive || voice.sendPending}
                 onPick={(model, effort) => {
                   if (placeholder) {
-                    setPlaceholderSelection({ model, variant: effort });
+                    const input = selectionInput(model, effort);
+                    if (input) void run(() => api.workspace.setPaneSelection(paneId, input));
                     return;
                   }
                   void run(() =>
