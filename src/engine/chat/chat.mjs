@@ -102,8 +102,8 @@ export { CLOSE_INTERRUPTION, CONTINUATION_PROMPT, MAX_AUTO_RESUMES } from './rec
 function validNewThreadDefault(value) {
   return Boolean(
     value &&
-      ['instanceId', 'providerID', 'id'].every((key) => typeof value[key] === 'string' && value[key].trim()) &&
-      typeof value.variant === 'string',
+    ['instanceId', 'providerID', 'id'].every((key) => typeof value[key] === 'string' && value[key].trim()) &&
+    typeof value.variant === 'string',
   );
 }
 
@@ -772,7 +772,8 @@ export class Chat {
       this.providers = catalog.providers ?? [];
       this.version = this.providers.find((provider) => provider.status === 'ready')?.version ?? null;
       const enabledProviders = this.providers.filter((provider) => provider.enabled !== false);
-      const allFailed = enabledProviders.length > 0 && enabledProviders.every((provider) => provider.status === 'error');
+      const allFailed =
+        enabledProviders.length > 0 && enabledProviders.every((provider) => provider.status === 'error');
       this.connection = allFailed ? 'offline' : 'ready';
       this.error = allFailed ? enabledProviders[0].error : undefined;
     } catch (error) {
@@ -1066,7 +1067,20 @@ export class Chat {
   }
 
   async startTurn(
-    { entry, selection, prompt, files, names, context, media = [], handoff, injection, workflowPrompt, workflowTurnId, requireWorkflowMcp },
+    {
+      entry,
+      selection,
+      prompt,
+      files,
+      names,
+      context,
+      media = [],
+      handoff,
+      injection,
+      workflowPrompt,
+      workflowTurnId,
+      requireWorkflowMcp,
+    },
     chat = this.activeRecord(),
   ) {
     if (this.closing) throw new Error('GolemCode is closing.');
@@ -1167,7 +1181,8 @@ export class Chat {
       if (run.lost) throw run.lost;
       if (run.cancelled) throw new Error('Send stopped.');
       const userText = withRuntimeInstructions(
-        [handoff, providerHandoff, workflowPrompt ?? prompt, context].filter(Boolean).join('\n\n') || 'See attached image.',
+        [handoff, providerHandoff, workflowPrompt ?? prompt, context].filter(Boolean).join('\n\n') ||
+          'See attached image.',
       );
       const runStart = async () => {
         if (run.lost) throw run.lost;
@@ -1596,7 +1611,7 @@ export class Chat {
 
   async stop(chatId) {
     const record = chatId ? this.targetRecord(chatId) : this.activeRecord();
-    if (record && await this.workflow.stop(record)) return;
+    if (record && (await this.workflow.stop(record))) return;
     return this.stopRecord(record);
   }
 

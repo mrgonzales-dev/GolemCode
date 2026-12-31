@@ -49,13 +49,15 @@ export class Store {
 
   getWorkflow(chatId) {
     const row = this.db.prepare('SELECT version, data FROM thread_workflows WHERE chat_id = ?').get(chatId);
-    return row ? { ...JSON.parse(row.data), version: row.version } : { version: 0, revision: 0, agentic: false, graph: null, run: null };
+    return row
+      ? { ...JSON.parse(row.data), version: row.version }
+      : { version: 0, revision: 0, agentic: false, graph: null, run: null };
   }
 
   workflowSummaries() {
-    const rows = this.db.prepare(
-      "SELECT chat_id, version, json_extract(data, '$.run.phase') AS phase FROM thread_workflows",
-    ).all();
+    const rows = this.db
+      .prepare("SELECT chat_id, version, json_extract(data, '$.run.phase') AS phase FROM thread_workflows")
+      .all();
     return Object.fromEntries(rows.map(({ chat_id: id, phase, version }) => [id, { phase, version }]));
   }
 
@@ -76,10 +78,12 @@ export class Store {
     const payload = { ...data };
     delete payload.version;
     const serialized = JSON.stringify(payload);
-    const result = expectedVersion === 0
-      ? this.db.prepare('INSERT OR IGNORE INTO thread_workflows VALUES (?, 1, ?)').run(chatId, serialized)
-      : this.db.prepare('UPDATE thread_workflows SET version = version + 1, data = ? WHERE chat_id = ? AND version = ?')
-        .run(serialized, chatId, expectedVersion);
+    const result =
+      expectedVersion === 0
+        ? this.db.prepare('INSERT OR IGNORE INTO thread_workflows VALUES (?, 1, ?)').run(chatId, serialized)
+        : this.db
+            .prepare('UPDATE thread_workflows SET version = version + 1, data = ? WHERE chat_id = ? AND version = ?')
+            .run(serialized, chatId, expectedVersion);
     if (result.changes !== 1) throw new Error('The workflow changed. Refresh and try again.');
     return { ...payload, version: expectedVersion + 1 };
   }

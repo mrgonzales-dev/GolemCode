@@ -39,7 +39,12 @@ import {
   setQuestionCustomAnswer,
   toggleQuestionOption,
 } from '../lib/pendingUserInput.js';
-import { matchSlashCommands, parseSlashCommand, parseSpawnCommand, parseWorkflowCommand } from '../lib/slashCommands.js';
+import {
+  matchSlashCommands,
+  parseSlashCommand,
+  parseSpawnCommand,
+  parseWorkflowCommand,
+} from '../lib/slashCommands.js';
 import { clearDraft, readDraft, writeDraft } from '../lib/threadDrafts.js';
 import { dictationSubmitCopy, dictationSubmitMode } from '../lib/voiceUi.js';
 
@@ -152,16 +157,20 @@ export function ThreadPane({
   const selection = placeholder
     ? placeholderSelection && { ...placeholderSelection.model, variant: placeholderSelection.variant }
     : thread?.selection;
-  const selectionDisabled = selection && activeSnapshot.providers?.some(
-    (provider) => provider.instanceId === selectionInstanceId(selection) && provider.enabled === false,
-  );
+  const selectionDisabled =
+    selection &&
+    activeSnapshot.providers?.some(
+      (provider) => provider.instanceId === selectionInstanceId(selection) && provider.enabled === false,
+    );
   const { model: selected, variant } = resolveNewThreadModel(
     selectionDisabled ? [] : models,
     selection ?? (isNewThread ? activeSnapshot.newThreadDefault : null),
   );
   const snapshotBusy = paned ? Boolean(thread?.busy) : Boolean(activeSnapshot.busy);
   const workflowPhase = viewingAgent ? null : activeSnapshot.workflows?.[thread?.id]?.phase;
-  const workflowBusy = ['authoring', 'ready', 'running', 'review', 'failed', 'interrupted', 'stopping'].includes(workflowPhase);
+  const workflowBusy = ['authoring', 'ready', 'running', 'review', 'failed', 'interrupted', 'stopping'].includes(
+    workflowPhase,
+  );
   const running = snapshotBusy || workflowBusy;
   const canSteer = !workflowBusy && (paned ? Boolean(thread?.canSteer) : Boolean(activeSnapshot.canSteer));
   if (!snapshotBusy && stopping) setStopping(false);
@@ -245,7 +254,13 @@ export function ThreadPane({
   const commandIndex = Math.min(commandActive, Math.max(0, commandMatches.length - 1));
   const spawnCommand = parseSpawnCommand(text);
   const workflowCommand = parseWorkflowCommand(text);
-  const inlineCommand = placeholder ? null : workflowCommand ? 'workflow' : spawnCommand ? 'spawn' : parseSlashCommand(text);
+  const inlineCommand = placeholder
+    ? null
+    : workflowCommand
+      ? 'workflow'
+      : spawnCommand
+        ? 'spawn'
+        : parseSlashCommand(text);
   const primaryAction = resolveComposerDispatch({
     running,
     canSteer,
@@ -390,7 +405,10 @@ export function ThreadPane({
   useEffect(() => {
     if (!focused) return undefined;
     const onKeyDown = (event) => {
-      if (event.target instanceof Element && event.target.closest('.settings-dialog, .usage-dialog, .changes-dialog, .workflow-dialog'))
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.settings-dialog, .usage-dialog, .changes-dialog, .workflow-dialog')
+      )
         return;
       if (
         !(event.target instanceof Element) ||
@@ -846,7 +864,10 @@ export function ThreadPane({
       clearError();
       try {
         await api.workflow.start({
-          chatId, prompt: command.query, attachments: submittedAttachments, model: { id: selected.id, providerID: selected.providerID, instanceId: selected.instanceId, variant },
+          chatId,
+          prompt: command.query,
+          attachments: submittedAttachments,
+          model: { id: selected.id, providerID: selected.providerID, instanceId: selected.instanceId, variant },
         });
         draft('', []);
         dismissCommands();
@@ -1021,9 +1042,7 @@ export function ThreadPane({
   const welcome = !hasTurns && (
     <div className="composer-welcome">
       <ThreadSplashLogo />
-      <h1 className="composer-heading">
-        {workspaceName ? `New Session on ${workspaceName}` : 'New Session'}
-      </h1>
+      <h1 className="composer-heading">{workspaceName ? `New Session on ${workspaceName}` : 'New Session'}</h1>
     </div>
   );
 
@@ -1138,7 +1157,8 @@ export function ThreadPane({
             <div className="notice" role="status">
               <CircleAlert size={15} />
               <span>
-                {activeSnapshot.providers?.length && activeSnapshot.providers.every((provider) => provider.enabled === false)
+                {activeSnapshot.providers?.length &&
+                activeSnapshot.providers.every((provider) => provider.enabled === false)
                   ? 'Enable a provider in Settings.'
                   : 'No models available. Check Settings → Providers for connection details.'}
               </span>
@@ -1354,7 +1374,12 @@ export function ThreadPane({
                 </IconButton>
               )}
               {!placeholder && !viewingAgent && thread?.id && (
-                <WorkflowButton key={thread.id} chatId={thread.id} status={activeSnapshot.workflows?.[thread.id]} iconOnly />
+                <WorkflowButton
+                  key={thread.id}
+                  chatId={thread.id}
+                  status={activeSnapshot.workflows?.[thread.id]}
+                  iconOnly
+                />
               )}
               <div className="toolbar-spacer"></div>
               <ModelPicker

@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  graphBounds,
-  fitWorkflowViewport,
-  zoomWorkflowViewport,
-} from '../src/renderer/lib/workflowViewport.js';
+import { graphBounds, fitWorkflowViewport, zoomWorkflowViewport } from '../src/renderer/lib/workflowViewport.js';
 
 test('empty and malformed graphs have finite bounds and fit', () => {
   const empty = graphBounds({ nodes: [] });
@@ -17,13 +13,23 @@ test('empty and malformed graphs have finite bounds and fit', () => {
 
 test('bounds include the modal node footprint at negative and large coordinates', () => {
   assert.deepEqual(
-    graphBounds({ nodes: [{ x: -200, y: -50 }, { x: 10000, y: 5000 }] }),
+    graphBounds({
+      nodes: [
+        { x: -200, y: -50 },
+        { x: 10000, y: 5000 },
+      ],
+    }),
     { minX: -264, minY: -78.5, maxX: 10064, maxY: 5028.5 },
   );
 });
 
 test('fit centers large graphs, respects padding when possible, and clamps scale', () => {
-  const bounds = graphBounds({ nodes: [{ x: -200, y: -50 }, { x: 10000, y: 5000 }] });
+  const bounds = graphBounds({
+    nodes: [
+      { x: -200, y: -50 },
+      { x: 10000, y: 5000 },
+    ],
+  });
   const view = fitWorkflowViewport(bounds, 240, 140, 12);
   assert.equal(view.scale, 0.35);
   assert.ok(Number.isFinite(view.x) && Number.isFinite(view.y));

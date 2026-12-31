@@ -153,7 +153,13 @@ export function interruptForClose(chat) {
 }
 
 export async function resumeInterruptedTurn(chat, chatRecord = chat.current) {
-  if (chat.closing || chat.readOnlyRecords || chat.workflow?.locked(chatRecord.id) || chat.runs.get(chatRecord.id) || !chat.resumePendingFor(chatRecord)) {
+  if (
+    chat.closing ||
+    chat.readOnlyRecords ||
+    chat.workflow?.locked(chatRecord.id) ||
+    chat.runs.get(chatRecord.id) ||
+    !chat.resumePendingFor(chatRecord)
+  ) {
     return { resumed: false };
   }
   const turn = chatRecord?.turns?.at(-1);

@@ -373,11 +373,11 @@
 }
 
 .provider-settings-switch[aria-checked='true']::after {
-  background: #F3F3F3;
+  background: #f3f3f3;
 }
 
 .provider-settings-switch:focus-visible {
-  outline: 2px solid #F3F3F3;
+  outline: 2px solid #f3f3f3;
   outline-offset: 3px;
 }
 

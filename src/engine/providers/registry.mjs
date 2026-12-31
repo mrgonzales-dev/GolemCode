@@ -43,8 +43,17 @@ export class ProviderRegistry {
       entries.map(async (instance) => {
         if (disabledInstanceIds.has(instance.instanceId)) {
           const { instanceId, driver, displayName, capabilities } = instance;
-          return { instanceId, driver, displayName, capabilities, enabled: false,
-            status: 'disabled', version: null, error: null, models: [] };
+          return {
+            instanceId,
+            driver,
+            displayName,
+            capabilities,
+            enabled: false,
+            status: 'disabled',
+            version: null,
+            error: null,
+            models: [],
+          };
         }
         try {
           const snapshot = await instance.catalog({ directory });

@@ -169,7 +169,9 @@ export function Markdown({ text, onError, htmlVisuals = false }) {
 
   return (
     <>
-      {visuals.map((source, index) => <HtmlVisual key={index} source={source} />)}
+      {visuals.map((source, index) => (
+        <HtmlVisual key={index} source={source} />
+      ))}
       <div
         ref={container}
         className="markdown"

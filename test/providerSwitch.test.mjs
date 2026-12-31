@@ -182,10 +182,16 @@ test('provider toggles persist and block stale selections while retaining the sa
   try {
     await reopened.init();
     await reopened.refresh();
-    assert.equal(reopened.snapshot().providers.every(({ enabled }) => enabled === false), true);
+    assert.equal(
+      reopened.snapshot().providers.every(({ enabled }) => enabled === false),
+      true,
+    );
     await reopened.setProviderEnabled({ instanceId: 'codex', enabled: true });
     assert.deepEqual(reopened.snapshot().newThreadDefault, selection);
-    assert.deepEqual(reopened.snapshot().models.map(({ id }) => id), [codexModel.id]);
+    assert.deepEqual(
+      reopened.snapshot().models.map(({ id }) => id),
+      [codexModel.id],
+    );
   } finally {
     reopened.close();
   }
@@ -213,18 +219,26 @@ test('a disabled provider preserves queued work until re-enabled', async (t) => 
 test('failed setting writes and stale catalog responses cannot change the published toggle', async (t) => {
   const { chat, codex } = await setup(t);
   const writeMeta = chat.store.writeMeta;
-  chat.store.writeMeta = () => { throw new Error('disk error'); };
+  chat.store.writeMeta = () => {
+    throw new Error('disk error');
+  };
   await assert.rejects(chat.setProviderEnabled({ instanceId: 'codex', enabled: false }), /disk error/);
   chat.store.writeMeta = writeMeta;
   assert.equal(chat.snapshot().providers.find(({ instanceId }) => instanceId === 'codex').enabled, true);
 
   const catalog = await codex.provider.catalog({});
   let resolveCatalog;
-  codex.provider.catalog = () => new Promise((resolve) => { resolveCatalog = resolve; });
+  codex.provider.catalog = () =>
+    new Promise((resolve) => {
+      resolveCatalog = resolve;
+    });
   const stale = chat.refresh();
   await chat.setProviderEnabled({ instanceId: 'codex', enabled: false });
   resolveCatalog(catalog);
   await stale;
   assert.equal(chat.snapshot().providers.find(({ instanceId }) => instanceId === 'codex').status, 'disabled');
-  assert.equal(chat.snapshot().models.some(({ instanceId }) => instanceId === 'codex'), false);
+  assert.equal(
+    chat.snapshot().models.some(({ instanceId }) => instanceId === 'codex'),
+    false,
+  );
 });

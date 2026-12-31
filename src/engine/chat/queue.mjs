@@ -96,11 +96,13 @@ export function reorderQueued(chat, id, beforeId, chatId) {
 
 export function scheduleDrain(chat, chatRecord = chat.activeRecord()) {
   if (!chatRecord || chat.closing || chatRecord.queueHeld || !chatRecord.queue?.length) return;
-  if (chat.workflow?.locked(chatRecord.id) || chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) return;
+  if (chat.workflow?.locked(chatRecord.id) || chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord))
+    return;
   if (chat.queueEdit?.chatId === chatRecord.id) return;
   queueMicrotask(() => {
     if (!chatRecord || chat.closing || chatRecord.queueHeld || !chatRecord.queue?.length) return;
-    if (chat.workflow?.locked(chatRecord.id) || chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord)) return;
+    if (chat.workflow?.locked(chatRecord.id) || chat.runs?.get(chatRecord.id) || chat.resumePendingFor(chatRecord))
+      return;
     if (chat.queueEdit?.chatId === chatRecord.id) return;
     void drainQueue(chat, chatRecord);
   });

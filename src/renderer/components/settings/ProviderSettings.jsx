@@ -41,13 +41,21 @@ export function ProviderSettings({ snapshot, onRefresh, onSetDefault, onSetEnabl
             <SettingsRow
               key={provider.instanceId}
               label={provider.displayName}
-              description={provider.enabled === false ? '' : [provider.error, provider.status === 'error' && SETUP[provider.driver]].filter(Boolean).join(' ')}
+              description={
+                provider.enabled === false
+                  ? ''
+                  : [provider.error, provider.status === 'error' && SETUP[provider.driver]].filter(Boolean).join(' ')
+              }
             >
               <div className="provider-settings-state">
                 <span>
-                  {provider.enabled === false ? 'Disabled' : provider.status === 'ready'
-                    ? [provider.version, `${provider.models.length} models`].filter(Boolean).join(' · ')
-                    : provider.status === 'error' ? 'Unavailable' : 'Checking…'}
+                  {provider.enabled === false
+                    ? 'Disabled'
+                    : provider.status === 'ready'
+                      ? [provider.version, `${provider.models.length} models`].filter(Boolean).join(' · ')
+                      : provider.status === 'error'
+                        ? 'Unavailable'
+                        : 'Checking…'}
                 </span>
                 <button
                   type="button"
@@ -56,10 +64,14 @@ export function ProviderSettings({ snapshot, onRefresh, onSetDefault, onSetEnabl
                   aria-checked={provider.enabled !== false}
                   className="provider-settings-switch"
                   disabled={pending}
-                  onClick={() => void run(() => onSetEnabled({
-                    instanceId: provider.instanceId,
-                    enabled: provider.enabled === false,
-                  }))}
+                  onClick={() =>
+                    void run(() =>
+                      onSetEnabled({
+                        instanceId: provider.instanceId,
+                        enabled: provider.enabled === false,
+                      }),
+                    )
+                  }
                 />
               </div>
             </SettingsRow>

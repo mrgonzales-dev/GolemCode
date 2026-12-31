@@ -56,7 +56,8 @@ export function zoomWorkflowViewport(viewport, factor, anchor, bounds) {
     !Number.isFinite(anchor?.x) ||
     !Number.isFinite(anchor?.y) ||
     !Object.values(bounds ?? {}).every(Number.isFinite)
-  ) return viewport;
+  )
+    return viewport;
   const scale = clamp(viewport.scale * factor, MIN_SCALE, MAX_SCALE);
   const ratio = scale / viewport.scale;
   return {

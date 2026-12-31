@@ -103,7 +103,14 @@ export function RightPanel({
         <span>Thread details</span>
       </div>
       {threadId && <WorkflowButton key={threadId} chatId={threadId} status={workflowStatus} />}
-      {threadId && <WorkflowPreview key={threadId} chatId={threadId} version={workflowStatus?.version} phase={workflowStatus?.phase} />}
+      {threadId && (
+        <WorkflowPreview
+          key={threadId}
+          chatId={threadId}
+          version={workflowStatus?.version}
+          phase={workflowStatus?.phase}
+        />
+      )}
       <section className="thread-summary-section" aria-label="Thread summary">
         <div className="thread-summary-head">
           <Compass size={13} aria-hidden="true" />
