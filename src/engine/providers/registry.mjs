@@ -1,6 +1,6 @@
 import { PROVIDER_ERROR_CODES, providerError, selectionInstanceId } from './contracts.mjs';
 
-const OPTIONAL_ROUTED_METHODS = new Set(['cancelSteer', 'removeMcpServer']);
+const OPTIONAL_ROUTED_METHODS = new Set(['cancelSteer', 'removeMcpServer', 'usageLimits']);
 
 function unavailableError() {
   return providerError(PROVIDER_ERROR_CODES.UNSUPPORTED, 'This provider is unavailable.');
@@ -140,6 +140,10 @@ export class ProviderRegistry {
 
   removeMcpServer(input = {}) {
     return this.route('removeMcpServer', input);
+  }
+
+  usageLimits(input = {}) {
+    return this.route('usageLimits', input);
   }
 
   configureBackgroundCompaction(enabled) {

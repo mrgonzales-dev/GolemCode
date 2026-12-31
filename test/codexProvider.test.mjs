@@ -13,6 +13,7 @@ import {
   resolveCodexBinary,
 } from '../src/engine/providers/codex/index.mjs';
 import { PROVIDER_ERROR_CODES } from '../src/engine/providers/contracts.mjs';
+import { ProviderRegistry } from '../src/engine/providers/registry.mjs';
 
 const fixturePath = fileURLToPath(new URL('./fixtures/fake-codex-app-server.mjs', import.meta.url));
 
@@ -1296,4 +1297,79 @@ test('generateText rejects timeout and failed/interrupted turns', async (t) => {
     interrupted.provider.generateText({ directory: '/work', selection, prompt: 'stop', timeoutMs: 1000 }),
     /stopped while generating/,
   );
+});
+
+test('usageLimits reads account/rateLimits/read and maps windows plus reset credits', async (t) => {
+  const { provider, readLog } = await makeProvider(t, {
+    account: { type: 'chatgpt', planType: 'plus', email: 'secret@example.com', userId: 'secret-id' },
+    responses: {
+      'account/rateLimits/read': {
+        rateLimits: {
+          planType: 'plus',
+          primary: { usedPercent: 10, resetsAt: 1767225600, windowDurationMins: 300 },
+          secondary: { usedPercent: 20, resetsAt: 1767820000, windowDurationMins: 10080 },
+        },
+        rateLimitResetCredits: {
+          availableCount: 1,
+          credits: [{ status: 'available', expiresAt: 1767225600 }],
+        },
+      },
+    },
+  });
+  const result = await provider.usageLimits({ now: () => Date.UTC(2026, 11, 31) });
+  assert.equal(result.checkedAt, '2026-12-31T00:00:00.000Z');
+  assert.deepEqual(
+    result.windows.map((w) => [w.id, w.kind, w.usedPercent]),
+    [
+      ['primary', 'session', 10],
+      ['secondary', 'weekly', 20],
+    ],
+  );
+  assert.deepEqual(result.resetCredits, { availableCount: 1, nextExpiresAt: '2026-01-01T00:00:00.000Z' });
+  assert.equal(result.unavailable, null);
+  assert.equal(JSON.stringify(result).includes('secret@example.com'), false);
+  assert.equal(JSON.stringify(result).includes('secret-id'), false);
+  assert.equal((await readLog()).some((f) => f.method === 'account/rateLimits/read'), true);
+});
+
+test('usageLimits reports signed-out and non-chatgpt accounts as unsupported', async (t) => {
+  const signedOut = await makeProvider(t, { account: 'none' });
+  const signedOutResult = await signedOut.provider.usageLimits({ now: () => 0 });
+  assert.deepEqual(signedOutResult.unavailable, {
+    reason: 'unsupported',
+    message: 'Codex is not signed in. Run `codex login` to see Codex limits.',
+  });
+  assert.deepEqual(signedOutResult.windows, []);
+
+  const apiKey = await makeProvider(t, { account: { type: 'apiKey' } });
+  const apiKeyResult = await apiKey.provider.usageLimits({ now: () => 0 });
+  assert.deepEqual(apiKeyResult.unavailable, {
+    reason: 'unsupported',
+    message: 'Codex limits are available with a ChatGPT sign-in.',
+  });
+  assert.deepEqual(apiKeyResult.windows, []);
+});
+
+test('usageLimits maps RPC errors and missing snapshots to probeFailed', async (t) => {
+  const failing = await makeProvider(t, {
+    responses: { 'account/rateLimits/read': { error: { code: -32000, message: 'boom' } } },
+  });
+  const failedResult = await failing.provider.usageLimits({ now: () => 0 });
+  assert.deepEqual(failedResult.unavailable, {
+    reason: 'probeFailed',
+    message: 'Codex could not read usage (JSON-RPC -32000).',
+  });
+  assert.deepEqual(failedResult.windows, []);
+
+  const empty = await makeProvider(t, { responses: { 'account/rateLimits/read': {} } });
+  const emptyResult = await empty.provider.usageLimits({ now: () => 0 });
+  assert.deepEqual(emptyResult.unavailable, {
+    reason: 'probeFailed',
+    message: 'Codex did not answer the usage request.',
+  });
+});
+
+test('registry routes usageLimits and resolves undefined for providers without it', async () => {
+  const registry = new ProviderRegistry([{ instanceId: 'fake', driver: 'fake', capabilities: {} }]);
+  assert.equal(await registry.usageLimits({ instanceId: 'fake' }), undefined);
 });
