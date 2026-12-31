@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveNewThreadModel } from '../src/renderer/lib/newThreadModel.js';
+import { resolveNewThreadModel, selectionInput } from '../src/renderer/lib/newThreadModel.js';
 
 const automatic = { id: 'shared', providerID: 'test', instanceId: 'opencode', variants: [], isDefault: true };
 const preferred = { id: 'shared', providerID: 'test', instanceId: 'codex', variants: ['high'] };
@@ -18,4 +18,21 @@ test('unavailable models fall back to automatic and unavailable effort uses the 
   });
   assert.deepEqual(resolveNewThreadModel([preferred, automatic], null), { model: automatic, variant: '' });
   assert.deepEqual(resolveNewThreadModel([], preference), { model: undefined, variant: '' });
+});
+
+test('selectionInput builds the IPC selection and rejects a missing model', () => {
+  assert.deepEqual(selectionInput({ id: 'm', providerID: 'p', instanceId: 'i' }, 'high'), {
+    id: 'm',
+    providerID: 'p',
+    instanceId: 'i',
+    variant: 'high',
+  });
+  assert.deepEqual(selectionInput({ id: 'm', providerID: 'p', instanceId: 'i' }), {
+    id: 'm',
+    providerID: 'p',
+    instanceId: 'i',
+    variant: '',
+  });
+  assert.equal(selectionInput(null, 'high'), null);
+  assert.equal(selectionInput({}, 'high'), null);
 });
