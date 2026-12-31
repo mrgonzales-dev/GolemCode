@@ -34,3 +34,11 @@ npm run dev
 npm test
 npm run lint
 ```
+
+## Thread workflows
+
+Open **Workflow** in a thread pane or in Thread details. Add Process, Boolean, and Human Review nodes, connect their exits, then save. Use `/workflow <task prompt>` in that thread's composer to start. The active node lights up as the run progresses. Human Review pauses the run until you approve or stop it.
+
+Thread details shows a compact read-only map of the thread's workflow. Scroll or use the +/− controls to zoom, drag or use the arrow keys to pan, and press **Fit** (or Home) to fit the graph again. The map highlights the current node and the path already visited.
+
+Turn on **Agentic** and save to let the thread's agent create or edit its workflow. The command gives the agent an authoring turn before execution. GolemCode locks the selected graph before dispatching the first node and holds the lock until the run completes or you stop it. A failed or interrupted step can be retried from the modal.

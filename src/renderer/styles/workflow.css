@@ -1,0 +1,130 @@
+.workflow-preview {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 0 10px 9px;
+  color: #bebebe;
+}
+.workflow-preview-toolbar {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  gap: 5px;
+  padding: 0 2px 5px;
+}
+.workflow-preview-title {
+  font-size: 11px;
+  color: #898989;
+}
+.workflow-preview-phase {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+}
+.workflow-preview-controls {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.workflow-preview-controls button,
+.workflow-preview-message button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #bebebe;
+  cursor: pointer;
+}
+.workflow-preview-controls button:hover:not(:disabled),
+.workflow-preview-message button:hover {
+  background: #535353;
+  color: #f3f3f3;
+}
+.workflow-preview-controls button:disabled {
+  color: #535353;
+  cursor: default;
+}
+.workflow-preview-controls button:focus-visible,
+.workflow-preview-message button:focus-visible,
+.workflow-preview-svg:focus-visible {
+  outline: 1px solid #f3f3f3;
+  outline-offset: 1px;
+}
+.workflow-preview-map {
+  position: relative;
+  width: 100%;
+  height: clamp(84px, 20vh, 164px);
+  overflow: hidden;
+  border: 1px solid #535353;
+  border-radius: 8px;
+  background-color: #000000;
+  background-image: radial-gradient(circle, #535353 0.6px, transparent 0.8px);
+  background-size: 16px 16px;
+}
+.workflow-preview-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  text-align: center;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.workflow-preview-message button {
+  text-decoration: underline;
+}
+.workflow-preview-svg {
+  display: block;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+.workflow-preview-svg:active {
+  cursor: grabbing;
+}
+.workflow-preview-edge {
+  fill: none;
+  stroke: #535353;
+  stroke-width: 2;
+  pointer-events: none;
+}
+.workflow-preview-edge.visited {
+  stroke: #bebebe;
+}
+.workflow-preview-exit {
+  fill: #bebebe;
+  font-size: 11px;
+  pointer-events: none;
+}
+.workflow-preview-node {
+  fill: #000000;
+  stroke: #898989;
+  stroke-width: 2;
+  pointer-events: none;
+}
+.workflow-preview-node.visited {
+  stroke: #bebebe;
+}
+.workflow-preview-node text {
+  fill: #f3f3f3;
+  stroke: none;
+  font-size: 11px;
+  font-weight: 500;
+}
+.workflow-preview-node .workflow-preview-entry {
+  fill: #f3f3f3;
+  stroke: none;
+}
+.workflow-dialog {
+  box-sizing: border-box;
+  width: min(900px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
