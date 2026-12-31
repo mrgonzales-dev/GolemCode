@@ -388,12 +388,35 @@ export function ThreadPane({
     return () => observer.disconnect();
   }, [thread?.id, hasTurns, pinToBottom]);
 
-  useEffect(() => {
+  const resizeEditor = useCallback(() => {
     const area = editor.current;
     if (!area) return;
+    if (!area.value) {
+      area.style.height = '';
+      return;
+    }
+    if (!area.clientWidth) return;
     area.style.height = '0';
     area.style.height = Math.min(area.scrollHeight, 176) + 'px';
-  }, [displayedText]);
+  }, []);
+
+  useEffect(() => {
+    resizeEditor();
+  }, [displayedText, resizeEditor]);
+
+  useEffect(() => {
+    const area = editor.current;
+    if (!area) return undefined;
+    let width = area.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const next = area.clientWidth;
+      if (next === width) return;
+      width = next;
+      if (next) resizeEditor();
+    });
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [resizeEditor]);
 
   useEffect(() => {
     if (!onVoiceFocus || !voiceActive) return undefined;
