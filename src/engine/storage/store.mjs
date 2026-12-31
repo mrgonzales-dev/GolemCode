@@ -59,11 +59,14 @@ export class Store {
   workflowSummaries() {
     const rows = this.db
       .prepare(
-        "SELECT chat_id, version, json_extract(data, '$.run.phase') AS phase,json_extract(data, '$.run.workflowName') AS name,json_extract(data, '$.draft.runId') AS draftId FROM thread_workflows",
+        "SELECT chat_id, version, json_extract(data, '$.run.phase') AS phase,json_extract(data, '$.run.workflowName') AS name,json_extract(data, '$.draft.runId') AS draftId,json_extract(data, '$.draft.name') AS draftName FROM thread_workflows",
       )
       .all();
     return Object.fromEntries(
-      rows.map(({ chat_id: id, phase, version, name, draftId }) => [id, { phase, version, name, draftId }]),
+      rows.map(({ chat_id: id, phase, version, name, draftId, draftName }) => [
+        id,
+        { phase, version, name, draftId, draftName },
+      ]),
     );
   }
 

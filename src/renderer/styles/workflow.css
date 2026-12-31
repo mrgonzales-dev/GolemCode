@@ -184,7 +184,7 @@ button.workflow-launch:active {
 .workflow-palette,
 .workflow-agentic,
 .workflow-zoom,
-.workflow-dialog button {
+:is(.workflow-dialog, .workflow-confirm) button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -212,7 +212,7 @@ button.workflow-launch:active {
   width: 16px;
   height: 16px;
 }
-.workflow-dialog button,
+:is(.workflow-dialog, .workflow-confirm) button,
 .workflow-inspector input,
 .workflow-inspector textarea,
 .workflow-inspector select {
@@ -223,17 +223,17 @@ button.workflow-launch:active {
   padding: 8px 10px;
   font: inherit;
 }
-.workflow-dialog button {
+:is(.workflow-dialog, .workflow-confirm) button {
   justify-content: center;
   font-weight: 500;
 }
-.workflow-dialog button:disabled {
+:is(.workflow-dialog, .workflow-confirm) button:disabled {
   opacity: 0.45;
 }
-.workflow-dialog button:enabled {
+:is(.workflow-dialog, .workflow-confirm) button:enabled {
   cursor: pointer;
 }
-.workflow-dialog button:enabled:hover {
+:is(.workflow-dialog, .workflow-confirm) button:enabled:hover {
   background: #303030;
   border-color: #898989;
 }
@@ -261,8 +261,8 @@ button.workflow-launch:active {
   color: #bebebe;
   font-size: 12px;
 }
-.workflow-dialog button.workflow-save,
-.workflow-dialog button.workflow-save:enabled:hover {
+:is(.workflow-dialog, .workflow-confirm) button.workflow-save,
+:is(.workflow-dialog, .workflow-confirm) button.workflow-save:enabled:hover {
   background: #f3f3f3;
   color: #000;
   padding-inline: 20px;

@@ -17,7 +17,7 @@ export function WorkflowConfirmDialog({ title, description, confirmLabel, onCanc
       queueMicrotask(() => {
         if (modal.isConnected || !document.querySelector('.wm')) return;
         if (opener?.isConnected && !opener.disabled && opener.offsetWidth) opener.focus();
-        else document.querySelector('.wm-name, .wm-empty button')?.focus();
+        else document.querySelector('.wm-new, .wm-name, .wm-empty button')?.focus();
       });
     };
   }, []);

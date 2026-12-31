@@ -1,13 +1,36 @@
 import { useState } from 'react';
-import { Workflow, Plus, PanelLeft, Search, FilePenLine } from 'lucide-react';
+import { Workflow, Plus, PanelLeft, Search, FilePenLine, Trash2 } from 'lucide-react';
 import { useWorkflowManager } from '../hooks/useWorkflowManager.js';
 import { WorkflowCanvas } from './WorkflowCanvas.jsx';
+import { WorkflowConfirmDialog } from './WorkflowConfirmDialog.jsx';
 import '../styles/workflowManager.css';
+
+function WorkflowRow({ item, name, children, ...props }) {
+  const { requestRemoval, saving } = useWorkflowManager();
+  const label = item.id ? 'Delete ' + name : 'Discard draft ' + name;
+  return (
+    <div className="wm-row">
+      <button {...props} title={name}>
+        {children}
+      </button>
+      <button disabled={saving} aria-label={label} title={label} onClick={() => requestRemoval(item, name)}>
+        <Trash2 size={15} />
+      </button>
+    </div>
+  );
+}
 
 function WorkflowLibrary({ hide }) {
   const { projectId, projects, switchProject, items, local, pending, docs, key, open, create, openDraft, saving } =
     useWorkflowManager();
   const [query, search] = useState('');
+  const generated = pending
+    .map(([chatId, status]) => ({
+      chatId,
+      runId: status.draftId,
+      name: status.draftName || 'Generated draft',
+    }))
+    .filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()));
   const matches = [...local, ...items].filter((item) =>
     (docs[item.id ?? item.key]?.name ?? item.name).toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -48,25 +71,28 @@ function WorkflowLibrary({ hide }) {
         <input type="search" placeholder="Search workflows" value={query} onChange={(e) => search(e.target.value)} />
       </label>
       <div className="wm-list">
-        {pending.map(([id]) => (
-          <button
-            key={id}
+        {generated.map((draft) => (
+          <WorkflowRow
+            item={draft}
+            name={draft.name}
+            key={draft.runId}
             onClick={() => {
-              void openDraft(id);
+              void openDraft(draft.chatId);
               hide(true);
             }}
           >
             <FilePenLine size={15} />
-            Review generated draft
-          </button>
+            <span>{draft.name}</span>
+          </WorkflowRow>
         ))}
         {matches.map((item) => {
           const id = item.id ?? item.key;
           const name = docs[id]?.name || item.name || 'Untitled workflow';
           return (
-            <button
+            <WorkflowRow
+              item={item}
+              name={name}
               key={id}
-              title={name}
               aria-pressed={key === id}
               onClick={() => {
                 void open(id);
@@ -76,17 +102,18 @@ function WorkflowLibrary({ hide }) {
               <Workflow size={15} />
               <span>{name}</span>
               {docs[id]?.dirty && <small>•</small>}
-            </button>
+            </WorkflowRow>
           );
         })}
-        {!matches.length && query && <p>No matching workflows</p>}
+        {!matches.length && !generated.length && query && <p>No matching workflows</p>}
       </div>
     </aside>
   );
 }
 
 export function WorkflowManager() {
-  const { doc, projectId, error, create, items, views, close } = useWorkflowManager();
+  const { doc, projectId, error, create, items, views, close, target, confirmRemoval, cancelRemoval } =
+    useWorkflowManager();
   const [drawer, setDrawer] = useState(null);
   const [panel, setPanel] = useState(null);
   const showLibrary = drawer ?? true;
@@ -104,6 +131,19 @@ export function WorkflowManager() {
         }
       }}
     >
+      {target && (
+        <WorkflowConfirmDialog
+          title={target.id ? 'Delete workflow?' : 'Discard workflow draft?'}
+          description={
+            target.id
+              ? `Delete “${target.name}” from this project? Existing runs keep their copy.`
+              : `“${target.name}” and all its steps will be permanently removed.`
+          }
+          confirmLabel={target.id ? 'Delete workflow' : 'Discard draft'}
+          onCancel={cancelRemoval}
+          onConfirm={confirmRemoval}
+        />
+      )}
       {showLibrary && (
         <WorkflowLibrary
           hide={(narrow) => {

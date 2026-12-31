@@ -62,21 +62,60 @@ export function useProjectWorkflows(snapshot, showRun) {
     setError('');
     setDocs((old) => ({ ...old, [key]: { ...old[key], ...change, dirty: true, edited: true } }));
   }
+  const [target, setTarget] = useState(null);
+  if (target && (!active || target.projectId !== projectId)) setTarget(null);
+  function requestRemoval(item, name) {
+    if (saving) return;
+    const key = item.id ?? item.key ?? item.runId;
+    const cached = docs[key];
+    setTarget({
+      projectId,
+      key,
+      id: item.id,
+      runId: item.runId,
+      chatId: item.chatId,
+      name: name || item.name || 'Untitled workflow',
+      expectedRevision: cached?.revision ?? item.revision,
+      cached,
+    });
+  }
+  async function confirmRemoval() {
+    if (!target || saving || target.projectId !== projectId) throw Error('Project changed.');
+    const { key, id, runId, chatId, expectedRevision, cached } = target;
+    if (
+      docs[key] !== cached ||
+      (id && items.find((item) => item.id === id)?.revision !== expectedRevision) ||
+      (runId && snapshot.workflows?.[chatId]?.draftId !== runId) ||
+      (!id && !runId && !cached)
+    )
+      throw Error('Workflow changed. Cancel and reopen it.');
+    setSaving(true);
+    try {
+      if (id) await api.deleteDefinition({ projectId, id, expectedRevision });
+      else if (runId) await api.discardDraft({ projectId, chatId, runId });
+      setDocs((old) => {
+        const updated = { ...old };
+        delete updated[key];
+        return updated;
+      });
+      views.delete(key);
+      select((old) => (old[projectId] === key ? { ...old, [projectId]: undefined } : old));
+      setTarget(null);
+    } finally {
+      setSaving(false);
+    }
+  }
   async function persist(action) {
     if (!doc || saving) return;
     const discard = action === 'discard',
-      remove = action === 'remove',
       copy = action === 'copy';
     setSaving(true);
     setError('');
     try {
       let next;
       const input = { ...doc, expectedRevision: doc.revision };
-      if (remove) await api.deleteDefinition(input);
-      else if (discard) {
-        if (doc.runId) await api.discardDraft(input);
-        if (doc.id) next = await api.getDefinition(input);
-      } else if (copy) {
+      if (discard) next = await api.getDefinition(input);
+      else if (copy) {
         create({ name: doc.name + ' copy', graph: doc.graph });
         return;
       } else next = await api.saveDefinition(input);
@@ -89,7 +128,7 @@ export function useProjectWorkflows(snapshot, showRun) {
       select((old) => (old[projectId] === key ? { ...old, [projectId]: next?.id } : old));
       if (next && views.has(key)) views.set(next.id, views.get(key));
     } catch (e) {
-      if (discard || remove) throw e;
+      if (discard) throw e;
       setError(e.message);
     } finally {
       setSaving(false);
@@ -112,6 +151,10 @@ export function useProjectWorkflows(snapshot, showRun) {
     saving,
     patch,
     persist,
+    requestRemoval,
+    confirmRemoval,
+    target: target?.projectId === projectId ? target : null,
+    cancelRemoval: () => setTarget(null),
     docs,
     projects: snapshot.projects ?? [],
     switchProject: async (id) => {

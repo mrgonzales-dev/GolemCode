@@ -78,7 +78,7 @@ function WorkflowEdges({ graph, selected, path }) {
 }
 
 export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
-  const { doc, patch, persist, saving } = useWorkflowManager();
+  const { doc, patch, persist, saving, requestRemoval } = useWorkflowManager();
   const graph = doc.graph;
   const editable = !saving;
   const edit = (next) => patch({ graph: next });
@@ -200,13 +200,13 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
             title="Delete"
             aria-label="Delete workflow"
             disabled={saving}
-            onClick={() => setConfirmation('delete')}
+            onClick={() => requestRemoval(doc)}
           >
             <Trash2 size={15} />
           </button>
         )}
         {doc.dirty && (
-          <button disabled={saving} onClick={() => setConfirmation('discard')}>
+          <button disabled={saving} onClick={() => (doc.id ? setConfirmation('discard') : requestRemoval(doc))}>
             Discard
           </button>
         )}
@@ -458,23 +458,15 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
                 description: 'This also removes all connections to and from this step.',
                 confirmLabel: 'Remove step',
               }
-            : confirmation === 'delete'
-              ? {
-                  title: 'Delete workflow?',
-                  description: `Delete “${doc.name}” from this project? Existing runs keep their copy.`,
-                  confirmLabel: 'Delete workflow',
-                }
-              : {
-                  title: 'Discard workflow draft?',
-                  description: doc.id
-                    ? 'Your unsaved changes will be lost. The last saved version will be restored.'
-                    : 'This draft and all its steps will be permanently removed.',
-                  confirmLabel: 'Discard draft',
-                })}
+            : {
+                title: 'Discard workflow draft?',
+                description: 'Your unsaved changes will be lost. The last saved version will be restored.',
+                confirmLabel: 'Discard draft',
+              })}
           onCancel={() => setConfirmation(null)}
           onConfirm={async () => {
             if (confirmation === 'remove') remove();
-            else await persist(confirmation === 'delete' ? 'remove' : 'discard');
+            else await persist('discard');
             setConfirmation(null);
           }}
         />

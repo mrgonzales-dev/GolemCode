@@ -31,6 +31,7 @@ test('project library pins the reviewed graph across rename and deletion', async
   const lib = chat.store.library;
   const input = { projectId, name: 'Release check', graph, expectedRevision: 0 };
   const def = lib.save(input);
+  const other = lib.save({ ...input, name: 'Release check 2' });
   assert.throws(() => lib.save({ ...input, name: 'RELEASE CHECK' }));
   const start = {
     chatId,
@@ -43,7 +44,11 @@ test('project library pins the reviewed graph across rename and deletion', async
   await chat.workflow.start(start);
   lib.save({ ...input, id: def.id, expectedRevision: 1, name: 'Changed' });
   assert.throws(() => lib.remove({ projectId, id: def.id, expectedRevision: 1 }));
+  assert.throws(() => lib.remove({ projectId: 'different', id: def.id, expectedRevision: 2 }));
+  assert.equal(lib.get(projectId, def.id).revision, 2);
   lib.remove({ projectId, id: def.id, expectedRevision: 2 });
+  assert.deepEqual(lib.get(projectId, other.id), other);
+  assert.deepEqual(chat.workflow.read(chatId).run.graph, def.graph);
   const { run, version } = chat.workflow.view(chatId);
   assert.equal(run.workflowName, 'Release check');
   assert.equal(run.phase, 'review');

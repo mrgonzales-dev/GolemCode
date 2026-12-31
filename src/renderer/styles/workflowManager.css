@@ -85,10 +85,20 @@
   overflow: auto;
   scrollbar-width: none;
 }
-.wm-list button {
+.wm-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.wm-row button {
+  min-width: 0;
   width: 100%;
   text-align: left;
   margin: 2px 0;
+}
+.wm-row button:focus-visible {
+  outline: 1px solid #bebebe;
+  outline-offset: -1px;
 }
 .wm-list svg {
   flex: none;
