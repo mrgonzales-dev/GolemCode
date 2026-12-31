@@ -14,6 +14,7 @@ export class UsageService {
     scan = scanOpenCodeUsageInWorker,
     loadRates = () => loadUsageRates({ path: ratesPath, now }),
     readLimits = () => readOpenCodeGoUsageLimits({ env: process.env }),
+    readCodexLimits = null,
     cacheTtlMs = 30_000,
   }) {
     this.roots = roots;
@@ -23,11 +24,37 @@ export class UsageService {
     this.scan = scan;
     this.loadRates = loadRates;
     this.readLimits = readLimits;
+    this.readCodexLimits = readCodexLimits;
     this.cacheTtlMs = cacheTtlMs;
     this.cache = null;
     this.pending = null;
     this.limitsCache = null;
     this.limitsPending = null;
+  }
+
+  async limitSection(id, displayName, read, failureMessage, missingMessage = null) {
+    const fallback = (reason, message) => ({
+      id,
+      displayName,
+      checkedAt: new Date(this.now()).toISOString(),
+      windows: [],
+      unavailable: { reason, message },
+    });
+    if (typeof read !== 'function') {
+      return fallback('unsupported', missingMessage ?? failureMessage);
+    }
+    let result;
+    try {
+      result = await read();
+    } catch {
+      return fallback('probeFailed', failureMessage);
+    }
+    if (typeof result !== 'object' || result === null || Array.isArray(result)) {
+      return missingMessage === null
+        ? fallback('probeFailed', failureMessage)
+        : fallback('unsupported', missingMessage);
+    }
+    return { id, displayName, ...result };
   }
 
   async limits(input = {}) {
@@ -37,19 +64,17 @@ export class UsageService {
     if (this.limitsPending) return this.limitsPending;
     this.limitsPending = (async () => {
       try {
-        let result;
-        try {
-          result = await this.readLimits();
-        } catch {
-          result = {
-            checkedAt: new Date(this.now()).toISOString(),
-            windows: [],
-            unavailable: {
-              reason: 'probeFailed',
-              message: 'Could not read OpenCode Go limits.',
-            },
-          };
-        }
+        const providers = await Promise.all([
+          this.limitSection('opencode', 'OpenCode Go', this.readLimits, 'Could not read OpenCode Go limits.'),
+          this.limitSection(
+            'codex',
+            'Codex',
+            this.readCodexLimits,
+            'Could not read Codex limits.',
+            'Codex limits are not connected.',
+          ),
+        ]);
+        const result = { providers };
         this.limitsCache = { cachedAt: this.now(), result };
         return result;
       } finally {

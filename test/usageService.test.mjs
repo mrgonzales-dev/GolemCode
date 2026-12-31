@@ -210,12 +210,25 @@ test('UsageService caches scans, shares concurrent scans, refreshes, and aggrega
 
 test('UsageService caches limits, shares concurrent reads, refreshes, and degrades on failure', async () => {
   const nowRef = { value: 1_800_000_000_000 };
-  const limitsResult = {
-    checkedAt: new Date(nowRef.value).toISOString(),
+  const iso = new Date(nowRef.value).toISOString();
+  const opencodeResult = {
+    checkedAt: iso,
     windows: [
       { id: 'go_rolling', kind: 'session', label: 'Go session', usedPercent: 35, resetsAt: '2026-12-21T13:00:00Z' },
     ],
     unavailable: null,
+  };
+  const codexResult = {
+    checkedAt: iso,
+    windows: [{ id: 'primary', kind: 'session', label: 'Session', usedPercent: 10 }],
+    unavailable: null,
+    resetCredits: { availableCount: 1 },
+  };
+  const combined = {
+    providers: [
+      { id: 'opencode', displayName: 'OpenCode Go', ...opencodeResult },
+      { id: 'codex', displayName: 'Codex', ...codexResult },
+    ],
   };
   const shared = {
     roots: ['/data'],
@@ -227,19 +240,27 @@ test('UsageService caches limits, shares concurrent reads, refreshes, and degrad
     cacheTtlMs: 1000,
   };
   let reads = 0;
+  let codexReads = 0;
   const service = new UsageService({
     ...shared,
     readLimits: async () => {
       reads += 1;
-      return limitsResult;
+      return opencodeResult;
+    },
+    readCodexLimits: async () => {
+      codexReads += 1;
+      return codexResult;
     },
   });
-  assert.deepEqual(await service.limits(), limitsResult);
+  assert.deepEqual(await service.limits(), combined);
   assert.equal(reads, 1);
+  assert.equal(codexReads, 1);
   await service.limits();
   assert.equal(reads, 1);
+  assert.equal(codexReads, 1);
   await service.limits({ refresh: true });
   assert.equal(reads, 2);
+  assert.equal(codexReads, 2);
 
   let slowReads = 0;
   let resolveLimits;
@@ -251,23 +272,63 @@ test('UsageService caches limits, shares concurrent reads, refreshes, and degrad
         resolveLimits = resolve;
       });
     },
+    readCodexLimits: async () => codexResult,
   });
   const first = slow.limits();
   const second = slow.limits();
   assert.equal(slowReads, 1);
-  resolveLimits(limitsResult);
-  assert.deepEqual(await Promise.all([first, second]), [limitsResult, limitsResult]);
+  resolveLimits(opencodeResult);
+  assert.deepEqual(await Promise.all([first, second]), [combined, combined]);
 
   const failing = new UsageService({
     ...shared,
     readLimits: async () => {
       throw new Error('boom');
     },
+    readCodexLimits: async () => codexResult,
   });
   const unavailable = await failing.limits();
-  assert.equal(unavailable.unavailable.reason, 'probeFailed');
-  assert.equal(unavailable.unavailable.message, 'Could not read OpenCode Go limits.');
-  assert.deepEqual(unavailable.windows, []);
+  assert.equal(unavailable.providers[0].unavailable.reason, 'probeFailed');
+  assert.equal(unavailable.providers[0].unavailable.message, 'Could not read OpenCode Go limits.');
+  assert.deepEqual(unavailable.providers[0].windows, []);
+  assert.deepEqual(unavailable.providers[1], { id: 'codex', displayName: 'Codex', ...codexResult });
+
+  const codexFailing = new UsageService({
+    ...shared,
+    readLimits: async () => opencodeResult,
+    readCodexLimits: async () => {
+      throw new Error('boom');
+    },
+  });
+  const codexUnavailable = await codexFailing.limits();
+  assert.deepEqual(codexUnavailable.providers[0], {
+    id: 'opencode',
+    displayName: 'OpenCode Go',
+    ...opencodeResult,
+  });
+  assert.deepEqual(codexUnavailable.providers[1], {
+    id: 'codex',
+    displayName: 'Codex',
+    checkedAt: iso,
+    windows: [],
+    unavailable: { reason: 'probeFailed', message: 'Could not read Codex limits.' },
+  });
+
+  const notConnected = {
+    id: 'codex',
+    displayName: 'Codex',
+    checkedAt: iso,
+    windows: [],
+    unavailable: { reason: 'unsupported', message: 'Codex limits are not connected.' },
+  };
+  const noReader = new UsageService({ ...shared, readLimits: async () => opencodeResult });
+  assert.deepEqual((await noReader.limits()).providers[1], notConnected);
+  const undefinedReader = new UsageService({
+    ...shared,
+    readLimits: async () => opencodeResult,
+    readCodexLimits: async () => undefined,
+  });
+  assert.deepEqual((await undefinedReader.limits()).providers[1], notConnected);
 });
 
 test('scanOpenCodeUsageInWorker scans a temp OpenCode database off the main thread', async (t) => {

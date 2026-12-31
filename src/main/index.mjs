@@ -65,6 +65,7 @@ void app
     usage = new UsageService({
       roots: resolveOpenCodeDataDirs(process.env),
       ratesPath: join(app.getPath('userData'), 'usage-rates.json'),
+      readCodexLimits: () => adapter.route('usageLimits', { instanceId: 'codex' }),
     });
     registerIpc({
       getWindow: () => window,
