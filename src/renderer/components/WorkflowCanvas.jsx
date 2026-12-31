@@ -1,3 +1,13 @@
+import {
+  centerWorkflowViewport,
+  screenToWorld,
+  worldToScreen,
+  graphBounds,
+  fitWorkflowViewport,
+  zoomWorkflowViewport,
+  WORKFLOW_EDITOR_MIN_SCALE,
+  WORKFLOW_EDITOR_MAX_SCALE,
+} from '../lib/workflowViewport.js';
 import { WorkflowConfirmDialog } from './WorkflowConfirmDialog.jsx';
 import { WorkflowInspector } from './WorkflowInspector.jsx';
 import { useWorkflowManager } from '../hooks/useWorkflowManager.js';
@@ -85,22 +95,43 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
   const details = panel === 'details';
 
   const viewport = useRef(null);
-  const [zoom, setZoom] = useState(view?.zoom ?? 1);
+  const entry = graph.nodes.find((item) => item.id === graph.entryId) ?? graph.nodes[0];
+  const [camera, setCamera] = useState(() => view?.camera ?? { x: entry?.x ?? 0, y: entry?.y ?? 0, scale: 1 });
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const zoom = camera.scale;
+  const transform = centerWorkflowViewport(camera, size.width, size.height);
   const [confirmation, setConfirmation] = useState(null);
   const pan = useRef(null);
   const drag = useRef(null);
   const [selected, setSelected] = useState(view?.selected ?? null);
   const [linking, setLinking] = useState(null);
   const node = graph.nodes.find((item) => item.id === selected);
-  const [initialView] = useState(view);
   useEffect(() => {
-    if (initialView) viewport.current?.scrollTo(initialView.x, initialView.y);
-  }, [initialView]);
-  const remember = () =>
-    onView({ zoom, selected, x: viewport.current?.scrollLeft ?? 0, y: viewport.current?.scrollTop ?? 0 });
+    const element = viewport.current;
+    const observer = new ResizeObserver(
+      ([
+        {
+          contentRect: { width, height },
+        },
+      ]) => setSize({ width, height }),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
-    onView({ zoom, selected, x: viewport.current?.scrollLeft ?? 0, y: viewport.current?.scrollTop ?? 0 });
-  }, [zoom, selected, onView]);
+    onView({ camera, selected });
+  }, [camera, selected, onView]);
+  const pointAt = (event) => {
+    const { left, top } = viewport.current.getBoundingClientRect();
+    return { x: event.clientX - left, y: event.clientY - top };
+  };
+  const centerOn = ({ x, y }) => setCamera((current) => ({ ...current, x, y }));
+  const reveal = (point) => {
+    const { x, y } = worldToScreen(point, transform);
+    if (x < 70 * zoom || x > size.width - 70 * zoom || y < 32 * zoom || y > size.height - 32 * zoom) {
+      centerOn(point);
+    }
+  };
   const updateNode = (id, patch) =>
     edit({
       ...graph,
@@ -109,13 +140,13 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
 
   function add(kind) {
     const id = crypto.randomUUID();
-    let slot = 0;
-    let x, y;
-    do {
-      x = 100 + (slot % 4) * 184;
-      y = 85 + Math.floor(slot / 4) * 112;
-      slot++;
-    } while (graph.nodes.some((item) => Math.abs(item.x - x) < 148 && Math.abs(item.y - y) < 72));
+    const y = entry?.y ?? 0;
+    let x = entry ? entry.x + 184 : 0;
+    while (graph.nodes.some((item) => Math.abs(item.x - x) < 148 && Math.abs(item.y - y) < 72)) x += 184;
+    if (x > 10000) {
+      x = -10000;
+      while (graph.nodes.some((item) => Math.abs(item.x - x) < 148 && Math.abs(item.y - y) < 72)) x += 184;
+    }
     setLinking(null);
     edit({
       ...graph,
@@ -123,11 +154,8 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
       nodes: [...graph.nodes, { id, kind, label: kinds[kind], instruction: '', x, y }],
     });
     setSelected(id);
-    requestAnimationFrame(() =>
-      viewport.current
-        ?.querySelector('.workflow-node[aria-pressed="true"]')
-        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
-    );
+    if (entry) reveal({ x, y });
+    else centerOn({ x, y });
   }
 
   function connect(exit, to) {
@@ -148,24 +176,26 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
     setSelected(null);
   }
 
-  function changeZoom(next) {
-    const view = viewport.current;
-    const ratio = next / zoom;
-    const left = (view.scrollLeft + view.clientWidth / 2) * ratio - view.clientWidth / 2;
-    const top = (view.scrollTop + view.clientHeight / 2) * ratio - view.clientHeight / 2;
-    setZoom(next);
-    requestAnimationFrame(() => view.scrollTo(left, top));
+  const midpoint = { x: size.width / 2, y: size.height / 2 };
+  function applyTransform(next) {
+    setCamera({ ...screenToWorld(midpoint, next), scale: next.scale });
   }
-
+  function changeZoom(next, anchor = midpoint) {
+    applyTransform(
+      zoomWorkflowViewport(
+        transform,
+        next / zoom,
+        anchor,
+        undefined,
+        WORKFLOW_EDITOR_MIN_SCALE,
+        WORKFLOW_EDITOR_MAX_SCALE,
+      ),
+    );
+  }
   function fitGraph() {
-    const view = viewport.current;
-    const scale = Math.min(1, view.clientWidth / width, view.clientHeight / height);
-    setZoom(scale);
-    view.scrollTo(0, 0);
+    applyTransform(fitWorkflowViewport(graphBounds(graph), size.width, size.height, 24, WORKFLOW_EDITOR_MIN_SCALE, 1));
   }
 
-  const width = Math.max(1, ...graph.nodes.map(({ x }) => x + 135));
-  const height = Math.max(1, ...graph.nodes.map(({ y }) => y + 100));
   return (
     <section className="workflow-dialog" aria-label="Workflow editor">
       <header>
@@ -237,21 +267,38 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
           )}
           <div
             className="workflow-scroll"
-            onScroll={remember}
+            style={{
+              '--grid-size': `${20 * zoom}px`,
+              '--grid-x': `${transform.x}px`,
+              '--grid-y': `${transform.y}px`,
+            }}
+            onWheel={(event) => {
+              if (event.deltaY)
+                changeZoom(
+                  Math.min(
+                    WORKFLOW_EDITOR_MAX_SCALE,
+                    Math.max(WORKFLOW_EDITOR_MIN_SCALE, zoom * Math.exp(-event.deltaY / 450)),
+                  ),
+                  pointAt(event),
+                );
+            }}
             ref={viewport}
             onPointerDown={(event) => {
-              if (!graph.nodes.length || event.button !== 0 || event.target.closest('button')) return;
+              if (event.button !== 0 || event.target.closest('button')) return;
               const view = event.currentTarget;
-              pan.current = { x: event.clientX + view.scrollLeft, y: event.clientY + view.scrollTop, moved: false };
+              pan.current = { point: pointAt(event), camera, moved: false };
               view.setPointerCapture(event.pointerId);
             }}
             onPointerMove={(event) => {
               const view = event.currentTarget;
               if (!pan.current || !view.hasPointerCapture(event.pointerId)) return;
-              const { x, y } = pan.current;
-              if (Math.abs(x - event.clientX - view.scrollLeft) + Math.abs(y - event.clientY - view.scrollTop) > 2)
-                pan.current.moved = true;
-              view.scrollTo(x - event.clientX, y - event.clientY);
+              const { point, camera: start } = pan.current;
+              const current = pointAt(event);
+              const dx = current.x - point.x;
+              const dy = current.y - point.y;
+              if (Math.abs(dx) + Math.abs(dy) > 2) pan.current.moved = true;
+              if (pan.current.moved)
+                setCamera({ ...start, x: start.x - dx / start.scale, y: start.y - dy / start.scale });
             }}
             onPointerCancel={() => {
               pan.current = null;
@@ -276,7 +323,12 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
                 )}
               </div>
             )}
-            <div className="workflow-canvas" style={{ width, height, zoom }}>
+            <div
+              className="workflow-canvas"
+              style={{ transform: `translate(${transform.x}px, ${transform.y}px) scale(${zoom})` }}
+            >
+              <div className="workflow-axis horizontal" aria-hidden="true" />
+              <div className="workflow-axis vertical" aria-hidden="true" />
               <WorkflowEdges graph={graph} selected={selected} path={[]} />
 
               {graph.nodes.map((item) => (
@@ -309,24 +361,29 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
                       }
                       setSelected(item.id);
                     }}
+                    onFocus={() => {
+                      if (drag.current?.id !== item.id) reveal(item);
+                    }}
                     onPointerDown={(event) => {
                       if (!editable || linking || event.button !== 0) return;
                       setSelected(item.id);
+                      const point = screenToWorld(pointAt(event), transform);
                       drag.current = {
                         id: item.id,
-                        x: event.clientX / zoom - item.x,
-                        y: event.clientY / zoom - item.y,
+                        x: point.x - item.x,
+                        y: point.y - item.y,
                       };
                       event.currentTarget.setPointerCapture(event.pointerId);
                     }}
                     onPointerMove={(event) => {
                       const origin = drag.current;
                       if (!editable || origin?.id !== item.id) return;
-                      if (!event.movementX && !event.movementY) return;
-                      updateNode(item.id, {
-                        x: Math.min(10000, Math.max(72, Math.round(event.clientX / zoom - origin.x))),
-                        y: Math.min(10000, Math.max(45, Math.round(event.clientY / zoom - origin.y))),
-                      });
+                      const point = screenToWorld(pointAt(event), transform);
+                      const next = {
+                        x: Math.min(10000, Math.max(-10000, Math.round(point.x - origin.x))),
+                        y: Math.min(10000, Math.max(-10000, Math.round(point.y - origin.y))),
+                      };
+                      if (next.x !== item.x || next.y !== item.y) updateNode(item.id, next);
                     }}
                     onLostPointerCapture={() => {
                       drag.current = null;
@@ -374,11 +431,7 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
                 key={step.id}
                 onClick={() => {
                   setSelected(step.id);
-                  requestAnimationFrame(() =>
-                    viewport.current
-                      ?.querySelector('.workflow-node[aria-pressed="true"]')
-                      ?.scrollIntoView({ block: 'center', inline: 'center' }),
-                  );
+                  centerOn(step);
                 }}
               >
                 <StepIcon kind={step.kind} />
@@ -422,8 +475,8 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
           <button
             type="button"
             aria-label="Zoom out"
-            disabled={!graph.nodes.length || zoom <= 0.25}
-            onClick={() => changeZoom(Math.max(0.25, zoom - 0.15))}
+            disabled={!graph.nodes.length || zoom <= WORKFLOW_EDITOR_MIN_SCALE}
+            onClick={() => changeZoom(Math.max(WORKFLOW_EDITOR_MIN_SCALE, zoom / 1.2))}
           >
             <Minus size={14} />
           </button>
@@ -433,8 +486,8 @@ export function WorkflowCanvas({ panel, setPanel, view, onView, library }) {
           <button
             type="button"
             aria-label="Zoom in"
-            disabled={!graph.nodes.length || zoom >= 2}
-            onClick={() => changeZoom(Math.min(2, zoom + 0.15))}
+            disabled={!graph.nodes.length || zoom >= WORKFLOW_EDITOR_MAX_SCALE}
+            onClick={() => changeZoom(Math.min(WORKFLOW_EDITOR_MAX_SCALE, zoom * 1.2))}
           >
             <Plus size={14} />
           </button>

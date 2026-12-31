@@ -230,6 +230,9 @@
     inset: 0 0 0 auto;
     z-index: 3;
   }
+  .wm .workflow-body[data-details='true'] .workflow-flow {
+    margin-right: min(320px, 100%);
+  }
 }
 
 @container manager (max-width:959px) {

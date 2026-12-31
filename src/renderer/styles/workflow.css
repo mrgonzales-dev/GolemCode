@@ -288,14 +288,40 @@ button.workflow-launch:active {
   color: #898989;
 }
 .workflow-scroll {
-  overflow: auto;
+  position: relative;
+  overflow: clip;
+  touch-action: none;
   flex: 1;
   min-height: 150px;
-  scrollbar-width: none;
-  background: radial-gradient(circle, #363636 0.85px, transparent 1px) 0 0/20px 20px local #000;
+  background: radial-gradient(circle, #363636 0.85px, transparent 1px) calc(var(--grid-x) - var(--grid-size) / 2)
+    calc(var(--grid-y) - var(--grid-size) / 2) / var(--grid-size) var(--grid-size) #000;
 }
 .workflow-canvas {
-  position: relative;
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.workflow-canvas button {
+  pointer-events: auto;
+}
+.workflow-axis {
+  position: absolute;
+  background: #53535388;
+}
+.workflow-axis.horizontal {
+  top: 0;
+  left: -100000px;
+  width: 200000px;
+  height: 1px;
+}
+.workflow-axis.vertical {
+  top: -100000px;
+  left: 0;
+  height: 200000px;
+  width: 1px;
 }
 .workflow-canvas-empty {
   height: 100%;
